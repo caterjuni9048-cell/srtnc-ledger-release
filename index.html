@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>장부정리 — 출고 처리</title>
+<meta name="claude:search" content="출고 발주 건마다 발주 확인, 배차 문자, 공장 출고 문자, 입차 문자를 만들어 복사하는 업무 앱의 시험 화면이다. 검정 바탕 모바일 화면에 건 카드와 버튼 4개, 미리보기 시트, 물류 회신 확인 카드가 있다. 가짜 데이터로 동작한다.">
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:#000;color:#fff;font:16px/1.5 "Malgun Gothic","맑은 고딕",-apple-system,sans-serif;padding-bottom:76px}
+header{padding:14px 16px;border-bottom:1px solid #2C2C2E;display:flex;align-items:center;gap:8px}
+header b{font-size:21px}.ver{margin-left:auto;background:#1C1C1E;color:#93C5FD;font-size:13px;padding:3px 10px;border-radius:999px}
+main{max-width:760px;margin:0 auto;padding:14px 16px;display:flex;flex-direction:column;gap:12px}
+.demo{background:#1E293B;color:#BFDBFE;border-radius:12px;padding:8px 12px;font-size:13px}
+.warn{background:#2A1A05;border:1px solid #B45309;color:#FCD34D;border-radius:12px;padding:10px 12px;font-size:14px}
+.grp{font-weight:700;color:#FACC15;margin-top:6px}
+.cd{background:#1C1C1E;border:1px solid #3A3A3C;border-radius:18px;padding:14px;display:flex;flex-direction:column;gap:8px}
+.cd.chg{border-color:#F59E0B}
+.top{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.top b{font-size:17px}
+.chip{font-size:12px;font-weight:700;padding:3px 9px;border-radius:999px;white-space:nowrap;background:#27272A;color:#E4E4E7}
+.ok{background:#052E16;color:#4ADE80}.am{background:#2A1A05;color:#FCD34D}.vi{background:#3B0764;color:#E9D5FF}
+.row{display:flex;gap:8px;font-size:14px}.row span:first-child{width:56px;flex:none;color:#A1A1AA}
+.items{background:#111113;border:1px solid #3A3A3C;border-radius:12px;padding:8px 10px;font-size:14px}
+.steps{display:flex;gap:4px}.st{flex:1;text-align:center;font-size:11px;padding:5px 0;border-radius:8px;background:#27272A;color:#A1A1AA}
+.st.d{background:#14532D;color:#BBF7D0}.st.n{background:#1D3BB8;color:#fff;font-weight:700}
+.btns{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+button,select{font:inherit}
+.bt{width:100%;min-height:56px;border-radius:12px;border:1px solid #3A3A3C;background:#2C2C2E;color:#fff;font-size:15px;font-weight:700;padding:6px 8px;cursor:pointer}
+.bt:disabled{background:#18181B;color:#A1A1AA;border-style:dashed;cursor:not-allowed}
+.bp{background:#1D3BB8;border-color:#1D3BB8}.bg{border-color:#4ADE80;color:#4ADE80}.br{border-color:#F87171;color:#FCA5A5}
+.bs{font-size:12px;color:#A1A1AA;text-align:center;margin-top:3px}
+.bt:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #FACC15;outline-offset:2px}
+select{min-height:44px;background:#2C2C2E;color:#fff;border:1px solid #3A3A3C;border-radius:10px;padding:0 8px;font-size:16px}
+.sheet{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;align-items:flex-end;justify-content:center;z-index:9}
+.sheet.on{display:flex}.sh{background:#1C1C1E;width:100%;max-width:760px;max-height:92vh;overflow:auto;border-radius:22px 22px 0 0;padding:16px;display:flex;flex-direction:column;gap:10px}
+pre.msg{margin:0;white-space:pre-wrap;font:14px/1.55 inherit;background:#111113;border:1px solid #3A3A3C;border-radius:12px;padding:12px}
+pre.msg .c{background:#422006;color:#FDE68A}
+.lb{font-size:13px;color:#A1A1AA}
+nav{position:fixed;left:0;right:0;bottom:0;height:66px;border-top:1px solid #2C2C2E;background:#0A0A0A;display:flex}
+nav a{flex:1;display:flex;align-items:center;justify-content:center;font-size:13px;color:#D4D4D8;text-decoration:none}nav a.on{color:#FACC15;font-weight:700}
+label.r{display:flex;gap:8px;align-items:center;min-height:44px;font-size:14px}
+.fm{display:grid;grid-template-columns:88px 1fr;gap:8px;align-items:center}
+.fm input,.fm select,.it input,.it select{min-height:44px;background:#2C2C2E;color:#fff;border:1px solid #3A3A3C;border-radius:10px;padding:0 8px;font-size:16px;width:100%}
+.it{display:grid;grid-template-columns:2fr 1fr 1fr 1fr;gap:6px;border-top:1px solid #3A3A3C;padding-top:8px}
+.login{display:flex;flex-direction:column;gap:10px}
+.login input{min-height:48px;font-size:16px;border-radius:12px;border:1px solid #3A3A3C;background:#2C2C2E;color:#fff;padding:0 12px}
+</style>
+</head>
+<body>
+<header><b>장부정리</b><span class="ver" id="ver">v0.3.0</span></header>
+<main id="app"><p>불러오는 중…</p></main>
+<div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="shT"><div class="sh" id="sh"></div></div>
+<nav aria-label="아래 탭"><a href="#">홈</a><a href="#" class="on" aria-current="page">출고 처리</a><a href="#">반영 대기</a><a href="#">직접 입력</a><a href="#" data-a="settings">설정</a></nav>
+<script src="config.js"></script>
+<script src="supabase.js"></script>
+<script src="ship.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
