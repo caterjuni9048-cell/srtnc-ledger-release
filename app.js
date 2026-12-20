@@ -31,6 +31,22 @@ const fromTask = j => j.task_id && j.created_at;
 const latestCreated = () => D.jobs.filter(fromTask).reduce((m, j) => !m || Date.parse(j.created_at) > Date.parse(m) ? j.created_at : m, null);
 function newJobs() { const s = getSeen(); if (!s) return []; const t = Date.parse(s); return D.jobs.filter(j => fromTask(j) && Date.parse(j.created_at) > t); }
 function markSeen() { const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
+// ---- v0.5.4 휴대폰 설치 ----
+let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
+const APP_VERSION = '0.5.4';
+async function checkVersion() {
+  try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
+    if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
+}
+const standalone = () => { try { return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true; } catch (e) { return false; } };
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); INSTALL_EVT = e; render(); });
+window.addEventListener('appinstalled', () => { INSTALL_EVT = null; INSTALL_MSG = '설치했어요. 홈 화면의 장부정리 아이콘으로 여세요.'; render(); });
+function installCard() {
+  const st = standalone() ? '앱으로 실행 중' : INSTALL_MSG || (INSTALL_EVT ? '설치할 수 있어요' : 'Chrome 메뉴 ⋮ → 홈 화면에 추가(또는 앱 설치)를 눌러 주세요');
+  return `<div class="cd"><b>휴대폰 앱</b><div class="row"><span>설치</span><span id="instate">${esc(st)}</span></div>
+  ${INSTALL_EVT && !standalone() ? '<button class="bt bp" data-a="install">휴대폰에 앱으로 설치</button>' : ''}
+  <div class="lb">로그인은 Chrome과 함께 써요. Chrome에서 한 번 로그인하면 앱도 로그인된 상태로 열려요.</div></div>`;
+}
 const sheetOpen = () => $('sheet').classList.contains('on');
 function signal() { clearTimeout(sigTimer); sigTimer = setTimeout(autoImport, DEB + (DEMO ? 0 : Math.floor(Math.random() * 1000))); }
 function autoImport() {
@@ -327,7 +343,8 @@ function renderHome() {
     : lp === 'unknown' ? `<div class="warn">서버에 연결되지 않아 노트북 상태를 확인할 수 없어요.</div>`
     : `<div class="good">③에서 문제가 있으면 기존 장부는 그대로 두고 빨간 멈춤으로 알려요.</div>`;
   const badge = DEMO ? '<span class="chip ex">시험 미리보기</span>' : '<span class="chip soon">③~⑤ 준비 중</span>';
-  return `${demoBar()}
+  const inst = INSTALL_EVT && !standalone() ? `<div class="good newbar"><span style="flex:1">휴대폰에 앱으로 설치할 수 있어요</span><button class="bt bp sm" data-a="install">설치</button></div>` : '';
+  return `${demoBar()}${inst}
   <div class="cd"><div class="top"><span class="mono">${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} (${wd})</span><span class="chip ok">${SERVER === 'err' ? '클라우드 확인 필요' : '클라우드 정상'}</span></div>
   <div class="big" id="homeSum">오늘 처리할 출고가 <span class="mono">${P.length}</span>건 있어요</div>${importBox()}</div>
   <div class="cd"><div class="top"><b>장부 반영 흐름</b><span style="margin-left:auto">${badge}</span></div>
@@ -377,9 +394,10 @@ function renderSettingsTab() {
   <div class="row"><span>노트북</span><span>${dev.length ? dev.map(d => `${esc(d.name)} ${d.last_seen ? '마지막 ' + tm(d.last_seen) : '아직 연결 안 됨'}`).join(', ') : '연결된 노트북 없음'}</span></div>
   <div class="row"><span>새 건 자동 알림</span><span id="rtstate">${DEMO ? '시험 (가짜 신호)' : RT === 'on' ? '실시간 연결됨' : RT === 'wait' ? '연결 중' : '실시간 끊김 · 2분마다 확인'}</span></div>
   <button class="bt bp" data-a="settings">설정 고치기</button></div>
+  ${installCard()}
   <div class="cd"><b>장부 안전 규칙</b><div class="lb">새 파일 생성 없음 · 기존 장부 줄 추가만 · 임시 사본 확인 후 반영 · 장부 구조 변경 시 자동 반영 중지(항상 켜짐) · 드라이브 백업 사본 저장(준비 중)</div>
   <div class="row"><span>정식명</span><span>정식명 목록 · PC에서 관리 (준비 중)</span></div></div>
-  <div class="lb" style="text-align:center">버전 <span class="mono">0.5.3</span></div>`;
+  <div class="lb" style="text-align:center">버전 <span class="mono">0.5.4</span></div>`;
 }
 function render() {
   const P = pendingOf(D.jobs);
@@ -387,6 +405,7 @@ function render() {
   $('pill').innerHTML = pill();
   $('tabs').innerHTML = TABS.map(([k, l]) => `<button data-a="tab" data-v="${k}" class="${TAB === k ? 'on' : ''}" ${TAB === k ? 'aria-current="page"' : ''}>${l}${k === 'pending' ? `<span class="nb mono" id="pbadge">${P.length}</span>` : ''}</button>`).join('');
   let h = msg ? `<div class="warn" role="status">${esc(msg)}</div>` : '';
+  if (NEWVER) h += `<div class="good newbar" id="verbar"><span style="flex:1">새 버전 <b class="mono">${esc(NEWVER)}</b>이 있어요</span><button class="bt bp sm" data-a="reload">새로 고침</button></div>`;
   const nn = newJobs().length;
   if (nn && TAB === 'pending') { markSeen(); setTimeout(() => toast(`업무비서에서 새로 승인된 출고 ${nn}건이 들어왔어요.`), 0); }
   else if (nn) h += newBar(nn);
@@ -605,6 +624,8 @@ document.addEventListener('click', async e => {
   if (a === 'reset') { S = SEED(); demoSave(); DEMO_LAPTOP = DEMO_SCHEMA = DEMO_REJECT = false; REJ = null; clearTimeout(sigTimer); DEFER = AGAIN = false; setSeen(new Date().toISOString()); await refresh(); return; }
   if (a === 'import') { await runImport(false); return; }
   if (a === 'newgo') { go('pending'); return; }
+  if (a === 'reload') { location.reload(); return; }
+  if (a === 'install') { const ev = INSTALL_EVT; if (!ev) return; INSTALL_EVT = null; try { await ev.prompt(); const r = await ev.userChoice; INSTALL_MSG = r && r.outcome === 'accepted' ? '설치했어요. 홈 화면의 장부정리 아이콘으로 여세요.' : '설치를 취소했어요. Chrome 메뉴 ⋮ → 홈 화면에 추가로도 설치할 수 있어요.'; } catch (err) { INSTALL_MSG = 'Chrome 메뉴 ⋮ → 홈 화면에 추가(또는 앱 설치)를 눌러 주세요'; } render(); return; }
   if (a === 'newx') { markSeen(); render(); return; }
   if (a === 'dapprove') { if (!DEMO) return; S.q = S.q || []; const k = 'EFGHIJKLMN'[(S.qn = (S.qn || 0) + 1) % 10]; S.q.push({ id: 'jq' + S.qn, task_id: 'dq' + S.qn, company: '회사' + k, factory: null, ship_type: null, load_date: '2026-12-21', arrive_date: '2026-12-23', arrive_time: '오전 9시', dest_addr: '경기 예시시 예시로 ' + S.qn, items: [{ product: '제품A 상도', unit: '톤', qty: 3, pallets: 2, label: '있음' }] }); demoSave(); toast('시험: 업무비서에서 1건 승인했어요.'); signal(); return; }
   if (a === 'open') { openSheet(b.dataset.k, job(b.dataset.j)); return; }
@@ -652,6 +673,8 @@ $('sheet').addEventListener('click', e => { if (e.target.id === 'sheet') closeSh
 
 (async () => {
   window.addEventListener('storage', e => { if (e.key === SEEN_KEY) render(); });
+  try { if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {}); } catch (e) {}
+  if (!DEMO || /[?&]demo\b/.test(location.search)) { setTimeout(checkVersion, 3000); setInterval(checkVersion, 10 * 60e3); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkVersion(); }); }
   if (!getSeen()) setSeen(new Date().toISOString());
   if (DEMO) { try { S = JSON.parse(localStorage.getItem(KEY)) || SEED(); } catch (e) { S = SEED(); } await refresh(); return; }
   sb = window.supabase.createClient(CFG.supabaseUrl, CFG.anonKey, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
@@ -660,7 +683,9 @@ $('sheet').addEventListener('click', e => { if (e.target.id === 'sheet') closeSh
   if (!data.session) {
     $('app').innerHTML = `<section class="cd login"><b style="font-size:18px">로그인</b><div class="lb">업무비서와 같은 계정이에요. 메일로 받은 링크를 이 기기에서 열면 로그인돼요.</div>
     <label for="em" class="lb">이메일</label><input id="em" type="email" autocomplete="email"><button class="bt bp" data-a="login">로그인 링크 받기</button><div class="lb" id="lmsg" role="status"></div></section>`;
+    if (standalone()) $('lmsg').textContent = '메일 링크가 Chrome에서 열리면 거기서 로그인된 뒤 이 앱으로 돌아오세요. 앱이 저절로 다시 확인해요.';
     sb.auth.onAuthStateChange((ev, s) => { if (s) location.reload(); });
+    document.addEventListener('visibilitychange', async () => { if (document.visibilityState !== 'visible') return; const r = await sb.auth.getSession(); if (r.data && r.data.session) location.reload(); });
     return;
   }
   await runImport(true);
