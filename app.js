@@ -1,4 +1,4 @@
-/* 장부 앱 — 출고 처리 화면 (v0.3.0). 서버 모드(업무비서 Supabase) / 시험 모드(가짜 데이터, ?demo 또는 설정 비었을 때). */
+/* 장부 앱 — 출고 처리 화면 (v0.4.0). 서버 모드(업무비서 Supabase) / 시험 모드(가짜 데이터, ?demo 또는 설정 비었을 때). */
 {
 const CFG = window.LEDGER_CONFIG || {};
 const DEMO = /[?&]demo\b/.test(location.search) || !CFG.supabaseUrl || !CFG.anonKey || !window.supabase;
@@ -7,7 +7,9 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const KCOL = { '확인': 'c', '변경확인': 'c', '배차': 'd', '공장출고': 'f', '입차': 'e' };
 const STAGES = ['신규', '발주확인', '배차요청', '공장전달', '배차확정', '입차안내'];
 const tm = iso => { const d = new Date(iso); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
-let D = { jobs: [], batches: {}, texts: [], stage: {}, reply: null };
+let D = { jobs: [], batches: {}, texts: [], stage: {}, reply: null, slips: [], devices: [] };
+const SLIP_TONE = { '만들어짐': 'ok', '실패': 'rd', '준 결정 필요': 'am', '빈 칸 있음': 'am', '취소': '', '요청됨': '', '처리중': '', '저장중': '' };
+const itemKey = (j, it, i) => it.id || `${j.id}:${i}`;
 let msg = '';
 
 // ================= 시험 모드 =================
@@ -45,8 +47,8 @@ function demoStage(j) {
   return '신규';
 }
 const DemoAPI = {
-  async load() { Ship.setConfig(S.settings || DEMO_CFG); demoLoad(); },
-  async saveSettings(x) { S.settings = x; demoSave(); },
+  async load() { Ship.setConfig(S.settings || DEMO_CFG); demoLoad(); D.slips = S.slips || []; D.devices = S.devices || []; },
+  async saveSettings(x) { S.settings = x; demoSave(); await DemoAPI.recheck(); },
   async copy(kind, target, body) {
     let t = S.texts.find(x => x.target === target && x.kind === kind && x.status === '유효' && !x.sent_at && x.body === body);
     if (!t) {
@@ -71,6 +73,31 @@ const DemoAPI = {
   },
   async dispatch(jobId, ext) { S.dispatch[jobId] = { ...ext, match_state: '사용자 확정' }; S.reply.done = true; demoSave(); },
   async replyLater() { S.reply.done = true; demoSave(); },
+  async slipRequest(job, force, itemId) {
+    S.slips = S.slips || [];
+    const cfg = (S.settings || {}).slip || {};
+    (job.items || []).forEach((it, i) => {
+      const key = itemKey(job, it, i); if (itemId && key !== itemId) return;
+      let x = S.slips.find(y => y.job_id === job.id && y.item_key === key);
+      if (x && ['요청됨', '처리중', '저장중'].includes(x.status)) return;
+      if (x && x.status === '만들어짐' && !force) return;
+      const c = Ship.slipCheck(job, it, cfg);
+      if (!x) { x = { id: 's' + Date.now() + i, job_id: job.id, item_key: key, rev: 1 }; S.slips.push(x); } else if (x.status === '만들어짐') x.rev++;
+      Object.assign(x, { status: c.status, reasons: c.reasons, stale: false, product: it.product, requested_at: new Date().toISOString(), updated_at: new Date().toISOString() });
+    });
+    demoSave();
+  },
+  async slipCancel(id) { const x = (S.slips || []).find(y => y.id === id); if (x && !['만들어짐', '취소'].includes(x.status)) x.status = '취소'; demoSave(); },
+  async recheck() {
+    const cfg = (S.settings || {}).slip || {};
+    (S.slips || []).filter(x => ['준 결정 필요', '빈 칸 있음'].includes(x.status)).forEach(x => {
+      const j = S.jobs.find(y => y.id === x.job_id); const i = (j.items || []).findIndex((it, k) => itemKey(j, it, k) === x.item_key);
+      if (i < 0) return; const c = Ship.slipCheck(j, j.items[i], cfg); x.status = c.status; x.reasons = c.reasons;
+    });
+    demoSave();
+  },
+  async deviceRegister() { S.devices = S.devices || []; S.devices.push({ id: 'd' + Date.now(), name: '노트북', created_at: new Date().toISOString() }); demoSave(); return 'demo-' + Math.random().toString(16).slice(2); },
+  async deviceRevoke(id) { const d = (S.devices || []).find(x => x.id === id); if (d) d.revoked_at = new Date().toISOString(); demoSave(); },
 };
 
 // ================= 서버 모드 =================
@@ -78,14 +105,17 @@ let sb = null, uid = null, SETTINGS = {};
 const CloudAPI = {
   async load() {
     const since = new Date(Date.now() - 14 * 864e5).toISOString().slice(0, 10);
-    const [jobs, batches, texts, stage, st] = await Promise.all([
+    const [jobs, batches, texts, stage, st, slips, devs] = await Promise.all([
       sb.from('ship_jobs').select('*, ship_items(*), ship_dispatch(*)').is('hidden_at', null).gte('arrive_date', since).order('load_date'),
       sb.from('ship_batches').select('*').gte('load_date', since),
       sb.from('ship_texts').select('*').gte('created_at', since),
       sb.from('ship_job_stage').select('id, stage'),
       sb.from('ship_settings').select('data'),
+      sb.from('ship_slips').select('id, job_id, item_id, item_key, status, reasons, rev, stale, mode, out_name, out_folder, cancel_requested, attempts, requested_at, updated_at, snapshot').gte('requested_at', since),
+      sb.from('ship_devices').select('id, name, created_at, last_seen, revoked_at').order('created_at'),
     ]);
-    for (const r of [jobs, batches, texts, stage, st]) if (r.error) throw r.error;
+    for (const r of [jobs, batches, texts, stage, st, slips, devs]) if (r.error) throw r.error;
+    D.slips = slips.data.map(x => ({ ...x, product: x.snapshot?.item?.product })); D.devices = devs.data;
     SETTINGS = (st.data && st.data[0] && st.data[0].data) || {}; Ship.setConfig(SETTINGS);
     D.jobs = jobs.data.map(j => ({ ...j, items: (j.ship_items || []).sort((a, b) => a.line_no - b.line_no), dispatch: Array.isArray(j.ship_dispatch) ? j.ship_dispatch[0] : j.ship_dispatch }));
     D.batches = Object.fromEntries(batches.data.map(b => [b.id, b]));
@@ -120,7 +150,12 @@ const CloudAPI = {
   },
   async dispatch(jobId, ext) { await CloudAPI.rpc('ship_dispatch_set', { p_job: jobId, p: ext, p_state: '사용자 확정', p_msg: null }); },
   async importTasks() { return CloudAPI.rpc('ship_import_tasks', {}); },
-  async saveSettings(x) { const { error } = await sb.from('ship_settings').upsert({ owner_id: uid, data: x }); if (error) throw error; },
+  async saveSettings(x) { const { error } = await sb.from('ship_settings').upsert({ owner_id: uid, data: x }); if (error) throw error; await CloudAPI.rpc('ship_slip_recheck', {}); },
+  async slipRequest(job, force, itemId) { await CloudAPI.rpc('ship_slip_request', { p_job: job.id, p_force: !!force, p_item: itemId || null }); },
+  async slipCancel(id) { await CloudAPI.rpc('ship_slip_cancel', { p_id: id }); },
+  async recheck() { await CloudAPI.rpc('ship_slip_recheck', {}); },
+  async deviceRegister(name) { return CloudAPI.rpc('ship_device_register', { p_name: name }); },
+  async deviceRevoke(id) { await CloudAPI.rpc('ship_device_revoke', { p_id: id }); },
 };
 const API = DEMO ? DemoAPI : CloudAPI;
 
@@ -183,7 +218,51 @@ function card(j) {
   <button class="bt" data-a="edit" data-j="${esc(j.id)}" style="min-height:48px">${miss.length ? '빈 칸 채우기' : '고치기'}</button>
   <div class="steps" aria-label="진행 단계 ${s}">${STAGES.map((x, i) => `<span class="st ${i < si ? 'd' : i === si ? 'n' : ''}">${x}</span>`).join('')}</div>
   <div class="btns">${B('확인', '① 발주 확인')}${B('배차', '② 배차 문자')}${B('공장출고', '③ 공장 문자')}${B('입차', '④ 입차 문자')}</div>
+  <div><button class="bt" data-a="slips" data-j="${esc(j.id)}">⑤ 출고증</button><div class="bs">${esc(slipSummary(j))}</div></div>
   </section>`;
+}
+function slipsOf(j) { return D.slips.filter(x => x.job_id === j.id); }
+function slipSummary(j) {
+  const xs = slipsOf(j), n = (j.items || []).length;
+  if (!xs.length) return (Ship.CFG.SLIP || {}).enabled ? `제품 ${n}개 · 아직 요청 안 함` : '출고증 꺼짐 · 설정에서 켜기';
+  const c = st => xs.filter(x => x.status === st).length;
+  const parts = [`제품 ${n}개`];
+  if (c('만들어짐')) parts.push(`만들어짐 ${c('만들어짐')}`);
+  if (c('요청됨') + c('처리중') + c('저장중')) parts.push(`기다림 ${c('요청됨') + c('처리중') + c('저장중')}`);
+  if (c('준 결정 필요')) parts.push('준 결정 필요');
+  if (c('빈 칸 있음')) parts.push('빈 칸 있음');
+  if (c('실패')) parts.push(`실패 ${c('실패')}`);
+  if (xs.some(x => x.stale)) parts.push('내용 바뀜');
+  return parts.join(' · ');
+}
+function slipLine(x) {
+  if (x.status === '만들어짐') return x.out_name || '';
+  if (x.status === '취소' && x.out_name) return '취소했지만 파일은 이미 만들어졌어요: ' + x.out_name;
+  if (x.status === '저장중' && x.cancel_requested) return '취소 요청됨 · 노트북이 저장을 끝내면 취소로 바뀌어요';
+  if (['요청됨', '처리중', '저장중'].includes(x.status)) return '노트북이 켜져 있을 때 만들어져요';
+  return (x.reasons || []).join(', ');
+}
+function openSlips(j) {
+  cur = { slips: j };
+  const cfg = Ship.CFG.SLIP || {}, mode = cfg.mode === '실제' ? '실제(회사·제품 폴더에 저장)' : '시험(시험 폴더에만 저장)';
+  const rows = (j.items || []).map((it, i) => {
+    const key = itemKey(j, it, i), x = slipsOf(j).find(y => y.item_key === key || y.item_id === key);
+    const st = x ? x.status : '요청 전', old = x && x.status === '저장중' && Date.now() - Date.parse(x.updated_at) > 3600e3;
+    const btn = !x || ['취소', '실패', '준 결정 필요', '빈 칸 있음'].includes(x.status) ? `<button class="bt bp" data-a="sreq" data-i="${esc(key)}">만들기 요청</button>`
+      : x.status === '만들어짐' ? `<button class="bt ${x.stale ? 'bp' : ''}" data-a="sre" data-i="${esc(key)}">다시 만들기</button>` : '';
+    const cancel = x && ['요청됨', '처리중', '저장중', '준 결정 필요', '빈 칸 있음'].includes(x.status) && !x.cancel_requested ? `<button class="bt br" data-a="scancel" data-s="${esc(x.id)}">취소</button>` : '';
+    return `<div class="cd" style="margin:8px 0"><div class="top"><b>${esc(it.product)} ${esc(it.qty)}${esc(it.unit)}</b>
+      <span class="chip ${SLIP_TONE[st] || ''}" style="margin-left:auto">${esc(st)}</span>${x && x.mode === '시험' && x.out_name ? '<span class="chip">시험</span>' : ''}${x && x.stale ? '<span class="chip am">내용 바뀜 · 다시 만들기</span>' : ''}</div>
+      ${x ? `<div class="lb">${esc(slipLine(x))}</div>` : ''}${old ? '<div class="warn">1시간 넘게 저장중이에요. 노트북을 켜서 프로그램을 한 번 돌리면 정리돼요.</div>' : ''}
+      <div class="btns">${btn}${cancel}</div></div>`;
+  }).join('') || '<div class="lb">품목이 없어요.</div>';
+  $('sh').innerHTML = `<h2 id="shT" style="margin:0;font-size:19px">⑤ 출고증 · ${esc(j.company || '')} ${esc(j.site_name || '')}</h2>
+  <div class="lb">제품마다 출고증 한 파일. 기존 양식을 복사해 칸만 채우고, 기존 파일은 덮어쓰지 않아요. 노트북이 켜져 있을 때 만들어져요.</div>
+  <div class="row"><span>지금 모드</span><span>${esc(mode)}</span></div>
+  ${rows}
+  <div class="btns"><button class="bt" disabled title="나중에">자동 만들기 · 나중에</button><button class="bt" data-a="close">닫기</button></div>
+  <div class="lb" id="shMsg"></div>`;
+  $('sheet').classList.add('on');
 }
 function replyCard() {
   const rows = D.jobs.filter(j => j.batch_id);
@@ -250,10 +329,15 @@ function readEdit() {
 function curSettings() {
   const C = Ship.CFG, F = C.FACTORY;
   return { factories: { 당진: { name: F['당진'].name, head: F['당진'].head, load: F['당진'].load, monLoadTime: F['당진'].monLoadTime }, 공주: { name: F['공주'].name, head: F['공주'].head, load: F['공주'].load, monLoadTime: F['공주'].monLoadTime } },
-    no_record_companies: C.NO_RECORD_COMPANIES.slice(), company_name: C.COMPANY_NAME, company_phone: C.COMPANY_PHONE, logistics: C.LOGISTICS };
+    no_record_companies: C.NO_RECORD_COMPANIES.slice(), company_name: C.COMPANY_NAME, company_phone: C.COMPANY_PHONE, logistics: C.LOGISTICS,
+    confirm: { to: C.CONFIRM_TO, template: C.CONFIRM_TEMPLATE || Ship.CONFIRM_DEFAULT },
+    slip: { enabled: false, auto: false, mode: '시험', form_types: '미정', date_style: '미정', nested_copy: '미정', broken_formula: '미정', save_rule: '미정', folder_alias: {}, kg_per_bag: {}, ...(C.SLIP || {}) } };
 }
+const pairs = o => Object.entries(o || {}).map(([k, v]) => `${k}=${v}`).join('\n');
+const unpairs = (t, num) => Object.fromEntries(String(t || '').split('\n').map(l => l.split('=')).filter(a => a.length === 2 && a[0].trim() && a[1].trim()).map(([k, v]) => [k.trim(), num ? Number(v) : v.trim()]).filter(([, v]) => !num || v > 0));
 function openSettings() {
   cur = { settings: true }; const x = curSettings();
+  const SEL = (k, label, v, list) => `<label for="s_${k}">${label}</label><select id="s_${k}" data-s="${k}">${list.map(o => `<option ${o === v ? 'selected' : ''}>${o}</option>`).join('')}</select>`;
   const F = (k, label, v, extra = '') => `<label for="s_${k}">${label}</label><input id="s_${k}" data-s="${k}" value="${esc(v ?? '')}" ${extra}>`;
   const fac = (k, t) => `${F(k + '.name', t + ' 이름(배차 문자)', x.factories[k].name)}${F(k + '.head', t + ' 머리말', x.factories[k].head)}${F(k + '.load', t + ' 상차지', x.factories[k].load)}${F(k + '.monLoadTime', t + ' 월도착 상차시간', x.factories[k].monLoadTime)}`;
   $('sh').innerHTML = `<h2 id="shT" style="margin:0;font-size:19px">설정</h2>
@@ -261,6 +345,24 @@ function openSettings() {
   <div class="fm">${fac('당진', '당진')}${fac('공주', '공주')}
   ${F('no_record_companies', '출고기록 줄 뺄 회사', x.no_record_companies.join(', '), 'placeholder="쉼표로 나눠 적기"')}
   ${F('company_name', '우리 회사 이름', x.company_name)}${F('company_phone', '우리 회사 연락처', x.company_phone, 'inputmode="tel"')}${F('logistics', '물류회사 이름', x.logistics)}</div>
+  <h3 style="margin:14px 0 4px;font-size:16px">① 발주 확인 문자</h3>
+  <div class="fm">${F('confirm.to', '받는 사람 (비우면 "준 결정 필요")', x.confirm.to)}
+  <label for="s_confirm.template">문구 틀</label><textarea id="s_confirm.template" data-s="confirm.template" rows="8">${esc(x.confirm.template)}</textarea></div>
+  <div class="lb">쓸 수 있는 이름: {납품일시} {납품장소} {제품} {송장표기줄} {인수자줄} {출고기록줄} (값이 없는 {…줄}은 그 줄을 지워요)</div>
+  <h3 style="margin:14px 0 4px;font-size:16px">⑤ 출고증</h3>
+  <div class="fm">${SEL('slip.enabled', '출고증 만들기', x.slip.enabled ? '켜기' : '끄기', ['끄기', '켜기'])}
+  ${SEL('slip.mode', '모드', x.slip.mode, ['시험', '실제'])}
+  ${SEL('slip.form_types', 'D1 지원 양식 (지금은 A형만 만들어요)', x.slip.form_types, ['미정', 'A', 'A,B,C'])}
+  ${SEL('slip.date_style', 'D2 거래일자 모양', x.slip.date_style, ['미정', '날짜값', '글자'])}
+  ${SEL('slip.nested_copy', 'D3 중첩 사본 폴더', x.slip.nested_copy, ['미정', '뺌', '포함'])}
+  ${SEL('slip.broken_formula', 'D4 깨진 수식 칸(#REF!)', x.slip.broken_formula, ['미정', '지움', '그대로'])}
+  ${SEL('slip.save_rule', 'D5 저장 폴더 규칙', x.slip.save_rule, ['미정', '회사', '제품'])}
+  <label for="s_slip.folder_alias">폴더 별칭 (이름=폴더 이름, 한 줄에 하나)</label><textarea id="s_slip.folder_alias" data-s="slip.folder_alias" rows="3">${esc(pairs(x.slip.folder_alias))}</textarea>
+  <label for="s_slip.kg_per_bag">포당 kg (제품=kg, 한 줄에 하나)</label><textarea id="s_slip.kg_per_bag" data-s="slip.kg_per_bag" rows="2">${esc(pairs(x.slip.kg_per_bag))}</textarea></div>
+  <div class="lb">자동 만들기: 나중에. 미정인 항목이 있으면 출고증은 만들지 않고 "준 결정 필요"로 보여요.</div>
+  <div class="lb">노트북 연결</div>
+  ${(D.devices || []).map(d => `<div class="row"><span>${esc(d.name)}${d.revoked_at ? ' (끊김)' : ''}</span><span>${d.last_seen ? '마지막 ' + tm(d.last_seen) : '아직 연결 안 됨'} ${d.revoked_at ? '' : `<button class="bt br" style="min-height:36px;width:auto" data-a="drevoke" data-d="${esc(d.id)}">끊기</button>`}</span></div>`).join('') || '<div class="lb">연결된 노트북 없음</div>'}
+  <button class="bt" data-a="dreg">노트북 연결 코드 만들기</button><pre class="msg" id="dtok" hidden></pre>
   <div class="btns"><button class="bt" data-a="close">닫기</button><button class="bt bp" data-a="ssave">저장</button></div>
   <div class="lb" id="shMsg"></div>`;
   $('sheet').classList.add('on');
@@ -269,7 +371,12 @@ function readSettings() {
   const x = curSettings();
   $('sh').querySelectorAll('[data-s]').forEach(e => {
     const k = e.dataset.s, v = e.value.trim();
-    if (k.includes('.')) { const [f, p] = k.split('.'); x.factories[f][p] = v; }
+    if (k.startsWith('confirm.')) x.confirm[k.slice(8)] = e.tagName === 'TEXTAREA' ? e.value.replace(/\r/g, '').trim() : v;
+    else if (k === 'slip.enabled') x.slip.enabled = v === '켜기';
+    else if (k === 'slip.folder_alias') x.slip.folder_alias = unpairs(e.value, false);
+    else if (k === 'slip.kg_per_bag') x.slip.kg_per_bag = unpairs(e.value, true);
+    else if (k.startsWith('slip.')) x.slip[k.slice(5)] = v;
+    else if (k.includes('.')) { const [f, p] = k.split('.'); x.factories[f][p] = v; }
     else if (k === 'no_record_companies') x[k] = v.split(/[,，]/).map(t => t.trim()).filter(Boolean);
     else x[k] = v;
   });
@@ -287,7 +394,16 @@ document.addEventListener('click', async e => {
   if (a === 'edit') { openEdit(job(b.dataset.j)); return; }
   if (a === 'close') { closeSheet(); return; }
   if (a === 'settings') { e.preventDefault(); if (!DEMO && !uid) return; openSettings(); return; }
-  if (a === 'ssave') { const x = readSettings(); $('sheet').classList.remove('on'); cur = null; await act(() => API.saveSettings(x)); return; }
+  if (a === 'ssave') {
+    const x = readSettings(); const bad = Ship.checkTemplate(x.confirm.template);
+    if (bad) { $('shMsg').textContent = '확인 문자 틀: ' + bad; return; }
+    if (x.confirm.template === Ship.CONFIRM_DEFAULT) x.confirm.template = '';
+    if (x.slip.mode === '실제' && (Ship.CFG.SLIP || {}).mode !== '실제' && b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = '실제 모드로 저장'; $('shMsg').textContent = '실제 모드면 회사·제품 폴더에 새 출고증이 생겨요. 맞으면 한 번 더 눌러 주세요.'; return; } $('sheet').classList.remove('on'); cur = null; await act(() => API.saveSettings(x)); return; }
+  if (a === 'slips') { openSlips(job(b.dataset.j)); return; }
+  if (a === 'sreq' || a === 'sre') { const j = cur.slips; await act(() => API.slipRequest(j, a === 'sre', b.dataset.i)); openSlips(D.jobs.find(x => x.id === j.id)); return; }
+  if (a === 'scancel') { const j = cur.slips; await act(() => API.slipCancel(b.dataset.s)); openSlips(D.jobs.find(x => x.id === j.id)); return; }
+  if (a === 'dreg') { try { const tok = await API.deviceRegister('노트북'); const el = $('dtok'); el.hidden = false; el.textContent = tok; $('shMsg').textContent = '이 코드는 지금 한 번만 보여요. 노트북 설정 파일에 넣어 주세요.'; D.devices = (await (DEMO ? Promise.resolve(S.devices) : sb.from('ship_devices').select('id, name, created_at, last_seen, revoked_at').then(r => r.data))) || D.devices; } catch (err) { $('shMsg').textContent = '실패: ' + (err.message || err); } return; }
+  if (a === 'drevoke') { await act(() => API.deviceRevoke(b.dataset.d)); openSettings(); return; }
   if (a === 'iadd') { $('items').insertAdjacentHTML('beforeend', itemRow({}, $('items').children.length)); return; }
   if (a === 'idel') { b.closest('.it').remove(); return; }
   if (a === 'esave') {

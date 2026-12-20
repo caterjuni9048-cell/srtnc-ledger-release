@@ -1,4 +1,4 @@
-/* 장부 앱 — 출고 발주 문자 만들기 (v0.3.0). 브라우저와 node 시험에서 같이 씀.
+/* 장부 앱 — 출고 발주 문자 만들기 (v0.4.0). 브라우저와 node 시험에서 같이 씀.
    규칙 출처: 사용자가 고친 최종 양식(12/9~12/17). 확인 안 된 문구는 UNCONFIRMED 에 적음. */
 (function (root) {
   'use strict';
@@ -15,7 +15,24 @@
     LID_DISPATCH: { '백색': '백색', '황색': '노랑', '청색': '파랑', '녹색': '녹색', '회색': '회색', '적색': '빨강' },
     LIQUID_KG: 20,                                // 1말 = 20kg, 1세트 = 20kg
     LINE: '-------------------',
+    CONFIRM_TO: '',                               // 확인 문자 받는 사람(미정이면 빈칸)
+    CONFIRM_TEMPLATE: '',                         // 빈칸 = 기본 틀
   };
+  // ① 발주 확인 문자 기본 틀 — 이 틀의 출력은 v0.3.0 문자와 글자 하나 다르지 않음
+  const CONFIRM_DEFAULT = '[출고 발주 확인]\n- 납품일시 : {납품일시}\n- 납품장소 : {납품장소}\n- 제품 : {제품}\n{송장표기줄}\n{인수자줄}\n{출고기록줄}';
+  const CONFIRM_VARS = ['납품일시', '납품장소', '제품', '송장표기', '인수자', '출고기록', '송장표기줄', '인수자줄', '출고기록줄'];
+  // 틀 검사: 괄호 짝, 모르는 {이름}. 문제 없으면 ''.
+  function checkTemplate(t) {
+    t = String(t || '');
+    if (!t.trim()) return '틀이 비었어요';
+    let depth = 0;
+    for (const ch of t) { if (ch === '{') { if (depth) return '{ 안에 { 가 있어요'; depth = 1; } else if (ch === '}') { if (!depth) return '} 짝이 없어요'; depth = 0; } }
+    if (depth) return '{ 짝이 없어요';
+    const bad = [...t.matchAll(/\{([^}]*)\}/g)].map(m => m[1]).filter(v => !CONFIRM_VARS.includes(v));
+    if (bad.length) return '모르는 이름: ' + bad.map(v => '{' + v + '}').join(', ');
+    if (t.length > 2000) return '틀이 너무 길어요';
+    return '';
+  }
   // 서버 설정 → CFG. s = {factories:{당진:{name,head,load,monLoadTime},공주:{...}}, no_record_companies:[], company_name, company_phone, logistics}
   function setConfig(x) {
     if (!x || typeof x !== 'object') return;
@@ -25,6 +42,10 @@
     if (typeof x.company_name === 'string') CFG.COMPANY_NAME = x.company_name.trim();
     if (typeof x.company_phone === 'string') CFG.COMPANY_PHONE = x.company_phone.trim();
     if (typeof x.logistics === 'string' && x.logistics.trim()) CFG.LOGISTICS = x.logistics.trim();
+    const c = x.confirm || {};
+    CFG.CONFIRM_TO = typeof c.to === 'string' ? c.to.trim() : '';
+    CFG.CONFIRM_TEMPLATE = typeof c.template === 'string' && c.template.trim() && !checkTemplate(c.template) ? c.template.replace(/\r/g, '') : '';
+    CFG.SLIP = x.slip && typeof x.slip === 'object' ? x.slip : {};
   }
   const UNCONFIRMED = ['당착 배차 문자 마무리 줄', '추가 묶음 마무리 줄', '공장 출고 문자 제목(야상·월도착)', '입차 문자 양식 전체'];
   const DOW = ['일', '월', '화', '수', '목', '금', '토'];
@@ -94,9 +115,35 @@
   }
   function confirmText(j) {
     const m = missing(j, '확인'); if (m.length) return { ok: false, missing: m };
-    const out = ['[출고 발주 확인]', ...confirmLines(j).map(([k, v]) => `- ${k} : ${v}`)];
-    if (j.company && !CFG.NO_RECORD_COMPANIES.includes(j.company)) out.push(`* 출고기록 : ${j.company}`);
-    return { ok: true, text: out.join('\n') };
+    const L = Object.fromEntries(confirmLines(j));
+    const rec = j.company && !CFG.NO_RECORD_COMPANIES.includes(j.company) ? j.company : '';
+    const V = { '납품일시': L['납품일시'], '납품장소': L['납품장소'], '제품': L['제품'], '송장표기': L['송장 표기'] || '', '인수자': L['인수자'] || '', '출고기록': rec,
+      '송장표기줄': L['송장 표기'] ? `- 송장 표기 : ${L['송장 표기']}` : '', '인수자줄': L['인수자'] ? `- 인수자 : ${L['인수자']}` : '', '출고기록줄': rec ? `* 출고기록 : ${rec}` : '' };
+    const out = [];
+    (CFG.CONFIRM_TEMPLATE || CONFIRM_DEFAULT).split('\n').forEach(line => {
+      const only = /^\s*\{([^}]+)\}\s*$/.exec(line);
+      if (only && !V[only[1]]) return;              // 값이 빈 {…} 한 줄은 지움
+      out.push(line.replace(/\{([^}]+)\}/g, (_, k) => V[k] ?? ''));
+    });
+    return { ok: true, text: out.join('\n'), to: CFG.CONFIRM_TO };
+  }
+
+  // ---------- ⑤ 출고증 요청 검사(서버 ship_slip_check 와 같은 규칙) ----------
+  const SLIP_D = { form_types: ['D1 지원 양식 종류', ['A', 'A,B,C']], date_style: ['D2 거래일자 모양', ['날짜값', '글자']], nested_copy: ['D3 중첩 사본 폴더', ['뺌', '포함']],
+    broken_formula: ['D4 깨진 수식 칸', ['지움', '그대로']], save_rule: ['D5 저장 폴더 규칙', ['회사', '제품']] };
+  function slipCheck(j, it, cfg) {
+    cfg = cfg || {}; const d = [], m = [];
+    if (cfg.enabled !== true) d.push('출고증 꺼짐');
+    Object.entries(SLIP_D).forEach(([k, [n, ok]]) => { if (!ok.includes(cfg[k])) d.push(n); });
+    [['arrive_date', '도착 날짜'], ['dest_addr', '하차지'], ['site_name', '현장명'], ['receiver', '인수자'], ['company', '회사']].forEach(([k, n]) => { if (!String(j[k] || '').trim()) m.push(n); });
+    if (!it || !it.product || !it.unit || !(Number(it.qty) > 0)) m.push('품목 수량·단위');
+    else {
+      if (isLiquid(it) && !it.lid_color && !/방청제/.test(it.product)) m.push('뚜껑색');
+      if (it.unit === '포' && !(Number((cfg.kg_per_bag || {})[it.product]) > 0)) m.push('포당 kg');
+    }
+    if (d.length) return { status: '준 결정 필요', reasons: d.concat(m) };
+    if (m.length) return { status: '빈 칸 있음', reasons: m };
+    return { status: '요청됨', reasons: [] };
   }
   const CHG_LABEL = { '납품일시': '납품일시변경', '납품장소': '납품장소변경', '제품': '제품수량변경', '송장 표기': '송장표기변경', '인수자': '인수자변경' };
   function changeText(oldJob, j) {
@@ -256,6 +303,6 @@
   }
   function isSentCopy(copied, outgoing) { return similarity(copied, outgoing) >= 0.9; }
 
-  const api = { CFG, setConfig, UNCONFIRMED, md, missing, blocked, suggestPallets, hasDong, confirmText, changeText, changeTextFromOld, dispatchText, factoryText, enterText, matchReply, similarity, isSentCopy, jobTons, blockName };
+  const api = { CFG, setConfig, CONFIRM_DEFAULT, checkTemplate, slipCheck, SLIP_D, UNCONFIRMED, md, missing, blocked, suggestPallets, hasDong, confirmText, changeText, changeTextFromOld, dispatchText, factoryText, enterText, matchReply, similarity, isSentCopy, jobTons, blockName };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.Ship = api;
 })(typeof window !== 'undefined' ? window : globalThis);
