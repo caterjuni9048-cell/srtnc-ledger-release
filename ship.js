@@ -18,8 +18,9 @@
     CONFIRM_TO: '',                               // 확인 문자 받는 사람(미정이면 빈칸)
     CONFIRM_TEMPLATE: '',                         // 빈칸 = 기본 틀
   };
-  // ① 발주 확인 문자 기본 틀 — 이 틀의 출력은 v0.3.0 문자와 글자 하나 다르지 않음
-  const CONFIRM_DEFAULT = '[출고 발주 확인]\n- 납품일시 : {납품일시}\n- 납품장소 : {납품장소}\n- 제품 : {제품}\n{출고공장줄}\n{송장표기줄}\n{인수자줄}\n{출고기록줄}';
+  // ① 발주 확인 문자 기본 틀 — v0.5.6(12/21) 사용자 예시 모양: 공장·출고기록 줄 없음(틀에 넣으면 나옴)
+  const CONFIRM_DEFAULT = '[출고 발주 확인]\n- 납품일시 : {납품일시}\n- 납품장소 : {납품장소}\n- 제품 : {제품}\n{송장표기줄}\n{인수자줄}';
+  const tplUses = name => (CFG.CONFIRM_TEMPLATE || CONFIRM_DEFAULT).includes('{' + name); // 틀에 {출고공장…} 같은 이름이 있나
   const CONFIRM_VARS = ['납품일시', '납품장소', '제품', '출고공장', '송장표기', '인수자', '출고기록', '출고공장줄', '송장표기줄', '인수자줄', '출고기록줄'];
   const factoryLabel = f => f ? `${f} 공장` : ''; // 공장 표기는 어디서나 '당진 공장' 모양 하나
   // 틀 검사: 괄호 짝, 모르는 {이름}. 문제 없으면 ''.
@@ -82,10 +83,10 @@
     need(job.arrive_date, 'arrive_date');
     if (job.ship_type !== '당착') need(job.arrive_time, 'arrive_time');
     need(job.dest_addr, 'dest_addr');
-    if (job.dest_addr) need(hasDong(job.dest_addr), 'dong');
+    if (job.dest_addr && kind !== '확인' && kind !== '변경확인') need(hasDong(job.dest_addr), 'dong'); // 확인 문자는 동 이름 안 받음(12/21 예시)
     need(job.items && job.items.length, 'items');
     (job.items || []).forEach(it => { if (isLiquid(it) && !(it.unit === '세트' && /방청제/.test(it.product))) need(it.lid_color, 'lid_color', `${it.product} ${num(it.qty)}${it.unit}`); });
-    need(job.factory, 'factory'); // ① 확인 문자도 출고 공장을 골라야 만듦(틀에서 공장 줄을 지워도 같음)
+    if ((kind !== '확인' && kind !== '변경확인') || tplUses('출고공장')) need(job.factory, 'factory'); // ① 은 틀에 공장이 있을 때만 필수
     if (kind === '확인' || kind === '변경확인') return m;
     need(job.ship_type, 'ship_type'); need(job.load_date, 'load_date');
     (job.items || []).forEach(it => { if (it.unit === '톤' && it.pallets == null) need(false, 'pallets', it.product); });
@@ -102,18 +103,32 @@
   // ---------- ① 발주 확인 / 변경 확인 ----------
   function itemConfirm(it) {
     let s = `${it.product} ${num(it.qty)}${it.unit}`;
-    if (it.unit === '톤' && it.pallets) s += `(${num(it.pallets)}P)`;
     if (isLiquid(it) && it.lid_color) s += `(${it.lid_color})`;
     if (it.label === '무지') s += '(무지)';
     return s;
   }
+  // 시·도 줄이기 + 시·도 없는 서울 구 주소에 '서울' 붙이기 + 괄호 앞 한 칸 (확인 문자 전용)
+  const SIDO = [[/^서울(특별)?시$/, '서울'], [/^(부산|대구|인천|광주|대전|울산)(광역)?시$/, '$1'], [/^세종(특별자치)?시$/, '세종'], [/^경기도$/, '경기'],
+    [/^강원(특별자치)?도$/, '강원'], [/^충청북도$/, '충북'], [/^충청남도$/, '충남'], [/^(전라북도|전북특별자치도)$/, '전북'], [/^전라남도$/, '전남'],
+    [/^경상북도$/, '경북'], [/^경상남도$/, '경남'], [/^제주(특별자치)?도$/, '제주']];
+  const SEOUL_GU = ['종로구', '용산구', '성동구', '광진구', '동대문구', '중랑구', '성북구', '강북구', '도봉구', '노원구', '은평구', '서대문구', '마포구',
+    '양천구', '구로구', '금천구', '영등포구', '동작구', '관악구', '서초구', '강남구', '송파구', '강동구']; // 중구·강서구는 다른 시에도 있어 뺌
+  function confirmAddr(a) {
+    let s = String(a || '').replace(/\s+/g, ' ').trim();
+    const sp = s.indexOf(' '), first = sp < 0 ? s : s.slice(0, sp), rest = sp < 0 ? '' : s.slice(sp);
+    const hit = SIDO.find(([re]) => re.test(first));
+    if (hit) s = first.replace(hit[0], hit[1]) + rest;
+    else if (SEOUL_GU.includes(first)) s = '서울 ' + s;
+    return s.replace(/([^\s(])\(/g, '$1 (');
+  }
+  const noZeroHour = t => String(t || '').replace(/(^|[^0-9])0(\d)\s*시/g, '$1$2시');
+  const receiverName = r => /님$/.test(r) ? r : r + '님';
   function confirmLines(j) {
-    const when = j.ship_type === '당착' && !j.arrive_time ? `${md(j.arrive_date)} 당착` : `${md(j.arrive_date)} ${j.arrive_time} 도착`;
-    const L = [['납품일시', when], ['납품장소', j.site_name ? `${j.dest_addr} (${j.site_name})` : j.dest_addr],
-      ['제품', j.items.map(itemConfirm).join(' / ')]];
-    if (j.factory) L.push(['출고 공장', factoryLabel(j.factory)]);
+    const when = j.ship_type === '당착' && !j.arrive_time ? `${md(j.arrive_date)} 당착` : `${md(j.arrive_date)} ${noZeroHour(j.arrive_time)} 도착`;
+    const L = [['납품일시', when], ['납품장소', confirmAddr(j.dest_addr)], ['제품', j.items.map(itemConfirm).join(' / ')]];
+    if (j.factory && tplUses('출고공장')) L.push(['출고 공장', factoryLabel(j.factory)]);
     if (j.invoice_note) L.push(['송장 표기', j.invoice_note]);
-    if (j.receiver) L.push(['인수자', [j.receiver, j.phone].filter(Boolean).join(' ')]);
+    if (j.receiver) L.push(['인수자', [receiverName(String(j.receiver).trim()), j.phone].filter(Boolean).join(' ')]);
     return L;
   }
   function confirmText(j) {
@@ -168,7 +183,7 @@
       else if (before[k] === undefined) { out.push(`- ${k} : ${v}`); if (k !== '출고 공장') changed.push(out.length - 1); } // 공장 줄이 없던 옛 문자와 비교: 새 줄로만 보여 주고 변경으로 안 침
       else out.push(`- ${k} : ${v}`);
     });
-    if (j.company && !CFG.NO_RECORD_COMPANIES.includes(j.company)) out.push(`* 출고기록 : ${j.company}`);
+    if (tplUses('출고기록') && j.company && !CFG.NO_RECORD_COMPANIES.includes(j.company)) out.push(`* 출고기록 : ${j.company}`);
     return { ok: true, text: out.join('\n'), changedLines: changed };
   }
 
@@ -306,6 +321,6 @@
   }
   function isSentCopy(copied, outgoing) { return similarity(copied, outgoing) >= 0.9; }
 
-  const api = { CFG, setConfig, CONFIRM_DEFAULT, factoryLabel, checkTemplate, slipCheck, SLIP_D, UNCONFIRMED, md, missing, blocked, suggestPallets, hasDong, confirmText, changeText, changeTextFromOld, dispatchText, factoryText, enterText, matchReply, similarity, isSentCopy, jobTons, blockName };
+  const api = { CFG, setConfig, CONFIRM_DEFAULT, confirmAddr, tplUses, factoryLabel, checkTemplate, slipCheck, SLIP_D, UNCONFIRMED, md, missing, blocked, suggestPallets, hasDong, confirmText, changeText, changeTextFromOld, dispatchText, factoryText, enterText, matchReply, similarity, isSentCopy, jobTons, blockName };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.Ship = api;
 })(typeof window !== 'undefined' ? window : globalThis);

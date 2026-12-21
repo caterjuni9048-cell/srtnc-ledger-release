@@ -47,7 +47,7 @@ function freshJobs(list) {
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.5.5';
+const APP_VERSION = '0.5.6';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -413,7 +413,7 @@ function renderSettingsTab() {
   ${installCard()}
   <div class="cd"><b>장부 안전 규칙</b><div class="lb">새 파일 생성 없음 · 기존 장부 줄 추가만 · 임시 사본 확인 후 반영 · 장부 구조 변경 시 자동 반영 중지(항상 켜짐) · 드라이브 백업 사본 저장(준비 중)</div>
   <div class="row"><span>정식명</span><span>정식명 목록 · PC에서 관리 (준비 중)</span></div></div>
-  <div class="lb" style="text-align:center">버전 <span class="mono">0.5.5</span></div>`;
+  <div class="lb" style="text-align:center">버전 <span class="mono">0.5.6</span></div>`;
 }
 function render() {
   const P = pendingOf(D.jobs);
@@ -436,7 +436,7 @@ function render() {
 }
 function factoryPick(j) {
   const fs = Object.keys(Ship.CFG.FACTORY || {});
-  return `<div class="chips" role="group" aria-label="출고 공장 고르기"><span class="lb">출고 공장</span>${fs.map(f => `<button class="fc ${j.factory === f ? 'on' : ''}" data-a="pickfac" data-j="${esc(j.id)}" data-v="${esc(f)}" aria-pressed="${j.factory === f}">${esc(Ship.factoryLabel(f))}</button>`).join('')}${j.factory ? '' : '<span class="lb" style="color:#FDE68A">고르면 ① 발주 확인이 켜져요</span>'}</div>`;
+  return `<div class="chips" role="group" aria-label="출고 공장 고르기"><span class="lb">출고 공장</span>${fs.map(f => `<button class="fc ${j.factory === f ? 'on' : ''}" data-a="pickfac" data-j="${esc(j.id)}" data-v="${esc(f)}" aria-pressed="${j.factory === f}">${esc(Ship.factoryLabel(f))}</button>`).join('')}${j.factory ? '' : `<span class="lb" style="color:#FDE68A">${Ship.tplUses('출고공장') ? '고르면 ① 발주 확인이 켜져요' : '배차·공장 문자에 필요해요'}</span>`}</div>`;
 }
 function card(j, fresh) {
   const s = D.stage[j.id] || '신규', si = STAGES.indexOf(s);
