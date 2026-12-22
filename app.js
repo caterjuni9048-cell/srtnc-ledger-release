@@ -18,6 +18,7 @@ let TAB = TAB_OK(location.hash.slice(1)) ? location.hash.slice(1) : 'home';
 let FILTER = '전체', SERVER = DEMO ? 'demo' : 'wait', TREE = false, toastTimer = null;
 let DEMO_LAPTOP = false, DEMO_SCHEMA = false, DEMO_REJECT = false, REJ = null;
 const LAPTOP_MIN = 10;
+let NM = { st: 'none', err: '', names: [], aliases: [], kind: '제품', q: '', adding: null, saving: false };   // 정식명(3-1)
 let IMPORTING = null, IMPORT_RES = null; // 가져오기 잠금(자동·수동 겹침 방지) + 마지막 결과
 const LAST_KEY = 'ledger_last_import';
 const lastImport = () => { try { return localStorage.getItem(LAST_KEY); } catch (e) { return null; } };
@@ -47,7 +48,7 @@ function freshJobs(list) {
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.5.6';
+const APP_VERSION = '0.6.0';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -84,6 +85,15 @@ const SEED = () => ({
   texts: [], dispatch: {}, changed: {},
   reply: { body: '월요일 가상시 건 00가0000 홍기사 010-0000-0000 입차 오후 3시', ext: { load_date: '2026-12-19', city_gu: '가상시', car_no: '00가0000', car_size: '25톤', driver: '홍기사', driver_phone: '010-0000-0000', enter_time: '12/19(토) 오후 3시' }, done: false },
 });
+// 시험 모드 정식명(가짜). 서버 ledger_names·ledger_aliases 와 같은 모양
+const LN_SEED = () => {
+  const N = (id, kind, name, extra = {}) => ({ id, kind, name, category: kind === '제품' ? '제품' : kind, auto_input: true, status: '확정', note: '', ...extra });
+  const names = [N('n1', '제품', '제품A 상도'), N('n2', '제품', '제품B 코팅재'), N('n3', '제품', '제품C 프라이머'), N('n4', '제품', '제품D 라벨지', { category: '부자재', auto_input: false }),
+    N('n5', '제품', '제품E 모르타르', { status: '미확인', auto_input: false }), N('c1', '업체', '회사A'), N('c2', '업체', '회사B'), N('c3', '업체', '회사B(지점)'), N('s1', '규격', '20kg'), N('s2', '규격', '18L')];
+  const aliases = names.map(n => ({ alias: n.name, name_id: n.id, approved_by: '1단계 자동' })).concat([{ alias: '제품A상도', name_id: 'n1', approved_by: '1단계 자동' }, { alias: 'B코팅', name_id: 'n2', approved_by: '준' }, { alias: '상도A', name_id: 'n1', approved_by: '준' }]);
+  return { names, aliases };
+};
+const nkey = t => String(t ?? '').toLowerCase().replace(/[\s\-_]/g, '');   // 화면 찾기·시험 모드 열쇠(서버 ledger_key 의 일부). 실제 중복 판단은 서버 ledger_name_find·unique 가 함
 const DEMO_CFG = { factories: { 당진: { name: '공장P1', head: '공장P1', load: '공장P1' }, 공주: { name: '공장P2', head: '공장P2(지역)', load: '공장P2(지역)' } }, no_record_companies: ['회사X'], company_name: '회사H', company_phone: '010-0000-0000', logistics: '물류회사' };
 let S;
 const demoSave = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
@@ -164,6 +174,20 @@ const DemoAPI = {
   },
   async deviceRegister() { S.devices = S.devices || []; S.devices.push({ id: 'd' + Date.now(), name: '노트북', created_at: new Date().toISOString() }); demoSave(); return 'demo-' + Math.random().toString(16).slice(2); },
   async deviceRevoke(id) { const d = (S.devices || []).find(x => x.id === id); if (d) d.revoked_at = new Date().toISOString(); demoSave(); },
+  async names() {   // 시험용 손잡이: window.__demoLedgerFail(실패 흉내), window.__demoLedger(가짜 목록 바꾸기)
+    await new Promise(r => setTimeout(r, 10)); if (window.__demoLedgerFail) throw new Error('시험: 불러오기 실패');
+    if (window.__demoLedger) { S.ln = window.__demoLedger; window.__demoLedger = null; demoSave(); }
+    S.ln = S.ln || LN_SEED(); return { names: S.ln.names.map(x => ({ ...x })), aliases: S.ln.aliases.map(x => ({ ...x })) }; },
+  async nameFind(kind, text) {
+    S.ln = S.ln || LN_SEED(); const t = String(text || '').trim(); const byId = id => S.ln.names.find(n => n.id === id);
+    const hit = S.ln.aliases.find(a => byId(a.name_id).kind === kind && a.alias === t) || S.ln.aliases.find(a => byId(a.name_id).kind === kind && nkey(a.alias) === nkey(t));
+    return hit ? { name_id: hit.name_id, name: byId(hit.name_id).name, status: byId(hit.name_id).status, how: hit.alias === t ? '정확' : '열쇠' } : { name_id: null, name: null, status: null, how: '없음' };
+  },
+  async aliasAdd(row) {
+    S.ln = S.ln || LN_SEED(); await new Promise(r => setTimeout(r, 30));
+    if (S.ln.aliases.some(a => S.ln.names.find(n => n.id === a.name_id).kind === row.kind && nkey(a.alias) === nkey(row.alias))) { const e = new Error('duplicate key'); e.code = '23505'; throw e; }
+    S.ln.aliases.push({ alias: row.alias, name_id: row.name_id, approved_by: row.approved_by }); demoSave();
+  },
 };
 
 // ================= 서버 모드 =================
@@ -222,6 +246,13 @@ const CloudAPI = {
   async recheck() { await CloudAPI.rpc('ship_slip_recheck', {}); },
   async deviceRegister(name) { return CloudAPI.rpc('ship_device_register', { p_name: name }); },
   async deviceRevoke(id) { await CloudAPI.rpc('ship_device_revoke', { p_id: id }); },
+  async names() {   // 정식명(3-1): 설정 탭·정식명 시트에서만 읽음(처음 불러오기엔 안 넣음). 1000줄 넘어도 다 읽게 나눠 읽기
+    const all = async (t, cols) => { const out = []; for (let i = 0; ; i += 1000) { const { data, error } = await sb.from(t).select(cols).order('id').range(i, i + 999); if (error) throw error; out.push(...data); if (data.length < 1000) return out; } };
+    const [names, aliases] = await Promise.all([all('ledger_names', 'id, kind, name, category, auto_input, status, note'), all('ledger_aliases', 'id, alias, name_id, approved_by')]);
+    return { names, aliases };
+  },
+  async nameFind(kind, text) { const d = await CloudAPI.rpc('ledger_name_find', { p_kind: kind, p_text: text }); return (Array.isArray(d) ? d[0] : d) || { how: '없음' }; },
+  async aliasAdd(row) { const { error } = await sb.from('ledger_aliases').insert(row); if (error) throw error; },
 };
 const API = DEMO ? DemoAPI : CloudAPI;
 
@@ -411,9 +442,82 @@ function renderSettingsTab() {
   <div class="row"><span>새 건 자동 알림</span><span id="rtstate">${DEMO ? '시험 (가짜 신호)' : RT === 'on' ? '실시간 연결됨' : RT === 'wait' ? '연결 중' : '실시간 끊김 · 2분마다 확인'}</span></div>
   <button class="bt bp" data-a="settings">설정 고치기</button></div>
   ${installCard()}
-  <div class="cd"><b>장부 안전 규칙</b><div class="lb">새 파일 생성 없음 · 기존 장부 줄 추가만 · 임시 사본 확인 후 반영 · 장부 구조 변경 시 자동 반영 중지(항상 켜짐) · 드라이브 백업 사본 저장(준비 중)</div>
-  <div class="row"><span>정식명</span><span>정식명 목록 · PC에서 관리 (준비 중)</span></div></div>
-  <div class="lb" style="text-align:center">버전 <span class="mono">0.5.6</span></div>`;
+  <div class="cd"><b>장부 안전 규칙</b><div class="lb">새 파일 생성 없음 · 기존 장부 줄 추가만 · 임시 사본 확인 후 반영 · 장부 구조 변경 시 자동 반영 중지(항상 켜짐) · 드라이브 백업 사본 저장(준비 중)</div></div>
+  ${namesCard()}
+  <div class="lb" style="text-align:center">버전 <span class="mono">${APP_VERSION}</span></div>`;
+}
+// ---- 정식명(3-1): 보기·찾기·별칭 추가. 별칭 지우기·정식명 고치기는 화면에 없음(PC에서) ----
+let NM_P = null;
+function loadNames() {
+  if (NM_P) return NM_P;
+  NM.st = 'loading'; NM.err = '';
+  NM_P = (async () => {
+    try { const r = await API.names(); NM.names = r.names; NM.aliases = r.aliases; NM.st = 'ok'; }
+    catch (e) { NM.st = 'err'; NM.err = (e && e.message) || String(e); }
+  })().finally(() => { NM_P = null; });
+  return NM_P;
+}
+function nameCounts() {
+  const c = { 제품: 0, 업체: 0, 규격: 0 }; let un = 0;
+  NM.names.forEach(n => { if (n.kind in c) c[n.kind]++; if (n.status === '미확인') un++; });
+  return `제품 ${c.제품} · 업체 ${c.업체} · 규격 ${c.규격} · 미확인 ${un}`;
+}
+function namesCard() {
+  if (!DEMO && !uid) return '';
+  if (NM.st === 'none') setTimeout(async () => { if (NM.st !== 'none') return; await loadNames(); if (TAB === 'settings' && !sheetOpen()) render(); }, 0);
+  const sum = NM.st === 'ok' ? `<span class="mono" id="nmsum">${nameCounts()}</span>` : NM.st === 'err' ? '<span class="chip rd" id="nmsum">불러오기 실패</span>' : '<span class="lb" id="nmsum">불러오는 중…</span>';
+  return `<div class="cd" id="nmcard"><div class="top"><b>정식명</b></div><div class="row"><span>목록</span>${sum}</div>
+  <div class="lb">제품·업체·규격은 이 목록의 이름으로 장부에 들어가요. 다르게 적힌 이름은 별칭으로 연결해 주세요.</div>
+  <div class="btns">${NM.st === 'err' ? '<button class="bt" data-a="nretry">다시 불러오기</button>' : ''}<button class="bt bp" data-a="names">정식명 보기</button></div></div>`;
+}
+const NST = { '확정': 'ok', '미확인': 'am' };
+function namesList() {
+  if (NM.st === 'loading' || NM.st === 'none') return '<div class="lb">불러오는 중…</div>';
+  if (NM.st === 'err') return `<div class="warn" role="alert">정식명을 불러오지 못했어요: ${esc(NM.err)}</div><button class="bt" data-a="nretry">다시 불러오기</button>`;
+  const q = nkey(NM.q), al = {};
+  NM.aliases.forEach(a => { (al[a.name_id] = al[a.name_id] || []).push(a.alias); });
+  const hits = NM.names.filter(n => n.kind === NM.kind && (!q || nkey(n.name).includes(q) || (al[n.id] || []).some(a => nkey(a).includes(q))))
+    .sort((a, b) => a.name.localeCompare(b.name, 'ko'));
+  const rows = hits.slice(0, 50).map(n => {
+    const other = (al[n.id] || []).filter(a => a !== n.name);
+    const add = NM.adding === n.id ? `<div style="width:100%;margin-top:6px;display:flex;flex-direction:column;gap:6px"><label for="nalias" class="lb">'${esc(n.name)}'의 다른 이름</label><input id="nalias" maxlength="60" autocomplete="off" placeholder="장부·문자에 적힌 그대로">
+      <div class="btns"><button class="bt" data-a="nacancel">취소</button><button class="bt bp" data-a="nasave">저장</button></div><div class="lb" id="namsg" role="status"></div></div>` : '';
+    return `<div class="hl nmrow" style="flex-wrap:wrap" data-n="${esc(n.id)}"><div style="flex:1;min-width:0"><b>${esc(n.name)}</b> <span class="chip ${NST[n.status] || ''}">${esc(n.status)}</span>${n.category === '부자재' || !n.auto_input ? ' <span class="chip">자동 입력 제외</span>' : ''}
+      ${other.length ? `<div class="lb">별칭: ${other.map(esc).join(', ')}</div>` : ''}</div>${NM.adding === n.id ? '' : `<button class="bt sm" data-a="nadd" data-n="${esc(n.id)}">별칭 추가</button>`}${add}</div>`;
+  }).join('');
+  const more = hits.length > 50 ? `<div class="lb" id="nmore">${hits.length - 50}개 더 있어요 · 더 좁혀 찾아 주세요</div>` : '';
+  return `<div class="lb" id="ncount">${NM.kind} <span class="mono">${hits.length}</span>개</div>${rows || '<div class="lb">찾는 이름이 없어요.</div>'}${more}`;
+}
+function openNames() {
+  cur = { names: true }; NM.adding = null;
+  $('sh').innerHTML = `<h2 id="shT" style="margin:0;font-size:19px">정식명</h2>
+  <div class="chips" role="group" aria-label="종류">${['제품', '업체', '규격'].map(k => `<button class="fc ${NM.kind === k ? 'on' : ''}" data-a="nkind" data-v="${k}" aria-pressed="${NM.kind === k}">${k}</button>`).join('')}</div>
+  <label for="nq" class="lb">찾기 (정식명이나 별칭 일부)</label><input id="nq" value="${esc(NM.q)}" autocomplete="off" placeholder="예: 코팅재">
+  <div id="nlist">${namesList()}</div>
+  <div class="lb">별칭은 추가만 돼요. 잘못 넣은 별칭을 지우거나 정식명을 바꾸는 건 PC에서 해요.</div>
+  <div class="btns"><button class="bt" data-a="close">닫기</button></div>`;
+  $('sheet').classList.add('on');
+}
+function drawNames(focus) {
+  const el = $('nlist'); if (!el) return; el.innerHTML = namesList();
+  if (focus) { const i = $('nalias'); if (i) { i.focus(); if (i.scrollIntoView) i.scrollIntoView({ block: 'center' }); } }
+}
+async function saveAlias() {
+  const i = $('nalias'), m = $('namsg'), n = NM.names.find(x => x.id === NM.adding); if (!i || !n || NM.saving) return;
+  const t = i.value.trim();
+  if (!t) { m.textContent = '다른 이름을 적어 주세요.'; return; }
+  if (t.length > 60) { m.textContent = '60자 안으로 적어 주세요.'; return; }
+  const btn = document.querySelector('[data-a=nasave]'); NM.saving = true; if (btn) { btn.disabled = true; btn.textContent = '저장 중…'; }
+  const stop = text => { NM.saving = false; if (btn) { btn.disabled = false; btn.textContent = '저장'; } m.textContent = text; };
+  try {
+    const f = await API.nameFind(n.kind, t);
+    if (f && f.name_id) { stop(f.name_id === n.id ? '이미 이 정식명의 별칭이에요.' : `이미 '${f.name}'의 별칭이에요. 바꾸려면 PC에서 정리해 주세요.`); return; }
+    await API.aliasAdd({ kind: n.kind, alias: t, name_id: n.id, approved_by: '준' });
+  } catch (e) {
+    stop(e && e.code === '23505' ? '이미 같은 별칭이 있어요(다른 정식명일 수 있어요). 바꾸려면 PC에서 정리해 주세요.' : '저장 실패: ' + ((e && e.message) || e) + ' · 다시 눌러 주세요.'); return;
+  }
+  NM.saving = false; NM.adding = null; await loadNames(); drawNames();
+  toast(`'${n.name}'에 별칭 '${t}'을 추가했어요.`);
 }
 function render() {
   const P = pendingOf(D.jobs);
@@ -648,6 +752,12 @@ document.addEventListener('click', async e => {
   if (a === 'open') { openSheet(b.dataset.k, job(b.dataset.j)); return; }
   if (a === 'edit') { openEdit(job(b.dataset.j)); return; }
   if (a === 'close') { closeSheet(); return; }
+  if (a === 'names') { if (!DEMO && !uid) return; openNames(); if (NM.st !== 'ok') { await loadNames(); drawNames(); } return; }
+  if (a === 'nretry') { await loadNames(); if (cur && cur.names) drawNames(); else render(); return; }
+  if (a === 'nkind') { NM.kind = b.dataset.v; NM.adding = null; document.querySelectorAll('[data-a=nkind]').forEach(x => { const on = x.dataset.v === NM.kind; x.classList.toggle('on', on); x.setAttribute('aria-pressed', String(on)); }); drawNames(); return; }
+  if (a === 'nadd') { if (NM.saving) return; NM.adding = b.dataset.n; drawNames(true); return; }
+  if (a === 'nacancel') { if (NM.saving) return; NM.adding = null; drawNames(); return; }
+  if (a === 'nasave') { await saveAlias(); return; }
   if (a === 'settings') { if (!DEMO && !uid) return; openSettings(); return; }
   if (a === 'ssave') {
     const x = readSettings(); const bad = Ship.checkTemplate(x.confirm.template);
@@ -685,7 +795,8 @@ document.addEventListener('click', async e => {
     $('lmsg').textContent = error ? '보내기 실패: ' + error.message : '메일로 로그인 링크를 보냈어요. 이 기기에서 링크를 열어 주세요.'; return;
   }
 });
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('sheet').classList.contains('on')) closeSheet(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('sheet').classList.contains('on')) closeSheet(); if (e.key === 'Enter' && e.target && e.target.id === 'nalias') { e.preventDefault(); saveAlias(); } });
+document.addEventListener('input', e => { if (e.target && e.target.id === 'nq' && !NM.saving) { NM.q = e.target.value; NM.adding = null; drawNames(); } });
 $('sheet').addEventListener('click', e => { if (e.target.id === 'sheet') closeSheet(); });
 
 (async () => {
