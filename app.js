@@ -4,10 +4,8 @@ const CFG = window.LEDGER_CONFIG || {};
 const DEMO = /[?&]demo\b/.test(location.search) || !CFG.supabaseUrl || !CFG.anonKey || !window.supabase;
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const KCOL = { '확인': 'c', '변경확인': 'c', '배차': 'd', '공장출고': 'f', '입차': 'e' };
-const STAGES = ['신규', '발주확인', '배차요청', '공장전달', '배차확정', '입차안내'];
 const tm = iso => { const d = new Date(iso); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
-let D = { jobs: [], batches: {}, texts: [], stage: {}, reply: null, slips: [], devices: [] };
+let D = { jobs: [], batches: {}, texts: [], stage: {}, slips: [], devices: [], removed: [] };
 const SLIP_TONE = { '만들어짐': 'ok', '실패': 'rd', '준 결정 필요': 'am', '빈 칸 있음': 'am', '취소': '', '요청됨': '', '처리중': '', '저장중': '' };
 const itemKey = (j, it, i) => it.id || `${j.id}:${i}`;
 let msg = '';
@@ -52,7 +50,7 @@ function freshJobs(list) {
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.6.5';
+const APP_VERSION = '0.7.0';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -86,8 +84,7 @@ const SEED = () => ({
     { id: 'j3', company: '회사C', factory: null, ship_type: null, load_date: '2026-12-19', arrive_date: '2026-12-21', arrive_time: '오전 9시',
       dest_addr: '서울 다른구 다른로 1 (다른동)', items: [{ product: '제품C', use_type: '바닥', unit: '톤', qty: 6, pallets: 4, label: '무지' }] },
   ],
-  texts: [], dispatch: {}, changed: {},
-  reply: { body: '월요일 가상시 건 00가0000 홍기사 010-0000-0000 입차 오후 3시', ext: { load_date: '2026-12-19', city_gu: '가상시', car_no: '00가0000', car_size: '25톤', driver: '홍기사', driver_phone: '010-0000-0000', enter_time: '12/19(토) 오후 3시' }, done: false },
+  texts: [],
 });
 // 시험 모드 정식명(가짜). 서버 ledger_names·ledger_aliases 와 같은 모양
 // 시험 모드 장부 지도(가짜). 서버 ledger_books 와 같은 모양
@@ -117,47 +114,24 @@ let S;
 const demoSave = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
 const demoKey = j => j.ship_type && j.load_date && j.factory ? `${j.load_date}|${j.factory}|${j.ship_type}|1` : null;
 function demoLoad() {
-  D.jobs = S.jobs.map(j => ({ ...j, batch_id: demoKey(j), dispatch: S.dispatch[j.id], changed_after_send: !!S.changed[j.id] }));
+  D.jobs = S.jobs.filter(j => !j.removed).map(j => ({ ...j, batch_id: demoKey(j) })); D.removed = S.jobs.filter(j => j.removed).map(j => ({ ...j }));
   D.batches = {}; D.jobs.forEach(j => { if (j.batch_id) { const [load_date, factory, ship_type] = j.batch_id.split('|'); D.batches[j.batch_id] = { id: j.batch_id, load_date, factory, ship_type, seq: 1 }; } });
-  D.texts = S.texts; D.reply = S.reply.done ? null : S.reply;
-  D.stage = {}; D.jobs.forEach(j => D.stage[j.id] = demoStage(j));
+  D.texts = S.texts || []; D.stage = S.stage || {};
 }
-function demoStage(j) {
-  const sent = k => sentOf(k, tgt(k, j));
-  if (j.batch_id && sent('입차')) return '입차안내';
-  if (j.dispatch?.match_state === '사용자 확정') return '배차확정';
-  if (j.batch_id && sent('공장출고')) return '공장전달';
-  if (j.batch_id && sent('배차')) return '배차요청';
-  if (sent('확인')) return '발주확인';
-  return '신규';
-}
+let DEMO_FORMS = [];   // 시험 모드 양식 묶음(저장 안 함)
 const DemoAPI = {
   async load() { Ship.setConfig(S.settings || DEMO_CFG); demoLoad(); D.slips = S.slips || []; D.devices = S.devices || []; },
   async saveSettings(x) { S.settings = x; demoSave(); await DemoAPI.recheck(); },
-  async copy(kind, target, body) {
-    let t = S.texts.find(x => x.target === target && x.kind === kind && x.status === '유효' && !x.sent_at && x.body === body);
-    if (!t) {
-      S.texts.filter(x => x.target === target && KCOL[x.kind] === KCOL[kind] && x.status === '유효' && !x.sent_at).forEach(x => { x.status = '무효'; x.void_reason = '새 글로 바뀜'; });
-      const n = S.texts.filter(x => x.target === target && KCOL[x.kind] === KCOL[kind] && x.sent_at).length + 1;
-      t = { id: 't' + Date.now(), kind, target, body, status: '유효', issue_no: n, copy_count: 0 }; S.texts.push(t);
-    }
-    t.copy_count++; t.copied_at = new Date().toISOString(); demoSave(); return t;
-  },
-  async sent(kind, target, body, job) {
-    const t = await DemoAPI.copy(kind, target, body); t.copy_count--; t.sent_at = new Date().toISOString(); t.sent_by = '손';
-    if (KCOL[kind] === 'c') delete S.changed[job.id];
-    demoSave();
-  },
-  async undo(id) { const t = S.texts.find(x => x.id === id); if (t) { t.status = '무효'; t.void_reason = '되돌리기'; } demoSave(); },
   async saveJob(job, patch, items) {
     const j = S.jobs.find(x => x.id === job.id);
-    const hadSent = S.texts.some(t => t.status === '유효' && t.sent_at && (t.target === 'job:' + j.id || t.target === 'batch:' + demoKey(j)));
     Object.assign(j, patch); if (items) j.items = items;
-    if (hadSent) { S.texts.forEach(t => { if (t.status === '유효' && t.sent_at && (t.target === 'job:' + j.id || t.target === 'batch:' + demoKey(job))) { t.status = '무효'; t.void_reason = '보낸 뒤 내용 바뀜'; } }); S.changed[j.id] = true; }
     demoSave();
   },
-  async dispatch(jobId, ext) { S.dispatch[jobId] = { ...ext, match_state: '사용자 확정' }; S.reply.done = true; demoSave(); },
-  async replyLater() { S.reply.done = true; demoSave(); },
+  async removeJob(id) {   // 서버 ship_job_remove 와 같은 규칙
+    const j = S.jobs.find(x => x.id === id); if (!j) throw new Error('건이 없습니다'); j.removed = new Date().toISOString();
+    (S.slips || []).filter(x => x.job_id === id).forEach(x => { if (x.status === '저장중') x.cancel_requested = true; else if (!['만들어짐', '취소'].includes(x.status)) x.status = '취소'; }); demoSave();
+  },
+  async restoreJob(id) { const j = S.jobs.find(x => x.id === id); if (j) delete j.removed; demoSave(); },
   async slipRequest(job, force, itemId) {
     S.slips = S.slips || [];
     const cfg = (S.settings || {}).slip || {};
@@ -172,6 +146,9 @@ const DemoAPI = {
     });
     demoSave();
   },
+  async forms() { return DEMO_FORMS.map(({ product, ver, created_at }) => ({ product, ver, created_at })); },
+  async form(product, ver) { const f = DEMO_FORMS.find(x => x.product === product && x.ver === ver); return f && f.data; },
+  async saveForm(f) { DEMO_FORMS = DEMO_FORMS.filter(x => x.ver !== f.ver).concat({ ...f, created_at: new Date().toISOString() }); },
   async slipCancel(id) { const x = (S.slips || []).find(y => y.id === id); if (x && !['만들어짐', '취소'].includes(x.status)) x.status = '취소'; demoSave(); },
   async recheck() {
     const cfg = (S.settings || {}).slip || {};
@@ -221,33 +198,26 @@ let sb = null, uid = null, SETTINGS = {};
 const CloudAPI = {
   async load() {
     const since = new Date(Date.now() - 14 * 864e5).toISOString().slice(0, 10);
-    const [jobs, batches, texts, stage, st, slips, devs] = await Promise.all([
-      sb.from('ship_jobs').select('*, ship_items(*), ship_dispatch(*)').is('hidden_at', null).gte('arrive_date', since).order('load_date'),
+    const [jobs, batches, texts, stage, st, slips, devs, gone] = await Promise.all([
+      sb.from('ship_jobs').select('*, ship_items(*)').is('hidden_at', null).gte('arrive_date', since).order('load_date'),
       sb.from('ship_batches').select('*').gte('load_date', since),
       sb.from('ship_texts').select('*').gte('created_at', since),
       sb.from('ship_job_stage').select('id, stage'),
       sb.from('ship_settings').select('data'),
       sb.from('ship_slips').select('id, job_id, item_id, item_key, status, reasons, rev, stale, mode, out_name, out_folder, cancel_requested, attempts, requested_at, updated_at, snapshot').gte('requested_at', since),
       sb.from('ship_devices').select('id, name, created_at, last_seen, revoked_at').order('created_at'),
+      sb.from('ship_jobs').select('id, company, site_name, dest_addr, arrive_date, hidden_at, ship_items(product, qty, unit, line_no)').eq('hide_reason', '준 삭제').gte('arrive_date', since),
     ]);
-    for (const r of [jobs, batches, texts, stage, st, slips, devs]) if (r.error) throw r.error;
+    for (const r of [jobs, batches, texts, stage, st, slips, devs, gone]) if (r.error) throw r.error;
     D.slips = slips.data.map(x => ({ ...x, product: x.snapshot?.item?.product })); D.devices = devs.data;
     SETTINGS = (st.data && st.data[0] && st.data[0].data) || {}; Ship.setConfig(SETTINGS);
-    D.jobs = jobs.data.map(j => ({ ...j, items: (j.ship_items || []).sort((a, b) => a.line_no - b.line_no), dispatch: Array.isArray(j.ship_dispatch) ? j.ship_dispatch[0] : j.ship_dispatch }));
+    D.jobs = jobs.data.map(j => ({ ...j, items: (j.ship_items || []).sort((a, b) => a.line_no - b.line_no) }));
+    D.removed = gone.data.map(j => ({ ...j, removed: j.hidden_at, items: (j.ship_items || []).sort((a, b) => a.line_no - b.line_no) }));
     D.batches = Object.fromEntries(batches.data.map(b => [b.id, b]));
     D.texts = texts.data.map(t => ({ ...t, target: t.job_id ? 'job:' + t.job_id : 'batch:' + t.batch_id }));
     D.stage = Object.fromEntries(stage.data.map(s => [s.id, s.stage]));
-    D.reply = null;
   },
   async rpc(fn, args) { const { data, error } = await sb.rpc(fn, args); if (error) throw error; return data; },
-  async copy(kind, target, body) {
-    const [k, id] = target.split(':');
-    const tid = await CloudAPI.rpc('ship_text_save', { p_kind: kind, p_job: k === 'job' ? id : null, p_batch: k === 'batch' ? id : null, p_body: body });
-    const c = await CloudAPI.rpc('ship_text_copied', { p_id: tid });
-    return { id: tid, copy_count: c };
-  },
-  async sent(kind, target, body) { const t = await CloudAPI.copy(kind, target, body); await CloudAPI.rpc('ship_text_sent', { p_id: t.id, p_by: '손', p_msg: null }); },
-  async undo(id) { await CloudAPI.rpc('ship_text_void', { p_id: id, p_reason: '되돌리기' }); },
   async saveJob(job, patch, items) {
     const diff = Object.keys(patch).filter(k => (patch[k] ?? '') !== (job[k] ?? ''));   // 실제로 바꾼 칸만 '준이 고침'
     const edited = [...new Set([...(job.user_edited || []), ...diff])];
@@ -264,11 +234,16 @@ const CloudAPI = {
       }
     }
     await CloudAPI.rpc('ship_assign_batch', { p_job: job.id });
+    if ((D.slips || []).some(x => x.job_id === job.id)) await CloudAPI.rpc('ship_job_resnap', { p_job: job.id });   // 기다리는 출고증은 고친 내용으로(SQL 011)
   },
-  async dispatch(jobId, ext) { await CloudAPI.rpc('ship_dispatch_set', { p_job: jobId, p: ext, p_state: '사용자 확정', p_msg: null }); },
+  async removeJob(id) { await CloudAPI.rpc('ship_job_remove', { p_job: id }); },   // 지우지 않고 숨김(SQL 011). 업무비서 업무는 그대로
+  async restoreJob(id) { await CloudAPI.rpc('ship_job_restore', { p_job: id }); },
   async importTasks() { return CloudAPI.rpc('ship_import_tasks', {}); },
   async saveSettings(x) { const { error } = await sb.from('ship_settings').upsert({ owner_id: uid, data: x }); if (error) throw error; await CloudAPI.rpc('ship_slip_recheck', {}); },
   async slipRequest(job, force, itemId) { await CloudAPI.rpc('ship_slip_request', { p_job: job.id, p_force: !!force, p_item: itemId || null }); },
+  async forms() { const { data, error } = await sb.from('ship_slip_forms').select('product, ver, created_at').order('created_at', { ascending: false }); if (error) throw error; return data; },
+  async form(product, ver) { const { data, error } = await sb.from('ship_slip_forms').select('data').eq('product', product).eq('ver', ver).single(); if (error) throw error; return data.data; },
+  async saveForm(f) { const { error } = await sb.from('ship_slip_forms').insert({ product: f.product, ver: f.ver, data: f.data }); if (error && error.code !== '23505') throw error; },   // 23505 = 같은 묶음이 이미 있음
   async slipCancel(id) { await CloudAPI.rpc('ship_slip_cancel', { p_id: id }); },
   async recheck() { await CloudAPI.rpc('ship_slip_recheck', {}); },
   async deviceRegister(name) { return CloudAPI.rpc('ship_device_register', { p_name: name }); },
@@ -287,29 +262,6 @@ async function allRows(t, cols) { const out = []; for (let i = 0; ; i += 1000) {
 const API = DEMO ? DemoAPI : CloudAPI;
 
 // ================= 공통 =================
-const batchOf = j => j.batch_id ? D.batches[j.batch_id] : null;
-const tgt = (kind, j) => KCOL[kind] === 'c' ? 'job:' + j.id : (j.batch_id ? 'batch:' + j.batch_id : null);
-const live = (kind, target) => D.texts.filter(t => t.target === target && KCOL[t.kind] === KCOL[kind] && t.status === '유효');
-const sentOf = (kind, target) => live(kind, target).find(t => t.sent_at);
-function btnState(kind, j) {
-  const t = live(kind, tgt(kind, j)).pop();
-  if (!t) return '아직';
-  return t.sent_at ? `보냄 ${tm(t.sent_at)}${t.issue_no > 1 ? ' · ' + t.issue_no + '번째' : ''}` : `복사 ${t.copy_count}번 · 아직 안 보냄`;
-}
-function lastSentConfirmBody(j) { // 무효가 된 옛 확인 문자(보낸 것) — 변경 확인용
-  return D.texts.filter(t => t.target === 'job:' + j.id && KCOL[t.kind] === 'c' && t.sent_at).sort((a, b) => String(a.sent_at).localeCompare(String(b.sent_at))).pop()?.body;
-}
-function build(kind, j) {
-  if (KCOL[kind] === 'c') {
-    const old = j.changed_after_send && !sentOf('확인', tgt('확인', j)) ? lastSentConfirmBody(j) : null;
-    return old ? { ...Ship.changeTextFromOld(old, j), change: true } : Ship.confirmText(j);
-  }
-  const B = batchOf(j); if (!B) return { ok: false, missing: ['종류(당착·야상·월도착)'] };
-  const grp = D.jobs.filter(x => x.batch_id === j.batch_id);
-  if (kind === '배차') return Ship.dispatchText(B, grp);
-  if (kind === '공장출고') return Ship.factoryText(B, grp);
-  return Ship.enterText(B, grp);
-}
 function renderPending() {
   const groups = {};
   const facs = [...new Set([...Object.keys(Ship.CFG.FACTORY || {}), ...D.jobs.map(j => j.factory).filter(Boolean)])];
@@ -317,14 +269,10 @@ function renderPending() {
   const shown = D.jobs.filter(j => FILTER === '전체' || j.factory === FILTER);
   const fr = freshJobs(shown), frIds = new Set(fr.map(j => j.id));
   shown.forEach(j => { if (frIds.has(j.id)) return; const k = j.batch_id || 'none'; (groups[k] = groups[k] || []).push(j); });
-  const pend = D.texts.filter(t => t.status === '유효' && t.copied_at && !t.sent_at);
-  const old = pend.filter(t => Date.now() - Date.parse(t.copied_at) > 30 * 60e3);
   let h = `<div class="cd">${DEMO ? '' : `<div class="lb">업무비서 서버 · 최근 14일 출고 <span class="mono">${D.jobs.length}</span>건</div>`}${importBox()}</div>`;
   h += `<div class="chips" role="group" aria-label="공장 고르기">${['전체', ...facs].map(f => `<button class="fc ${FILTER === f ? 'on' : ''}" data-a="filter" data-v="${esc(f)}" aria-pressed="${FILTER === f}">${esc(f === '전체' ? '전체' : facName(f))}</button>`).join('')}<span class="lb" style="margin-left:auto">대기 <b class="mono" id="fcount">${pendingOf(shown).length}</b>건</span></div>`;
   h += `<div id="nmline">${nameLine()}</div>`;
-  if (pend.length) h += `<div class="warn" role="status">복사했지만 보냄 확인 안 된 문자 ${pend.length}건${old.length ? ` (30분 넘음 ${old.length}건)` : ''}. 보냈으면 [보냈어요]를 눌러 주세요.</div>`;
   if (fr.length) { h += `<div class="grp freshh" id="freshgrp"><span style="flex:1">새로 승인된 출고 <b class="mono">${fr.length}</b>건</span><button class="bt sm" data-a="freshx">신규 표시 지우기</button></div>`; fr.forEach(j => h += card(j, true)); }
-  if (D.reply) h += replyCard();
   if (!shown.length) h += `<div class="cd">처리할 출고 건이 없어요. 업무비서에서 승인한 출고 업무가 있으면 [업무비서에서 가져오기]를 눌러 주세요.</div>`;
   Object.keys(groups).sort((a, b) => a === 'none' ? -1 : b === 'none' ? 1 : (D.batches[a]?.load_date || '').localeCompare(D.batches[b]?.load_date || '')).forEach(k => {
     const g = groups[k];
@@ -368,9 +316,9 @@ function importBox() {
   <div class="lb" id="impline">${line}${last ? `${line ? ' · ' : ''}마지막 가져오기 <span class="mono">${tm(last)}</span> (이 기기)` : ''}</div>`;
 }
 const facName = f => (Ship.CFG.FACTORY && Ship.CFG.FACTORY[f] && Ship.CFG.FACTORY[f].name) || f;
+// 전에 ④ 입차 안내까지 끝낸 건(서버 기록)만 끝난 것으로 봄. 문자 버튼은 0.6.6에서 없앰(docs/15)
 const isDone = j => (D.stage[j.id] || '신규') === '입차안내';
 const pendingOf = list => list.filter(j => !isDone(j));
-const isToday = iso => iso && new Date(iso).toDateString() === new Date().toDateString();
 function laptop() {
   if (DEMO) return DEMO_LAPTOP ? 'on' : 'off';
   if (SERVER !== 'ok') return 'unknown';
@@ -382,8 +330,8 @@ function pill() {
   return `<span class="${sv[0]}">● ${sv[1]}</span><span class="${lp[0]}" id="lpstate">● ${lp[1]}</span><span class="dx">● 드라이브 준비 중</span>`;
 }
 function go(t) { if (!TAB_OK(t)) return; TAB = t; if (t === 'pending') markSeen(); try { history.replaceState(null, '', '#' + t); } catch (e) {} REJ = null; render(); try { window.scrollTo(0, 0); } catch (e) {} }
-function toast(text, undoId) {
-  const el = $('toast'); el.innerHTML = `<span style="flex:1">${esc(text)}</span>${undoId ? `<button class="bt sm" data-a="toundo" data-t="${esc(undoId)}">실행 취소</button>` : ''}`;
+function toast(text, backId) {
+  const el = $('toast'); el.innerHTML = `<span style="flex:1">${esc(text)}</span>${backId ? `<button class="bt sm" data-a="jback" data-j="${esc(backId)}">되살리기</button>` : ''}`;
   el.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(hideToast, 5000);
 }
 function hideToast() { clearTimeout(toastTimer); $('toast').classList.remove('on'); $('toast').innerHTML = ''; }
@@ -413,7 +361,6 @@ function flowNodes() {
 function renderHome() {
   const P = pendingOf(D.jobs), first = P[0];
   const d = new Date(), wd = '일월화수목금토'[d.getDay()];
-  const sentToday = D.texts.filter(t => t.status === '유효' && isToday(t.sent_at)).length;
   const made = D.slips.filter(x => x.status === '만들어짐').length;
   const lp = laptop();
   let hint = DEMO && DEMO_SCHEMA ? `<div class="stop" role="status">장부 구조가 바뀌어 ③에서 멈췄어요. 기존 장부 파일은 그대로 두었어요.</div>`
@@ -429,13 +376,12 @@ function renderHome() {
   <div class="line" id="flow">${flowNodes().map(([c, n, s]) => `<div class="nd ${c}"><i></i><span>${n}</span><span>${s}</span></div>`).join('')}</div>${hint}</div>
   <div class="kpi">
   <div class="cd"><span class="lb">처리 대기</span><b class="mono">${P.length}건</b></div>
-  <div class="cd"><span class="lb">오늘 보낸 문자</span><b class="mono">${sentToday}건</b></div>
   <div class="cd"><span class="lb">출고증 만들어짐</span><b class="mono">${made}건</b></div>
   <div class="cd"><span class="lb">구조 경고</span>${DEMO ? `<b class="mono" style="color:${DEMO_SCHEMA ? 'var(--rd)' : 'inherit'}">${DEMO_SCHEMA ? 1 : 0}건</b>` : '<b style="font-size:16px">준비 중</b>'}</div></div>
   ${treeCard()}
   ${first ? `<div class="cd"><div class="top"><b>먼저 처리할 출고</b><button class="bt sm" style="margin-left:auto" data-a="tab" data-v="pending">전체 보기 ▶</button></div>
   <div class="row"><span>회사</span><span>${esc(first.company || '회사 미정')}</span></div><div class="row"><span>도착</span><span class="mono">${first.arrive_date ? Ship.md(first.arrive_date) : '날짜 미정'} ${esc(first.arrive_time || '')}</span></div>
-  <div class="row"><span>단계</span><span>${esc(D.stage[first.id] || '신규')}</span></div><button class="bt bp" data-a="gojob" data-j="${esc(first.id)}">이 건 처리하기</button></div>` : '<div class="cd">처리할 출고 건이 없어요.</div>'}`;
+  <button class="bt bp" data-a="gojob" data-j="${esc(first.id)}">이 건 처리하기</button></div>` : '<div class="cd">처리할 출고 건이 없어요.</div>'}`;
 }
 // ---- 입력 탭(3-4): 회사·제품·규격은 정식명(확정·자동 입력 가능)에서만 고름. 저장은 5단계 전까지 꺼짐, 서버 쓰기 없음 ----
 const PKIND = { comp: ['업체', '회사'], prod: ['제품', '제품'], spec: ['규격', '규격'] }, UNITS = ['톤', '포', '말', '세트', 'kg'];
@@ -492,19 +438,18 @@ function renderHistory() {
   const when = t => t.sent_at || t.copied_at || t.created_at || '';
   const tx = [...D.texts].sort((a, b) => String(when(b)).localeCompare(String(when(a))));
   const st = t => t.status !== '유효' ? `<span class="chip">무효 · ${esc(t.void_reason || '')}</span>` : t.sent_at ? `<span class="chip ok">보냄</span>` : `<span class="chip am">복사만 ${t.copy_count || 0}번</span>`;
-  const rows = tx.map(t => `<div class="hl"><span class="mono lb" style="width:84px">${when(t) ? tm(when(t)) : ''}</span><span style="flex:1">${esc(t.kind)} · ${esc(name(t))}</span>${st(t)}</div>`).join('') || '<div class="lb">아직 문자 기록이 없어요.</div>';
+  const rows = tx.map(t => `<div class="hl"><span class="mono lb" style="width:84px">${when(t) ? tm(when(t)) : ''}</span><span style="flex:1">${esc(t.kind)} · ${esc(name(t))}</span>${st(t)}</div>`).join('');
   const sl = D.slips.map(x => `<div class="hl"><span class="mono lb" style="width:84px">${x.updated_at ? tm(x.updated_at) : ''}</span><span style="flex:1">${esc(x.product || '')} ${x.out_name ? '· ' + esc(x.out_name) : ''}</span><span class="chip ${SLIP_TONE[x.status] || ''}">${esc(x.status)}</span></div>`).join('') || '<div class="lb">아직 출고증 요청이 없어요.</div>';
   const warn = DEMO && DEMO_SCHEMA ? `<div class="stop"><b>장부 구조가 바뀌어 자동 반영을 멈췄어요</b><br>기존 장부 파일은 그대로 두었어요.<br><span style="text-decoration:line-through;color:#71717A">①~② 완료</span> · ③ 임시 사본 확인 멈춤 · ④~⑤ 안 함
   <button class="bt" disabled style="margin-top:8px">자동 반영 다시 켜기 · 구조 확인 전까지 꺼짐</button></div>` : '';
-  return `${demoBar()}${warn}<div class="cd"><b>문자 기록 (최근 14일)</b><div class="lb">보낸 문자를 되돌리려면 대기 탭에서 그 건의 버튼을 눌러 [보낸 것 되돌리기]를 쓰세요.</div>${rows}</div>
-  <div class="cd"><b>출고증</b>${sl}</div><div class="cd"><b>장부 반영 기록</b><span class="chip soon" style="align-self:flex-start">준비 중</span><div class="lb">기존 장부에 줄을 넣은 기록은 노트북 연결 단계에서 여기에 보여요.</div></div>`;
+  return `${demoBar()}${warn}${rows ? `<div class="cd"><b>지난 문자 기록 (최근 14일)</b><div class="lb">문자는 이제 업무비서에서 만들어요. 여기는 전에 만든 기록만 보여요.</div>${rows}</div>` : ''}
+  ${removedCard()}<div class="cd"><b>출고증</b>${sl}</div><div class="cd"><b>장부 반영 기록</b><span class="chip soon" style="align-self:flex-start">준비 중</span><div class="lb">기존 장부에 줄을 넣은 기록은 노트북 연결 단계에서 여기에 보여요.</div></div>`;
 }
 function renderSettingsTab() {
   const C = Ship.CFG, F = C.FACTORY || {}, sl = C.SLIP || {};
   const dev = (D.devices || []).filter(x => !x.revoked_at);
   return `<div class="cd"><b>설정 요약</b>
   <div class="row"><span>공장</span><span>${Object.keys(F).map(k => esc(F[k].name || k)).join(' · ') || '미정'}</span></div>
-  <div class="row"><span>물류</span><span>${esc(C.LOGISTICS || '미정')}</span></div>
   <div class="row"><span>출고증</span><span>${sl.enabled ? '켜짐' : '꺼짐'} · ${esc(sl.mode || '시험')} 모드</span></div>
   <div class="row"><span>노트북</span><span>${dev.length ? dev.map(d => `${esc(d.name)} ${d.last_seen ? '마지막 ' + tm(d.last_seen) : '아직 연결 안 됨'}`).join(', ') : '연결된 노트북 없음'}</span></div>
   <div class="row"><span>새 건 자동 알림</span><span id="rtstate">${DEMO ? '시험 (가짜 신호)' : RT === 'on' ? '실시간 연결됨' : RT === 'wait' ? '연결 중' : '실시간 끊김 · 2분마다 확인'}</span></div>
@@ -836,34 +781,50 @@ function render() {
 }
 function factoryPick(j) {
   const fs = Object.keys(Ship.CFG.FACTORY || {});
-  return `<div class="chips" role="group" aria-label="출고 공장 고르기"><span class="lb">출고 공장</span>${fs.map(f => `<button class="fc ${j.factory === f ? 'on' : ''}" data-a="pickfac" data-j="${esc(j.id)}" data-v="${esc(f)}" aria-pressed="${j.factory === f}">${esc(Ship.factoryLabel(f))}</button>`).join('')}${j.factory ? '' : `<span class="lb" style="color:#FDE68A">${Ship.tplUses('출고공장') ? '고르면 ① 발주 확인이 켜져요' : '배차·공장 문자에 필요해요'}</span>`}</div>`;
+  return `<div class="chips" role="group" aria-label="출고 공장 고르기"><span class="lb">출고 공장</span>${fs.map(f => `<button class="fc ${j.factory === f ? 'on' : ''}" data-a="pickfac" data-j="${esc(j.id)}" data-v="${esc(f)}" aria-pressed="${j.factory === f}">${esc(Ship.factoryLabel(f))}</button>`).join('')}</div>`;
 }
 const AUTO_COL = { 하차지: 'dest_addr', '동 이름': 'dest_addr', '도착 시간': 'arrive_time', 공장: 'factory', '공장(기본)': 'factory', 현장명: 'site_name', '현장명(같은 주소)': 'site_name', 인수자: 'receiver', '인수자(같은 현장)': 'receiver', 전화: 'phone', 종류: 'ship_type' };   // 준이 고친 칸은 '자동' 표시에서 뺌
 function card(j, fresh) {
-  const s = D.stage[j.id] || '신규', si = STAGES.indexOf(s);
+  const s = D.stage[j.id] || '신규';
   const it = (j.items || []).map(x => `<div>${esc(x.product)} ${x.qty}${x.unit}${x.lid_color ? ` <span class="chip">${esc(x.lid_color)}뚜껑</span>` : ''}${x.label === '무지' ? ' (무지)' : ''}<span style="float:right;color:#A1A1AA">${x.pallets ?? '?'}빠렛</span><div style="margin:3px 0 8px">${nmark('제품', x.product)}</div></div>`).join('') || '<div>품목 없음</div>';
-  const miss = Ship.missing(j, j.batch_id ? '공장출고' : '확인');
+  const miss = Ship.missing(j);
   const past = arrived(j), auto = (j.auto_filled || []).filter(k => !(j.user_edited || []).includes(AUTO_COL[k]));
   const guess = past ? [] : auto.filter(k => k.includes('(')), sure = auto.filter(k => !k.includes('('));   // 괄호 붙은 것 = 원문이 아니라 규칙·다른 건에서 온 값
-  const noDong = !past && miss.includes('하차지 동 이름');
-  const B = (kind, label) => { const r = build(kind, j); const dis = !r.ok; return `<div><button class="bt ${kind === '배차' ? 'bp' : ''}" data-a="open" data-k="${kind}" data-j="${esc(j.id)}" ${dis ? 'disabled' : ''}>${label}</button><div class="bs">${dis ? (kind === '입차' ? '배차 확정 후' : '빈 칸 있음') : btnState(kind, j)}</div></div>`; };
-  return `<section class="cd ${j.changed_after_send ? 'chg' : ''}${fresh ? ' fresh' : ''}" ${fresh ? 'data-fresh="1"' : ''}>
-  <div class="top">${fresh ? '<span class="chip nw">신규 승인</span>' : ''}<b>${esc(j.company || '회사 미정')} · ${esc(j.site_name || (j.dest_addr || '하차지 미정').split(' ').slice(0, 2).join(' '))}</b>${nmark('업체', j.company)}<span class="chip ${si ? 'ok' : ''}" style="margin-left:auto">${s}</span>${j.changed_after_send ? '<span class="chip am">변경됨 · 다시 보내야 함</span>' : ''}</div>
+  const noDong = !past && j.dest_addr && !Ship.hasDong(j.dest_addr);
+  return `<section class="cd${fresh ? ' fresh' : ''}" ${fresh ? 'data-fresh="1"' : ''}>
+  <div class="top">${fresh ? '<span class="chip nw">신규 승인</span>' : ''}<b>${esc(j.company || '회사 미정')} · ${esc(j.site_name || (j.dest_addr || '하차지 미정').split(' ').slice(0, 2).join(' '))}</b>${nmark('업체', j.company)}</div>
   ${s === '신규' ? factoryPick(j) : `<div class="row"><span>공장</span><span>${esc(j.factory ? Ship.factoryLabel(j.factory) : '미정')}</span></div>`}
   <div class="row"><span>도착</span><span>${j.arrive_date ? Ship.md(j.arrive_date) : '날짜 미정'} ${esc(j.arrive_time || (j.ship_type === '당착' ? '당착' : ''))}</span></div>
-  <div class="row"><span>하차지</span><span>${esc(j.dest_addr || '미정')}</span></div>
+  <div class="row"><span>하차지</span><span>${esc(j.dest_addr || '미정')}${noDong ? ` <button class="bt sm" data-a="dong" data-j="${esc(j.id)}">동 찾기</button>` : ''}</span></div>
   ${j.receiver ? `<div class="row"><span>인수자</span><span>${esc(j.receiver)} ${esc(j.phone || '')}</span></div>` : ''}
   ${j.note ? `<div class="row"><span>참조</span><span>${esc(j.note)}</span></div>` : ''}
   <div class="items">${it}</div>
   ${sure.length ? `<div class="lb autof">자동으로 채움: ${sure.map(esc).join(', ')}</div>` : ''}
   ${guess.length ? `<div class="lb autog" style="color:#FDE68A">자동으로 넣었어요 · 맞는지 봐 주세요: ${guess.map(esc).join(', ')}</div>` : ''}
-  ${past ? '<div class="lb pastj">도착일이 지난 건이에요 · 빈 칸을 안 채워도 돼요</div>' : miss.length ? `<div class="warn">빈 칸: ${miss.map(esc).join(', ')}${noDong ? ` <button class="bt sm" data-a="dong" data-j="${esc(j.id)}">동 찾기</button>` : ''}</div>` : ''}
-  <button class="bt" data-a="edit" data-j="${esc(j.id)}" style="min-height:48px">${miss.length && !past ? '빈 칸 채우기' : '고치기'}</button>
-  <div class="steps" aria-label="진행 단계 ${s}">${STAGES.map((x, i) => `<span class="st ${i < si ? 'd' : i === si ? 'n' : ''}">${x}</span>`).join('')}</div>
-  <div class="btns">${B('확인', '① 발주 확인')}${B('배차', '② 배차 문자')}${B('공장출고', '③ 공장 문자')}${B('입차', '④ 입차 문자')}</div>
-  <div><button class="bt" data-a="slips" data-j="${esc(j.id)}">⑤ 출고증</button><div class="bs">${esc(slipSummary(j))}</div></div>
+  ${past ? '<div class="lb pastj">도착일이 지난 건이에요 · 빈 칸을 안 채워도 돼요</div>' : miss.length ? `<div class="warn">빈 칸: ${miss.map(esc).join(', ')}</div>` : ''}
+  <div class="btns"><button class="bt" data-a="edit" data-j="${esc(j.id)}" style="min-height:48px">수정</button><button class="bt br" data-a="jdel" data-j="${esc(j.id)}" style="min-height:48px">삭제</button></div>
+  <div><button class="bt" data-a="slips" data-j="${esc(j.id)}">출고증</button><div class="bs">${esc(slipSummary(j))}</div></div>
   ${DEMO && DEMO_REJECT ? rejectBox(j) : ''}
   </section>`;
+}
+const jobName = j => `${j.company || '회사 미정'} · ${j.site_name || (j.dest_addr || '하차지 미정').split(' ').slice(0, 2).join(' ')}`;
+const jobItems = j => (j.items || []).map(x => `${x.product} ${x.qty}${x.unit}`).join(', ') || '품목 없음';
+function openRemove(j) {
+  cur = { remove: j.id };
+  const xs = slipsOf(j), made = xs.filter(x => x.status === '만들어짐'), sav = xs.filter(x => x.status === '저장중').length, wait = xs.filter(x => !['만들어짐', '저장중', '취소'].includes(x.status)).length;
+  $('sh').innerHTML = `<h2 id="shT" style="margin:0;font-size:19px">이 건을 삭제할까요?</h2>
+  <div class="cd"><b>${esc(jobName(j))}</b><div>${esc(jobItems(j))}</div><div class="lb">도착 ${j.arrive_date ? Ship.md(j.arrive_date) : '날짜 미정'} ${esc(j.arrive_time || '')}</div></div>
+  ${made.length ? `<div class="warn">이미 만든 출고증 파일 ${made.length}개는 노트북에 그대로 남아요: ${made.map(x => esc(x.out_name || x.product || '')).join(', ')}</div>` : ''}
+  ${sav ? `<div class="warn">지금 저장 중인 출고증 ${sav}개는 파일이 만들어질 수 있어요.</div>` : ''}
+  ${wait ? `<div class="lb">아직 안 만든 출고증 요청 ${wait}개는 취소돼요.</div>` : ''}
+  <div class="lb">장부앱 대기에서만 빠져요. 업무비서의 업무는 그대로이고, 새 건을 가져와도 다시 들어오지 않아요. 기록 탭에서 되살릴 수 있어요.</div>
+  <div class="btns"><button class="bt" data-a="close">취소</button><button class="bt" style="background:#B91C1C;border-color:#B91C1C" data-a="jdelok">삭제</button></div>`;
+  $('sheet').classList.add('on');
+}
+function removedCard() {
+  if (!D.removed.length) return '';
+  const rows = [...D.removed].sort((a, b) => String(b.removed).localeCompare(String(a.removed))).map(j => `<div class="hl" style="flex-wrap:wrap"><div style="flex:1;min-width:0"><b>${esc(jobName(j))}</b><div class="lb">${esc(jobItems(j))} · 도착 ${j.arrive_date ? Ship.md(j.arrive_date) : '미정'} · ${tm(j.removed)} 삭제</div></div><button class="bt sm" data-a="jback" data-j="${esc(j.id)}">되살리기</button></div>`).join('');
+  return `<div class="cd" id="rmcard"><b>삭제한 건 (도착일 기준 최근 14일)</b>${rows}</div>`;
 }
 function slipsOf(j) { return D.slips.filter(x => x.job_id === j.id); }
 function slipSummary(j) {
@@ -888,6 +849,7 @@ function slipLine(x) {
 }
 function openSlips(j) {
   cur = { slips: j };
+  if (FM.st === 'none' || FM.st === 'err') loadForms().then(() => { if (FM.list.length && cur && cur.slips && cur.slips.id === j.id) openSlips(j); });
   const cfg = Ship.CFG.SLIP || {}, mode = cfg.mode === '실제' ? '실제(회사·제품 폴더에 저장)' : '시험(시험 폴더에만 저장)';
   const rows = (j.items || []).map((it, i) => {
     const key = itemKey(j, it, i), x = slipsOf(j).find(y => y.item_key === key || y.item_id === key);
@@ -898,44 +860,108 @@ function openSlips(j) {
     return `<div class="cd" style="margin:8px 0"><div class="top"><b>${esc(it.product)} ${esc(it.qty)}${esc(it.unit)}</b>
       <span class="chip ${SLIP_TONE[st] || ''}" style="margin-left:auto">${esc(st)}</span>${x && x.mode === '시험' && x.out_name ? '<span class="chip">시험</span>' : ''}${x && x.stale ? '<span class="chip am">내용 바뀜 · 다시 만들기</span>' : ''}</div>
       ${x ? `<div class="lb">${esc(slipLine(x))}</div>` : ''}${old ? '<div class="warn">1시간 넘게 저장중이에요. 노트북을 켜서 프로그램을 한 번 돌리면 정리돼요.</div>' : ''}
+      ${formOf(it) ? `<button class="bt bp" data-a="sview" data-i="${esc(key)}">미리보기 · 카톡 · 다운로드</button>` : ''}
       <div class="btns">${btn}${cancel}</div></div>`;
   }).join('') || '<div class="lb">품목이 없어요.</div>';
-  $('sh').innerHTML = `<h2 id="shT" style="margin:0;font-size:19px">⑤ 출고증 · ${esc(j.company || '')} ${esc(j.site_name || '')}</h2>
-  <div class="lb">제품마다 출고증 한 파일. 기존 양식을 복사해 칸만 채우고, 기존 파일은 덮어쓰지 않아요. 노트북이 켜져 있을 때 만들어져요.</div>
+  $('sh').innerHTML = `<h2 id="shT" style="margin:0;font-size:19px">출고증 · ${esc(j.company || '')} ${esc(j.site_name || '')}</h2>
+  <div class="lb">[미리보기]는 노트북 없이 바로 돼요. [만들기 요청]은 노트북 폴더에 새 엑셀 파일로 저장해요(노트북이 켜져 있을 때, 기존 파일은 덮어쓰지 않음).</div>
   <div class="row"><span>지금 모드</span><span>${esc(mode)}</span></div>
   ${rows}
   <div class="btns"><button class="bt" disabled title="나중에">자동 만들기 · 나중에</button><button class="bt" data-a="close">닫기</button></div>
   <div class="lb" id="shMsg"></div>`;
   $('sheet').classList.add('on');
 }
-function replyCard() {
-  const rows = D.jobs.filter(j => j.batch_id);
-  const m = Ship.matchReply(D.reply.ext, rows);
-  const c = m.candidates.map((j, i) => `<label class="r"><input type="radio" name="rp" value="${esc(j.id)}" ${i === 0 ? 'checked' : ''}> ${esc(j.company)} · ${esc(j.dest_addr)}</label>`).join('');
-  return `<section class="cd" style="border-color:#F59E0B"><div class="top"><b>${esc(Ship.CFG.LOGISTICS)} 회신 · ${m.state}</b></div>
-  <div class="lb">받은 문자(예시)</div><pre class="msg">${esc(D.reply.body)}</pre>
-  <div class="row"><span>차량</span><span>${esc(D.reply.ext.car_no)} · ${esc(D.reply.ext.car_size)}</span></div>
-  <div class="row"><span>기사</span><span>${esc(D.reply.ext.driver)} ${esc(D.reply.ext.driver_phone)}</span></div>
-  <div class="row"><span>입차</span><span>${esc(D.reply.ext.enter_time)}</span></div>
-  <fieldset style="border:1px solid #3A3A3C;border-radius:12px;margin:0"><legend class="lb">어느 건에 넣을까요?</legend>${c}</fieldset>
-  <div class="btns"><button class="bt" data-a="rlater">나중에</button><button class="bt bp" data-a="rput">이 건에 넣기 (확정)</button></div>
-  <div class="lb">블록 이름·날짜·시·구가 모두 맞을 때만 자동으로 넣어요. ④ 입차 문자는 확정한 건만 켜져요.</div></section>`;
+// ---- 앱에서 출고증 만들기(설계 16): 미리보기 → 카톡 보내기·다운로드. 만드는 규칙은 slipmake.js, 양식 묶음은 서버(내 계정만) ----
+let FM = { st: 'none', list: [], err: '', full: {} }, SV = null, SV_N = 0, LIBS = null;
+async function loadForms() {
+  FM.st = 'loading';
+  try { FM.list = await API.forms(); FM.st = 'ok'; FM.err = ''; } catch (e) { FM.list = []; FM.st = 'err'; FM.err = (e && e.message) || String(e); }
+}
+const latestForm = p => FM.list.filter(x => x.product === p).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0];
+const formOf = it => { const fa = (Ship.CFG.SLIP || {}).folder_alias || {}; return latestForm(fa[it.product] || it.product); };   // 이름 연결은 노트북 프로그램과 같은 설정(폴더 별칭)
+const unb64 = t => Uint8Array.from(atob(t), c => c.charCodeAt(0));
+const formHash = async d => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode([d.layout, d.xlsx, d.pdf, d.png].join('\n'))))].map(x => x.toString(16).padStart(2, '0')).join('');
+const addScript = src => new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => { s.remove(); no(new Error('프로그램 조각을 못 받았어요: ' + src)); }; document.head.append(s); });
+function slipLibs() {   // 처음 쓸 때만 받음(약 4MB). 실패하면 다음에 다시
+  LIBS = LIBS || (async () => {
+    const [font] = await Promise.all([fetch('vendor/baekmuk-dotum.ttf').then(r => { if (!r.ok) throw new Error('글꼴을 못 받았어요'); return r.arrayBuffer(); }), window.PDFLib || addScript('vendor/pdf-lib.min.js'), window.fontkit || addScript('vendor/fontkit.umd.min.js')]);
+    const face = new FontFace('SlipDotum', font); await face.load(); document.fonts.add(face);
+    return { font, lib: window.PDFLib, fk: window.fontkit };
+  })().catch(e => { LIBS = null; throw e; });
+  return LIBS;
+}
+async function makeSlip(j, it) {
+  const f = formOf(it); if (!f) throw new SlipMake.SlipStop('이 제품은 아직 앱용 양식이 없어요');
+  const d = FM.full[f.ver] || await API.form(f.product, f.ver);
+  if (!d || await formHash(d) !== f.ver) throw new Error('양식 파일이 깨졌어요. 만들지 않았어요');
+  FM.full[f.ver] = d;
+  const lay = JSON.parse(d.layout);
+  if ((lay.not_for || []).some(x => x && String(j.company || '').includes(x))) throw new SlipMake.SlipStop('이 회사 출고증은 양식이 달라 아직 앱에서 못 만들어요');   // 회사 이름은 양식 묶음(비공개)에만
+  const vals = SlipMake.values(j, it, lay), items = SlipMake.place(vals, lay), L = await slipLibs();
+  const img = await createImageBitmap(new Blob([unb64(d.png)], { type: 'image/png' })), c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+  SlipMake.drawPreview(c.getContext('2d'), img, items, lay, 'SlipDotum');
+  const png = await new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(new Error('미리보기 그림을 못 만들었어요')), 'image/png'));
+  const pdf = await SlipMake.makePdf(unb64(d.pdf), L.font, items, L.lib, L.fk), xlsx = await SlipMake.makeXlsx(unb64(d.xlsx), lay, vals, `app:${j.id}`);
+  const name = SlipMake.fileName(lay.maker, f.product, it, j), F = (b, ext, type) => new File([b], `${name}.${ext}`, { type });
+  return { warn: vals._warn, name, png: F(png, 'png', 'image/png'), pdf: F(pdf, 'pdf', 'application/pdf'), xlsx: F(xlsx, 'xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') };
+}
+const isPhone = () => /Android|iPhone|iPad/i.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+const canSend = f => { try { return !!(navigator.canShare && navigator.share && navigator.canShare({ files: [f] })); } catch (e) { return false; } };
+function svDrop() { if (SV && SV.url) URL.revokeObjectURL(SV.url); SV = null; }
+async function openSlipView(j, key) {
+  const it = (j.items || []).find((x, i) => itemKey(j, x, i) === key); if (!it) return;
+  svDrop(); const n = ++SV_N; cur = { slipview: j }; SV = { n, j, key }; drawSlipView(it, '<div class="lb" id="svwait">만드는 중… 처음 한 번은 글꼴을 받느라 조금 걸려요.</div>');
+  try {
+    const r = await makeSlip(j, it); if (!SV || SV.n !== n) return;
+    Object.assign(SV, r, { url: URL.createObjectURL(r.png) });
+    const phone = isPhone() && canSend(r.pdf);
+    drawSlipView(it, `${r.warn.map(x => `<div class="warn">${esc(x)}</div>`).join('')}
+    <img id="svimg" src="${SV.url}" alt="출고증 미리보기" style="width:100%;background:#fff;border-radius:8px">
+    ${phone ? `<button class="bt bp" data-a="svkakao" data-v="pdf">카톡으로 보내기 (PDF)</button>${canSend(r.png) ? '<button class="bt" data-a="svkakao" data-v="png">카톡으로 보내기 (그림)</button>' : ''}<div class="lb">누르면 앱 고르는 창이 떠요. 카카오톡 → 받는 사람을 고르면 보내져요.</div>`
+      : '<button class="bt bp" data-a="svcopy">카톡으로 보내기 (그림 복사)</button><div class="lb">누른 뒤 카톡 대화창에서 Ctrl+V 하면 출고증 그림이 들어가요.</div>'}
+    <div class="btns"><button class="bt" data-a="svdown" data-v="pdf">다운로드 PDF</button><button class="bt" data-a="svdown" data-v="xlsx">다운로드 엑셀</button></div>
+    ${phone ? '<div class="lb">엑셀은 폰이 바로 보내기를 막아요. [다운로드 엑셀] 뒤 폰의 파일 앱에서 카톡으로 공유하세요.</div>' : ''}`);
+  } catch (e) {
+    if (!SV || SV.n !== n) return;
+    drawSlipView(it, `<div class="warn" id="sverr">${esc(e && e.name === 'SlipStop' ? '만들지 않았어요 · ' + e.message : '못 만들었어요 · ' + ((e && e.message) || e))}</div>`);
+  }
+}
+function drawSlipView(it, body) {
+  const j = SV.j;
+  $('sh').innerHTML = `<h2 id="shT" style="margin:0;font-size:19px">출고증 미리보기</h2>
+  <div class="lb">${esc(j.company || '')} · ${esc(j.site_name || '')} · ${esc(it.product)} ${esc(it.qty)}${esc(it.unit)}</div>
+  ${body}
+  <div class="btns"><button class="bt" data-a="svback">뒤로</button><button class="bt" data-a="edit" data-j="${esc(j.id)}">내용 수정</button></div>
+  <div class="lb" id="shMsg" role="status"></div>`;
+  $('sheet').classList.add('on');
+}
+async function svSend(kind) {   // 받는 사람 고르기·보내기는 카톡에서 준이 직접
+  const f = SV && SV[kind]; if (!f) return;
+  try { await navigator.share({ files: [f] }); }
+  catch (e) { if (e && e.name !== 'AbortError' && $('shMsg')) $('shMsg').textContent = '보내기 창을 못 열었어요. [다운로드]로 받아 카톡에서 보내 주세요.'; }
+}
+async function svCopy() {
+  if (!SV || !SV.png) return;
+  try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': SV.png })]); $('shMsg').textContent = '출고증 그림을 복사했어요. 카톡 대화창에서 Ctrl+V 하세요.'; }
+  catch (e) { $('shMsg').textContent = '그림을 복사하지 못했어요. [다운로드 PDF]로 받아 카톡에 끌어다 놓으세요.'; }
+}
+function svDown(kind) {
+  const f = SV && SV[kind]; if (!f) return;
+  const u = URL.createObjectURL(f), a = document.createElement('a'); a.href = u; a.download = f.name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 60e3);
+  $('shMsg').textContent = `받았어요: ${f.name}`;
+}
+const formsLine = () => FM.st === 'ok' ? (FM.list.length ? [...new Set(FM.list.map(x => x.product))].map(p => `${esc(p)} (${tm(latestForm(p).created_at)})`).join(', ') : '아직 없음') : FM.st === 'err' ? '불러오기 실패: ' + esc(FM.err) : '불러오는 중…';
+async function putForms(file) {
+  const say = t => { const e = $('fmMsg'); if (e) e.textContent = t; };
+  try {
+    const x = JSON.parse(await file.text());
+    if (!x || x.kind !== 'srtnc-slip-forms' || !Array.isArray(x.forms) || !x.forms.length) throw new Error('출고증 양식 파일이 아니에요');
+    for (const f of x.forms) { const l = JSON.parse(f.data.layout); if (l.product !== f.product || await formHash(f.data) !== f.ver) throw new Error(`${f.product} 양식이 깨졌어요`); }   // 다 맞을 때만 넣기 시작
+    for (const f of x.forms) { say(`${f.product} 넣는 중…`); await API.saveForm(f); }
+    await loadForms(); if ($('fmList')) $('fmList').innerHTML = formsLine(); say(FM.st === 'ok' ? `넣었어요: ${x.forms.map(f => f.product).join(', ')}` : '넣은 뒤 확인을 못 했어요: ' + FM.err);
+  } catch (e) { say('넣지 못했어요: ' + ((e && e.message) || e)); }
 }
 let cur = null;
-function openSheet(kind, j) {
-  const r = build(kind, j); if (!r.ok) return;
-  const target = tgt(kind, j), sent = sentOf(kind, target);
-  const body = r.changedLines ? r.text.split('\n').map((l, i) => r.changedLines.includes(i) ? `<span class="c">${esc(l)}</span>` : esc(l)).join('\n') : esc(r.text);
-  cur = { kind: r.change ? '변경확인' : kind, target, text: r.text, j, sentId: sent?.id };
-  $('sh').innerHTML = `<h2 id="shT" style="margin:0;font-size:19px">${{ '확인': r.change ? '① 발주 변경 확인' : '① 발주 확인', '배차': '② 배차 문자', '공장출고': '③ 공장 출고 문자', '입차': '④ 입차 문자' }[kind]} 미리보기</h2>
-  ${r.draft ? '<div class="warn">입차 문자 양식은 아직 미확인이에요. 초안으로만 보세요.</div>' : ''}
-  ${sent ? `<div class="warn" role="alert">${tm(sent.sent_at)}에 보냈어요. 같은 글을 다시 보내면 중복이에요.</div>` : ''}
-  <pre class="msg">${body}</pre>
-  <div class="btns"><button class="bt bp" data-a="copy">복사</button><button class="bt bg" data-a="sent" ${sent ? 'disabled' : ''}>보냈어요</button></div>
-  <div class="btns"><button class="bt br" data-a="undo" ${sent ? '' : 'disabled'}>보낸 것 되돌리기</button><button class="bt" data-a="close">닫기</button></div>
-  <div class="lb" id="shMsg">복사만 하면 단계는 그대로예요. 직접 보낸 뒤 [보냈어요]를 눌러 주세요.</div>`;
-  $('sheet').classList.add('on'); $('sh').querySelector('[data-a=copy]').focus();
-}
 const OPT = (list, v) => list.map(x => `<option value="${esc(x)}" ${x === (v ?? '') ? 'selected' : ''}>${x || '고르기'}</option>`).join('');
 function itemRow(x, i) {
   return `<div class="it" data-i="${i}"><input aria-label="제품" data-f="product" value="${esc(x.product || '')}" placeholder="제품"><input aria-label="수량" data-f="qty" inputmode="decimal" value="${esc(x.qty ?? '')}" placeholder="수량">
@@ -945,21 +971,24 @@ function itemRow(x, i) {
   <input type="hidden" data-f="id" value="${esc(x.id || '')}"></div>`;
 }
 function openEdit(j) {
-  cur = { edit: j };
+  cur = { edit: j }; const st = slipsOf(j);
   const F = (k, label, v, extra = '') => `<label for="e_${k}">${label}</label><input id="e_${k}" data-k="${k}" value="${esc(v ?? '')}" ${extra}>`;
-  $('sh').innerHTML = `<h2 id="shT" style="margin:0;font-size:19px">${esc(j.company || '')} 칸 고치기</h2>
+  $('sh').innerHTML = `<h2 id="shT" style="margin:0;font-size:19px">${esc(j.company || '')} 수정</h2>
+  ${st.some(x => x.status === '만들어짐') ? '<div class="warn">이미 만든 출고증 파일은 바뀌지 않아요. 저장한 뒤 [출고증]에서 [다시 만들기]를 누르면 새 파일이 생기고 옛 파일은 남아요.</div>' : ''}
+  ${st.some(x => ['요청됨', '처리중'].includes(x.status)) ? '<div class="lb">기다리는 출고증은 고친 내용으로 만들어져요.</div>' : ''}${st.some(x => x.status === '저장중') ? '<div class="warn">지금 저장 중인 출고증은 고치기 전 내용일 수 있어요. \'내용 바뀜\'이 뜨면 [다시 만들기]를 눌러 주세요.</div>' : ''}
   <div class="fm">
+  ${F('company', '회사', j.company)}
   <label for="e_ship_type">종류</label><select id="e_ship_type" data-k="ship_type">${OPT(['', '당착', '야상', '월도착'], j.ship_type)}</select>
   <label for="e_factory">공장</label><select id="e_factory" data-k="factory">${OPT(['', '당진', '공주'], j.factory)}</select>
   ${F('load_date', '상차일', j.load_date, 'type="date"')}${F('arrive_date', '도착일', j.arrive_date, 'type="date"')}${F('arrive_time', '도착 시간', j.arrive_time, 'placeholder="오전 7시"')}
   ${F('dest_addr', '하차지', j.dest_addr, 'placeholder="시·도 + 주소 + (동)"')}${F('site_name', '현장명', j.site_name)}${F('receiver', '인수자', j.receiver)}${F('phone', '전화', j.phone, 'inputmode="tel"')}
-  ${F('invoice_note', '송장 표기', j.invoice_note, 'placeholder="실제와 다를 때만"')}${F('ship_no', '출고번호', j.ship_no)}
+  ${F('invoice_note', '송장 표기', j.invoice_note, 'placeholder="실제와 다를 때만"')}${F('ship_no', '출고번호', j.ship_no)}${F('note', '참조', j.note)}
   </div>
   <div class="lb">품목 (제품 · 수량 · 단위 · 빠렛 / 용도 · 뚜껑색 · 라벨)</div>
   <div id="items">${(j.items || []).map(itemRow).join('')}</div>
   <button class="bt" data-a="iadd">품목 더하기</button>
   <div class="btns"><button class="bt" data-a="close">닫기</button><button class="bt bp" data-a="esave">저장</button></div>
-  <div class="lb" id="shMsg">이미 보낸 문자가 있는 건을 고치면 그 문자는 무효가 되고 '변경됨'으로 표시돼요.</div>`;
+  <div class="lb" id="shMsg"></div>`;
   $('sheet').classList.add('on');
 }
 // ---- 동 찾기(우편번호 서비스, 열쇠 없음). 고르면 하차지 끝에 (동)만 붙임. 찾을 주소만 보내고 회사·사람 이름은 안 보냄 ----
@@ -975,7 +1004,7 @@ const dongQuery = a => { const s = String(a || '').replace(/\([^)]*\)?/g, ' ').s
 const guOf = a => (String(a || '').match(/[가-힣]+[구군](?=\s)/) || [])[0] || '';
 function dongResult(j, d) {   // 우편번호 창에서 고른 답 → 새 하차지(또는 이유)
   const dong = String(d.bname1 || d.bname || '').trim(), g = guOf(j.dest_addr), full = `${d.roadAddress || ''} ${d.jibunAddress || d.autoJibunAddress || ''} ${d.address || ''}`;
-  if (!/[동읍면리가]$/.test(dong)) return { err: '고른 주소에 동 이름이 없어요. [빈 칸 채우기]에서 적어 주세요.' };
+  if (!/[동읍면리가]$/.test(dong)) return { err: '고른 주소에 동 이름이 없어요. [수정]에서 적어 주세요.' };
   if (g && !full.includes(g)) return { err: `고른 주소가 ${g}가 아니에요. 다시 골라 주세요.` };
   const flat = t => String(t).replace(/\s+/g, ''), key = flat((dongQuery(j.dest_addr).match(/[가-힣0-9]+(?:로|길|동|리)\s*\d+(?:-\d+)?$/) || [])[0] || ''), at = key ? flat(full).indexOf(key) : -1;
   if (!key || at < 0 || /[\d-]/.test(flat(full)[at + key.length] || '') && !flat(d.roadAddress || '').endsWith(key) && !flat(d.jibunAddress || d.autoJibunAddress || '').endsWith(key)) return { err: `고른 주소가 '${dongQuery(j.dest_addr)}'와 달라요. 다시 골라 주세요.` };
@@ -1001,7 +1030,7 @@ async function openDong(j) {
       closeSheet(); await act(() => API.saveJob(j, { dest_addr: r.addr })); if (!msg) toast(`하차지에 (${r.dong})을 붙였어요.`);
     } }).embed($('dongbox'), { q: dongQuery(j.dest_addr) }); };
     show(); $('dongmsg').textContent = '';
-  } catch (e) { if (cur === me) $('dongmsg').textContent = '주소 찾기를 열지 못했어요. [빈 칸 채우기]에서 동 이름을 적어 주세요.'; }
+  } catch (e) { if (cur === me) $('dongmsg').textContent = '주소 찾기를 열지 못했어요. [수정]에서 동 이름을 적어 주세요.'; }
 }
 function readEdit() {
   const patch = {};
@@ -1011,30 +1040,23 @@ function readEdit() {
   const bad = items.find(i => !i.product || !(i.qty > 0) || (i.pallets != null && !(i.pallets >= 0)));
   return { patch, items, bad };
 }
-function curSettings() {
-  const C = Ship.CFG, F = C.FACTORY;
-  return { factories: { 당진: { name: F['당진'].name, head: F['당진'].head, load: F['당진'].load, monLoadTime: F['당진'].monLoadTime }, 공주: { name: F['공주'].name, head: F['공주'].head, load: F['공주'].load, monLoadTime: F['공주'].monLoadTime } },
-    no_record_companies: C.NO_RECORD_COMPANIES.slice(), company_name: C.COMPANY_NAME, company_phone: C.COMPANY_PHONE, logistics: C.LOGISTICS,
-    confirm: { to: C.CONFIRM_TO, template: C.CONFIRM_TEMPLATE || Ship.CONFIRM_DEFAULT },
-    slip: { enabled: false, auto: false, mode: '시험', form_types: '미정', date_style: '미정', nested_copy: '미정', broken_formula: '미정', save_rule: '미정', folder_alias: {}, kg_per_bag: {}, ...(C.SLIP || {}) } };
+function curSettings() {   // 서버에 있던 설정 그대로 + 화면에 있는 칸(공장 이름·출고증). 없앤 문자 설정값도 지우지 않고 보존
+  const x = JSON.parse(JSON.stringify((DEMO ? S.settings || DEMO_CFG : SETTINGS) || {})), F = Ship.CFG.FACTORY;
+  x.factories = x.factories || {}; Object.keys(F).forEach(k => { x.factories[k] = { ...(x.factories[k] || {}), name: F[k].name }; });
+  x.slip = { enabled: false, auto: false, mode: '시험', form_types: '미정', date_style: '미정', nested_copy: '미정', broken_formula: '미정', save_rule: '미정', folder_alias: {}, kg_per_bag: {}, ...(x.slip || {}) };
+  return x;
 }
 const pairs = o => Object.entries(o || {}).map(([k, v]) => `${k}=${v}`).join('\n');
 const unpairs = (t, num) => Object.fromEntries(String(t || '').split('\n').map(l => l.split('=')).filter(a => a.length === 2 && a[0].trim() && a[1].trim()).map(([k, v]) => [k.trim(), num ? Number(v) : v.trim()]).filter(([, v]) => !num || v > 0));
 function openSettings() {
+  if (FM.st !== 'ok') loadForms().then(() => { if ($('fmList')) $('fmList').innerHTML = formsLine(); });
   cur = { settings: true }; const x = curSettings();
   const SEL = (k, label, v, list) => `<label for="s_${k}">${label}</label><select id="s_${k}" data-s="${k}">${list.map(o => `<option ${o === v ? 'selected' : ''}>${o}</option>`).join('')}</select>`;
   const F = (k, label, v, extra = '') => `<label for="s_${k}">${label}</label><input id="s_${k}" data-s="${k}" value="${esc(v ?? '')}" ${extra}>`;
-  const fac = (k, t) => `${F(k + '.name', t + ' 이름(배차 문자)', x.factories[k].name)}${F(k + '.head', t + ' 머리말', x.factories[k].head)}${F(k + '.load', t + ' 상차지', x.factories[k].load)}${F(k + '.monLoadTime', t + ' 월도착 상차시간', x.factories[k].monLoadTime)}`;
   $('sh').innerHTML = `<h2 id="shT" style="margin:0;font-size:19px">설정</h2>
-  <div class="lb">문자에 들어가는 회사·공장 이름과 연락처예요. 서버에 내 계정으로만 저장돼요.</div>
-  <div class="fm">${fac('당진', '당진')}${fac('공주', '공주')}
-  ${F('no_record_companies', '출고기록 줄 뺄 회사', x.no_record_companies.join(', '), 'placeholder="쉼표로 나눠 적기"')}
-  ${F('company_name', '우리 회사 이름', x.company_name)}${F('company_phone', '우리 회사 연락처', x.company_phone, 'inputmode="tel"')}${F('logistics', '물류회사 이름', x.logistics)}</div>
-  <h3 style="margin:14px 0 4px;font-size:16px">① 발주 확인 문자</h3>
-  <div class="fm">${F('confirm.to', '받는 사람 (비우면 "준 결정 필요")', x.confirm.to)}
-  <label for="s_confirm.template">문구 틀</label><textarea id="s_confirm.template" data-s="confirm.template" rows="8">${esc(x.confirm.template)}</textarea></div>
-  <div class="lb">쓸 수 있는 이름: {납품일시} {납품장소} {제품} {송장표기줄} {인수자줄} {출고기록줄} (값이 없는 {…줄}은 그 줄을 지워요)</div>
-  <h3 style="margin:14px 0 4px;font-size:16px">⑤ 출고증</h3>
+  <div class="lb">서버에 내 계정으로만 저장돼요.</div>
+  <div class="fm">${Object.keys(x.factories).map(k => F(k + '.name', k + ' 공장 이름', x.factories[k].name)).join('')}</div>
+  <h3 style="margin:14px 0 4px;font-size:16px">출고증</h3>
   <div class="fm">${SEL('slip.enabled', '출고증 만들기', x.slip.enabled ? '켜기' : '끄기', ['끄기', '켜기'])}
   ${SEL('slip.mode', '모드', x.slip.mode, ['시험', '실제'])}
   ${SEL('slip.form_types', 'D1 지원 양식 (지금은 A형만 만들어요)', x.slip.form_types, ['미정', 'A', 'A,B,C'])}
@@ -1045,6 +1067,9 @@ function openSettings() {
   <label for="s_slip.folder_alias">폴더 별칭 (이름=폴더 이름, 한 줄에 하나)</label><textarea id="s_slip.folder_alias" data-s="slip.folder_alias" rows="3">${esc(pairs(x.slip.folder_alias))}</textarea>
   <label for="s_slip.kg_per_bag">포당 kg (제품=kg, 한 줄에 하나)</label><textarea id="s_slip.kg_per_bag" data-s="slip.kg_per_bag" rows="2">${esc(pairs(x.slip.kg_per_bag))}</textarea></div>
   <div class="lb">자동 만들기: 나중에. 미정인 항목이 있으면 출고증은 만들지 않고 "준 결정 필요"로 보여요.</div>
+  <div class="lb">앱에서 만드는 출고증 양식 (미리보기·카톡용)</div>
+  <div class="row"><span>들어 있는 양식</span><span id="fmList">${formsLine()}</span></div>
+  <label class="bt" style="display:flex;align-items:center;justify-content:center;cursor:pointer">양식 파일 넣기<input type="file" id="fmFile" accept=".json,application/json" style="position:absolute;opacity:0;width:1px;height:1px"></label><div class="lb" id="fmMsg" role="status"></div>
   <div class="lb">노트북 연결</div>
   ${(D.devices || []).map(d => `<div class="row"><span>${esc(d.name)}${d.revoked_at ? ' (끊김)' : ''}</span><span>${d.last_seen ? '마지막 ' + tm(d.last_seen) : '아직 연결 안 됨'} ${d.revoked_at ? '' : `<button class="bt br" style="min-height:36px;width:auto" data-a="drevoke" data-d="${esc(d.id)}">끊기</button>`}</span></div>`).join('') || '<div class="lb">연결된 노트북 없음</div>'}
   <button class="bt" data-a="dreg">노트북 연결 코드 만들기</button><pre class="msg" id="dtok" hidden></pre>
@@ -1056,25 +1081,22 @@ function readSettings() {
   const x = curSettings();
   $('sh').querySelectorAll('[data-s]').forEach(e => {
     const k = e.dataset.s, v = e.value.trim();
-    if (k.startsWith('confirm.')) x.confirm[k.slice(8)] = e.tagName === 'TEXTAREA' ? e.value.replace(/\r/g, '').trim() : v;
-    else if (k === 'slip.enabled') x.slip.enabled = v === '켜기';
+    if (k === 'slip.enabled') x.slip.enabled = v === '켜기';
     else if (k === 'slip.folder_alias') x.slip.folder_alias = unpairs(e.value, false);
     else if (k === 'slip.kg_per_bag') x.slip.kg_per_bag = unpairs(e.value, true);
     else if (k.startsWith('slip.')) x.slip[k.slice(5)] = v;
     else if (k.includes('.')) { const [f, p] = k.split('.'); x.factories[f][p] = v; }
-    else if (k === 'no_record_companies') x[k] = v.split(/[,，]/).map(t => t.trim()).filter(Boolean);
-    else x[k] = v;
   });
   return x;
 }
-function closeSheet() { $('sheet').classList.remove('on'); cur = null; render(); }
+function closeSheet() { svDrop(); $('sheet').classList.remove('on'); cur = null; render(); }
 async function refresh() { try { await API.load(); if (!DEMO) SERVER = 'ok'; } catch (e) { msg = '불러오기 실패: ' + (e.message || e); if (!DEMO) SERVER = 'err'; } render(); }
 async function act(fn) { try { await fn(); msg = ''; } catch (e) { msg = '저장 실패: ' + (e.message || e); } await refresh(); }
 document.addEventListener('click', async e => {
   const b = e.target.closest('[data-a]'); if (!b) return;
   const a = b.dataset.a, job = id => D.jobs.find(j => String(j.id) === String(id));
   if (a === 'tab') { go(b.dataset.v); return; }
-  if (a === 'pickfac') { const j = job(b.dataset.j); if (!j || j.factory === b.dataset.v) return; await act(() => API.saveJob(j, { factory: b.dataset.v })); if (!msg) toast(`${Ship.factoryLabel(b.dataset.v)}으로 정했어요. ① 발주 확인을 눌러 문자를 만드세요.`); return; }
+  if (a === 'pickfac') { const j = job(b.dataset.j); if (!j || j.factory === b.dataset.v) return; await act(() => API.saveJob(j, { factory: b.dataset.v })); if (!msg) toast(`${Ship.factoryLabel(b.dataset.v)}으로 정했어요.`); return; }
   if (a === 'dong') { const j = job(b.dataset.j); if (j) await openDong(j); return; }
   if (a === 'filter') { FILTER = b.dataset.v; render(); return; }
   if (a === 'tree') { TREE = !TREE; render(); return; }
@@ -1083,7 +1105,6 @@ document.addEventListener('click', async e => {
   if (a === 'rejr') { if (REJ) REJ.reason = b.dataset.v; render(); return; }
   if (a === 'rejc') { REJ = null; render(); return; }
   if (a === 'rejok') { if (!REJ || !REJ.reason) return; const r = REJ.reason; REJ = null; render(); toast(`시험: '${r}' 사유로 거절했어요. 저장은 안 돼요.`); return; }
-  if (a === 'toundo') { const id = b.dataset.t; hideToast(); if (id) await act(() => API.undo(id)); return; }
   if (a === 'gojob') { go('pending'); const el = document.querySelector(`[data-a=edit][data-j="${b.dataset.j}"]`); if (el && el.scrollIntoView) el.closest('section').scrollIntoView({ block: 'start' }); return; }
   if (a === 'reset') { S = SEED(); demoSave(); DEMO_LAPTOP = DEMO_SCHEMA = DEMO_REJECT = false; REJ = null; clearTimeout(sigTimer); DEFER = AGAIN = false; setSeen(new Date().toISOString()); try { localStorage.removeItem(FRESH_KEY); } catch (e) {} await refresh(); return; }
   if (a === 'import') { await runImport(false); return; }
@@ -1093,8 +1114,10 @@ document.addEventListener('click', async e => {
   if (a === 'install') { const ev = INSTALL_EVT; if (!ev) return; INSTALL_EVT = null; try { await ev.prompt(); const r = await ev.userChoice; INSTALL_MSG = r && r.outcome === 'accepted' ? '설치했어요. 홈 화면의 장부정리 아이콘으로 여세요.' : '설치를 취소했어요. Chrome 메뉴 ⋮ → 홈 화면에 추가로도 설치할 수 있어요.'; } catch (err) { INSTALL_MSG = 'Chrome 메뉴 ⋮ → 홈 화면에 추가(또는 앱 설치)를 눌러 주세요'; } render(); return; }
   if (a === 'newx') { markSeen(); render(); return; }
   if (a === 'dapprove') { if (!DEMO) return; S.q = S.q || []; const k = 'EFGHIJKLMN'[(S.qn = (S.qn || 0) + 1) % 10]; S.q.push({ id: 'jq' + S.qn, task_id: 'dq' + S.qn, company: '회사' + k, factory: null, ship_type: null, load_date: '2026-12-21', arrive_date: '2026-12-23', arrive_time: '오전 9시', dest_addr: '경기 예시시 예시로 ' + S.qn, items: [{ product: '제품A 상도', unit: '톤', qty: 3, pallets: 2, label: '있음' }] }); demoSave(); toast('시험: 업무비서에서 1건 승인했어요.'); signal(); return; }
-  if (a === 'open') { openSheet(b.dataset.k, job(b.dataset.j)); return; }
-  if (a === 'edit') { openEdit(job(b.dataset.j)); return; }
+  if (a === 'jdel') { const j = job(b.dataset.j); if (j) openRemove(j); return; }
+  if (a === 'jdelok') { const id = cur && cur.remove; if (!id) return; $('sheet').classList.remove('on'); cur = null; await act(() => API.removeJob(id)); if (!msg) toast('대기에서 삭제했어요.', id); return; }
+  if (a === 'jback') { const id = b.dataset.j; hideToast(); await act(() => API.restoreJob(id)); if (!msg) toast('되살렸어요. 대기 탭에 다시 보여요.'); return; }
+  if (a === 'edit') { svDrop(); openEdit(job(b.dataset.j)); return; }
   if (a === 'close') { closeSheet(); return; }
   if (a === 'names') { if (!DEMO && !uid) return; openNames(); if (NM.st !== 'ok') { await loadNames(); drawNames(); } return; }
   if (a === 'nretry') { await loadNames(); if (cur && cur.names) drawNames(); else render(); return; }
@@ -1124,11 +1147,14 @@ document.addEventListener('click', async e => {
   if (a === 'bmretry') { if (b.dataset.b) { await loadMaps({ id: b.dataset.b }); } else { BK.pst = 'none'; await booksPrimary(); } drawBooks(); return; }
   if (a === 'settings') { if (!DEMO && !uid) return; openSettings(); return; }
   if (a === 'ssave') {
-    const x = readSettings(); const bad = Ship.checkTemplate(x.confirm.template);
-    if (bad) { $('shMsg').textContent = '확인 문자 틀: ' + bad; return; }
-    if (x.confirm.template === Ship.CONFIRM_DEFAULT) x.confirm.template = '';
+    const x = readSettings();
     if (x.slip.mode === '실제' && (Ship.CFG.SLIP || {}).mode !== '실제' && b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = '실제 모드로 저장'; $('shMsg').textContent = '실제 모드면 회사·제품 폴더에 새 출고증이 생겨요. 맞으면 한 번 더 눌러 주세요.'; return; } $('sheet').classList.remove('on'); cur = null; await act(() => API.saveSettings(x)); return; }
   if (a === 'slips') { openSlips(job(b.dataset.j)); return; }
+  if (a === 'sview') { await openSlipView(cur.slips, b.dataset.i); return; }
+  if (a === 'svback') { const j = SV && SV.j; svDrop(); if (j) openSlips(job(j.id) || j); return; }
+  if (a === 'svkakao') { await svSend(b.dataset.v); return; }
+  if (a === 'svcopy') { await svCopy(); return; }
+  if (a === 'svdown') { svDown(b.dataset.v); return; }
   if (a === 'sreq' || a === 'sre') { const j = cur.slips; await act(() => API.slipRequest(j, a === 'sre', b.dataset.i)); openSlips(D.jobs.find(x => x.id === j.id)); return; }
   if (a === 'scancel') { const j = cur.slips; await act(() => API.slipCancel(b.dataset.s)); openSlips(D.jobs.find(x => x.id === j.id)); return; }
   if (a === 'dreg') { try { const tok = await API.deviceRegister('노트북'); const el = $('dtok'); el.hidden = false; el.textContent = tok; $('shMsg').textContent = '이 코드는 지금 한 번만 보여요. 노트북 설정 파일에 넣어 주세요.'; D.devices = (await (DEMO ? Promise.resolve(S.devices) : sb.from('ship_devices').select('id, name, created_at, last_seen, revoked_at').then(r => r.data))) || D.devices; } catch (err) { $('shMsg').textContent = '실패: ' + (err.message || err); } return; }
@@ -1139,20 +1165,6 @@ document.addEventListener('click', async e => {
     const r = readEdit(); if (r.bad) { $('shMsg').textContent = '품목은 제품 이름과 0보다 큰 수량이 있어야 해요.'; return; }
     const j = cur.edit; $('sheet').classList.remove('on'); cur = null; await act(() => API.saveJob(j, r.patch, r.items)); return;
   }
-  if (a === 'copy') {
-    let ok = true; try { await navigator.clipboard.writeText(cur.text); } catch (err) { ok = false; }
-    try { const t = await API.copy(cur.kind, cur.target, cur.text); $('shMsg').textContent = ok ? `복사했어요 (${t.copy_count}번째). 보낸 뒤 [보냈어요]를 눌러 주세요.` : '복사가 막혔어요. 글을 길게 눌러 직접 복사해 주세요.'; }
-    catch (err) { $('shMsg').textContent = '기록 실패: ' + (err.message || err); }
-    return;
-  }
-  if (a === 'sent') {
-    if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = '맞아요, 보냈어요'; $('shMsg').textContent = `"${cur.text.split('\n')[0]}" 문자를 보냈는지 한 번 더 확인해 주세요.`; return; }
-    const c = cur; $('sheet').classList.remove('on'); cur = null; await act(() => API.sent(c.kind, c.target, c.text, c.j));
-    const t = sentOf(c.kind === '변경확인' ? '확인' : c.kind, c.target); if (t) toast('보냄으로 기록했어요.', t.id); return;
-  }
-  if (a === 'undo') { const c = cur; $('sheet').classList.remove('on'); cur = null; if (c.sentId) await act(() => API.undo(c.sentId)); else render(); return; }
-  if (a === 'rlater') { await act(() => API.replyLater()); return; }
-  if (a === 'rput') { const id = (document.querySelector('input[name=rp]:checked') || {}).value; if (!id) return; await act(() => API.dispatch(id, D.reply.ext)); return; }
   if (a === 'login') {
     const em = $('em').value.trim(); if (!em) return;
     const { error } = await sb.auth.signInWithOtp({ email: em, options: { shouldCreateUser: false, emailRedirectTo: location.origin + location.pathname } });
@@ -1160,6 +1172,7 @@ document.addEventListener('click', async e => {
   }
 });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('sheet').classList.contains('on')) closeSheet(); if (e.key === 'Enter' && e.target && e.target.id === 'nalias') { e.preventDefault(); saveAlias(); } });
+document.addEventListener('change', e => { if (e.target && e.target.id === 'fmFile' && e.target.files[0]) { putForms(e.target.files[0]); e.target.value = ''; } });
 document.addEventListener('input', e => { if (e.target && e.target.id === 'nq' && !NM.saving) { NM.q = e.target.value; NM.adding = null; drawNames(); }
   setInput(e);
   if (e.target && e.target.id === 'pq' && PK) { PK.q = e.target.value; const el = $('plist'); if (el) el.innerHTML = pickList(); }

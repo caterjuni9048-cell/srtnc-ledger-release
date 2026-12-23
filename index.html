@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#09090B">
 <link rel="icon" href="icons/app-192.png">
 <link rel="apple-touch-icon" href="icons/app-192.png">
-<meta name="claude:search" content="엑셀 장부 자동정리 앱. 홈·대기·입력·기록·설정 5탭, 검정 바탕. 대기 탭에서 출고 건마다 발주 확인·배차·공장·입차 문자를 만들어 복사하고 출고증을 요청한다.">
+<meta name="claude:search" content="엑셀 장부 자동정리 앱. 홈·대기·입력·기록·설정 5탭, 검정 바탕. 대기 탭에서 출고 건을 확인하고 빈 칸을 채워 출고증을 요청한다.">
 <style>
 :root{color-scheme:dark;--bg:#09090B;--card:#111114;--line:#27272A;--t:#FAFAFA;--t2:#A1A1AA;--blue:#2563EB;--em:#34D399;--emb:rgba(16,185,129,.15);--am:#FBBF24;--amb:rgba(245,158,11,.15);--rd:#FCA5A5;--rdb:#450A0A}
 *{box-sizing:border-box;min-width:0}
@@ -25,7 +25,6 @@ main{max-width:760px;margin:0 auto;padding:14px 16px;display:flex;flex-direction
 .good{background:var(--emb);border:1px solid rgba(16,185,129,.3);color:#A7F3D0;border-radius:14px;padding:10px 12px;font-size:14px}
 .grp{font-weight:700;color:var(--am);margin-top:6px}
 .cd{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:14px;display:flex;flex-direction:column;gap:8px}
-.cd.chg{border-color:#F59E0B}
 .cd.fresh{border:2px solid #EC4899}.chip.nw{background:#BE185D;color:#fff;border-color:#F472B6}.grp.freshh{display:flex;align-items:center;gap:8px;color:#F9A8D4}
 .top{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.top b{font-size:17px}
 .chip{font-size:12px;font-weight:700;padding:3px 9px;border-radius:999px;white-space:nowrap;background:#27272A;color:#E4E4E7;border:1px solid transparent}
@@ -33,8 +32,6 @@ main{max-width:760px;margin:0 auto;padding:14px 16px;display:flex;flex-direction
 .ex{background:var(--amb);color:#FCD34D;border-color:rgba(245,158,11,.3)}.soon{background:#27272A;color:#D4D4D8;border-color:#3F3F46}
 .row{display:flex;gap:8px;font-size:14px}.row span:first-child{width:56px;flex:none;color:var(--t2)}
 .items{background:#0C0C0E;border:1px solid var(--line);border-radius:14px;padding:8px 10px;font-size:14px}
-.steps{display:flex;gap:4px}.st{flex:1;text-align:center;font-size:11px;padding:5px 0;border-radius:999px;background:#27272A;color:var(--t2)}
-.st.d{background:var(--emb);color:#A7F3D0}.st.n{background:var(--blue);color:#fff;font-weight:700}
 .btns{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 button,select{font:inherit}
 .bt{width:100%;min-height:52px;border-radius:999px;border:1px solid #3F3F46;background:#1C1C20;color:#fff;font-size:15px;font-weight:700;padding:6px 12px;cursor:pointer}
@@ -47,7 +44,6 @@ select{min-height:44px;background:#1C1C20;color:#fff;border:1px solid #3F3F46;bo
 .sheet{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;align-items:flex-end;justify-content:center;z-index:9}
 .sheet.on{display:flex}.sh{background:var(--card);border:1px solid var(--line);width:100%;max-width:760px;max-height:92vh;overflow:auto;border-radius:24px 24px 0 0;padding:16px;display:flex;flex-direction:column;gap:10px}
 pre.msg{margin:0;white-space:pre-wrap;font:14px/1.55 inherit;background:#0C0C0E;border:1px solid var(--line);border-radius:14px;padding:12px}
-pre.msg .c{background:#422006;color:#FDE68A}
 .lb{font-size:13px;color:var(--t2)}
 nav{position:fixed;left:0;right:0;bottom:0;height:68px;border-top:1px solid var(--line);background:rgba(9,9,11,.96);display:flex;z-index:6}
 nav button{flex:1;background:none;border:0;color:var(--t2);font-size:13px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;cursor:pointer;position:relative}
@@ -86,6 +82,7 @@ label.r{display:flex;gap:8px;align-items:center;min-height:44px;font-size:14px}
 <script src="config.js"></script>
 <script src="supabase.js"></script>
 <script src="ship.js"></script>
+<script src="slipmake.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
