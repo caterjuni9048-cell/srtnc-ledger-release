@@ -19,6 +19,7 @@ let FILTER = '전체', SERVER = DEMO ? 'demo' : 'wait', TREE = false, toastTimer
 let DEMO_LAPTOP = false, DEMO_SCHEMA = false, DEMO_REJECT = false, REJ = null;
 const LAPTOP_MIN = 10;
 let BK = { st: 'none', err: '', books: [], maps: {}, mapErr: {}, pst: 'none', perr: '', open: null, ref: false, q: '' };   // 장부 지도(3-2), 읽기만
+let NF = { g: 0, m: {} }, LK = null;   // 대기 카드 정식명 표시(3-3): 결과 기억(종류+글자) · 이름 연결 시트
 let NM = { st: 'none', err: '', names: [], aliases: [], kind: '제품', q: '', adding: null, saving: false };   // 정식명(3-1)
 let IMPORTING = null, IMPORT_RES = null; // 가져오기 잠금(자동·수동 겹침 방지) + 마지막 결과
 const LAST_KEY = 'ledger_last_import';
@@ -49,7 +50,7 @@ function freshJobs(list) {
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.6.1';
+const APP_VERSION = '0.6.2';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -105,7 +106,7 @@ const LN_SEED = () => {
   const N = (id, kind, name, extra = {}) => ({ id, kind, name, category: kind === '제품' ? '제품' : kind, auto_input: true, status: '확정', note: '', ...extra });
   const names = [N('n1', '제품', '제품A 상도'), N('n2', '제품', '제품B 코팅재'), N('n3', '제품', '제품C 프라이머'), N('n4', '제품', '제품D 라벨지', { category: '부자재', auto_input: false }),
     N('n5', '제품', '제품E 모르타르', { status: '미확인', auto_input: false }), N('c1', '업체', '회사A'), N('c2', '업체', '회사B'), N('c3', '업체', '회사B(지점)'), N('s1', '규격', '20kg'), N('s2', '규격', '18L')];
-  const aliases = names.map(n => ({ alias: n.name, name_id: n.id, approved_by: '1단계 자동' })).concat([{ alias: '제품A상도', name_id: 'n1', approved_by: '1단계 자동' }, { alias: 'B코팅', name_id: 'n2', approved_by: '준' }, { alias: '상도A', name_id: 'n1', approved_by: '준' }]);
+  const aliases = names.map(n => ({ alias: n.name, name_id: n.id, approved_by: '1단계 자동' })).concat([{ alias: '제품A상도', name_id: 'n1', approved_by: '1단계 자동' }, { alias: 'B코팅', name_id: 'n2', approved_by: '준' }, { alias: '제품B', name_id: 'n2', approved_by: '준' }, { alias: '상도A', name_id: 'n1', approved_by: '준' }]);
   return { names, aliases };
 };
 const nkey = t => String(t ?? '').toLowerCase().replace(/[\s\-_]/g, '');   // 화면 찾기·시험 모드 열쇠(서버 ledger_key 의 일부). 실제 중복 판단은 서버 ledger_name_find·unique 가 함
@@ -193,7 +194,8 @@ const DemoAPI = {
     await new Promise(r => setTimeout(r, 10)); if (window.__demoLedgerFail) throw new Error('시험: 불러오기 실패');
     if (window.__demoLedger) { S.ln = window.__demoLedger; window.__demoLedger = null; demoSave(); }
     S.ln = S.ln || LN_SEED(); return { names: S.ln.names.map(x => ({ ...x })), aliases: S.ln.aliases.map(x => ({ ...x })) }; },
-  async nameFind(kind, text) {
+  async nameFind(kind, text) {   // 시험용 손잡이: window.__demoNameHit(한 번만 이 답, wait 늦게·err 실패)
+    if (window.__demoNameHit) { const h = window.__demoNameHit; window.__demoNameHit = null; if (h.wait) await new Promise(r => setTimeout(r, h.wait)); if (h.err) throw new Error('시험: 찾기 실패'); return h; }
     S.ln = S.ln || LN_SEED(); const t = String(text || '').trim(); const byId = id => S.ln.names.find(n => n.id === id);
     const hit = S.ln.aliases.find(a => byId(a.name_id).kind === kind && a.alias === t) || S.ln.aliases.find(a => byId(a.name_id).kind === kind && nkey(a.alias) === nkey(t));
     return hit ? { name_id: hit.name_id, name: byId(hit.name_id).name, status: byId(hit.name_id).status, how: hit.alias === t ? '정확' : '열쇠' } : { name_id: null, name: null, status: null, how: '없음' };
@@ -316,6 +318,7 @@ function renderPending() {
   const old = pend.filter(t => Date.now() - Date.parse(t.copied_at) > 30 * 60e3);
   let h = `<div class="cd">${DEMO ? '' : `<div class="lb">업무비서 서버 · 최근 14일 출고 <span class="mono">${D.jobs.length}</span>건</div>`}${importBox()}</div>`;
   h += `<div class="chips" role="group" aria-label="공장 고르기">${['전체', ...facs].map(f => `<button class="fc ${FILTER === f ? 'on' : ''}" data-a="filter" data-v="${esc(f)}" aria-pressed="${FILTER === f}">${esc(f === '전체' ? '전체' : facName(f))}</button>`).join('')}<span class="lb" style="margin-left:auto">대기 <b class="mono" id="fcount">${pendingOf(shown).length}</b>건</span></div>`;
+  h += `<div id="nmline">${nameLine()}</div>`;
   if (pend.length) h += `<div class="warn" role="status">복사했지만 보냄 확인 안 된 문자 ${pend.length}건${old.length ? ` (30분 넘음 ${old.length}건)` : ''}. 보냈으면 [보냈어요]를 눌러 주세요.</div>`;
   if (fr.length) { h += `<div class="grp freshh" id="freshgrp"><span style="flex:1">새로 승인된 출고 <b class="mono">${fr.length}</b>건</span><button class="bt sm" data-a="freshx">신규 표시 지우기</button></div>`; fr.forEach(j => h += card(j, true)); }
   if (D.reply) h += replyCard();
@@ -477,7 +480,7 @@ function loadNames() {
   if (NM_P) return NM_P;
   NM.st = 'loading'; NM.err = '';
   NM_P = (async () => {
-    try { const r = await API.names(); NM.names = r.names; NM.aliases = r.aliases; NM.st = 'ok'; }
+    try { const r = await API.names(); NM.names = r.names; NM.aliases = r.aliases; NM.st = 'ok'; NF = { g: NF.g + 1, m: {} }; }
     catch (e) { NM.st = 'err'; NM.err = (e && e.message) || String(e); }
   })().finally(() => { NM_P = null; });
   return NM_P;
@@ -527,6 +530,16 @@ function drawNames(focus) {
   const el = $('nlist'); if (!el) return; el.innerHTML = namesList();
   if (focus) { const i = $('nalias'); if (i) { i.focus(); if (i.scrollIntoView) i.scrollIntoView({ block: 'center' }); } }
 }
+// 별칭 넣기(3-1·3-3 같이 씀): 넣기 전 서버 확인. 되면 '', 안 되면 안내 글
+async function addAlias(n, t) {
+  try {
+    const f = await API.nameFind(n.kind, t);
+    if (f && f.name_id) return f.name_id === n.id ? '이미 이 정식명의 별칭이에요.' : `이미 '${f.name}'의 별칭이에요. 바꾸려면 PC에서 정리해 주세요.`;
+    await API.aliasAdd({ kind: n.kind, alias: t, name_id: n.id, approved_by: '준' }); return '';
+  } catch (e) {
+    return e && e.code === '23505' ? '이미 같은 별칭이 있어요(다른 정식명일 수 있어요). 바꾸려면 PC에서 정리해 주세요.' : '저장 실패: ' + ((e && e.message) || e) + ' · 다시 눌러 주세요.';
+  }
+}
 async function saveAlias() {
   const i = $('nalias'), m = $('namsg'), n = NM.names.find(x => x.id === NM.adding); if (!i || !n || NM.saving) return;
   const t = i.value.trim();
@@ -534,15 +547,103 @@ async function saveAlias() {
   if (t.length > 60) { m.textContent = '60자 안으로 적어 주세요.'; return; }
   const btn = document.querySelector('[data-a=nasave]'); NM.saving = true; if (btn) { btn.disabled = true; btn.textContent = '저장 중…'; }
   const stop = text => { NM.saving = false; if (btn) { btn.disabled = false; btn.textContent = '저장'; } m.textContent = text; };
-  try {
-    const f = await API.nameFind(n.kind, t);
-    if (f && f.name_id) { stop(f.name_id === n.id ? '이미 이 정식명의 별칭이에요.' : `이미 '${f.name}'의 별칭이에요. 바꾸려면 PC에서 정리해 주세요.`); return; }
-    await API.aliasAdd({ kind: n.kind, alias: t, name_id: n.id, approved_by: '준' });
-  } catch (e) {
-    stop(e && e.code === '23505' ? '이미 같은 별칭이 있어요(다른 정식명일 수 있어요). 바꾸려면 PC에서 정리해 주세요.' : '저장 실패: ' + ((e && e.message) || e) + ' · 다시 눌러 주세요.'); return;
-  }
+  const r = await addAlias(n, t); if (r) { stop(r); return; }
   NM.saving = false; NM.adding = null; await loadNames(); drawNames();
   toast(`'${n.name}'에 별칭 '${t}'을 추가했어요.`);
+}
+// ---- 대기 카드 정식명 일치 표시(3-3). 표시만 — 문자·출고증 버튼은 안 막고, 건 글자도 안 바꿈 ----
+const nfk = (kind, text) => kind + '\u0001' + text;
+const badName = t => !t || /^미확인/.test(t) || !/[가-힣a-z]/i.test(t);   // 정식명에 연결하면 안 되는 이름(빈 칸·미확인·숫자뿐)
+function cardNames() {   // 대기 건의 이름(중복 뺌)
+  const o = {}; const add = (k, v) => { const t = String(v ?? '').trim(); o[nfk(k, t)] = { kind: k, text: t }; };
+  D.jobs.forEach(j => { add('업체', j.company); (j.items || []).forEach(i => add('제품', i.product)); }); return Object.values(o);
+}
+function nameState(kind, text) {
+  if (badName(text)) return { st: 'bad' };
+  const r = NF.m[nfk(kind, text)]; if (r) return r;
+  return { st: NM.st === 'err' ? 'err' : 'wait' };
+}
+function markHtml(kind, text) {
+  const r = nameState(kind, text), c = (cls, t) => `<span class="chip ${cls}" style="white-space:normal">${t}</span>`;
+  if (r.st === 'ok') return r.status === '확정' ? c('ok', '✓ ' + (r.name === text ? '정식명' : esc(r.name))) : c('am', r.status === '사용 안 함' ? '사용 안 하는 이름' : '정식명 미확인');
+  if (r.st === 'none') return c('am', '정식명 확인 필요') + ' <button class="bt sm" data-a="nlink">별칭 추가</button>';
+  if (r.st === 'bad') return c('am', '이름부터 고쳐 주세요');
+  return `<span class="lb">${r.st === 'err' ? '확인 못 함' : '확인 중'}</span>`;
+}
+const nmark = (kind, v) => { const t = String(v ?? '').trim(); return `<span class="nmk" data-k="${kind}" data-t="${esc(t)}">${markHtml(kind, t)}</span>`; };
+function nameLine() {
+  const L = cardNames().map(x => nameState(x.kind, x.text).st), n = k => L.filter(x => x === k).length;
+  if (n('err')) return '<div class="warn" role="status">정식명을 확인하지 못했어요. <button class="bt sm" data-a="nfretry">다시 확인</button></div>';
+  const t = [n('none') ? `정식명 확인 필요 이름 <b class="mono">${n('none')}</b>개` : '', n('bad') ? `이름부터 고칠 것 <b class="mono">${n('bad')}</b>개` : ''].filter(Boolean).join(' · ');
+  return t ? `<div class="lb">${t}</div>` : '';
+}
+function drawMarks() {   // 표시 자리만 바꿈(화면 전체를 다시 그리지 않아 스크롤·입력 유지)
+  document.querySelectorAll('#app .nmk').forEach(e => { const h = markHtml(e.dataset.k, e.dataset.t); if (e._h !== h) { e._h = h; e.innerHTML = h; } });
+  const l = $('nmline'); if (l) l.innerHTML = nameLine();
+}
+let NF_P = null;
+function checkNames() {   // 정확히 같은 별칭은 화면에서, 나머지는 이름마다 한 번 서버(ledger_name_find) — 열쇠 규칙은 서버에만 둠
+  if ((!DEMO && !uid) || !D.jobs.length) return Promise.resolve();
+  if (NF_P) return NF_P;
+  NF_P = (async () => {
+    for (;;) {
+      if (NM.st === 'none' || NM.st === 'loading') await loadNames();
+      if (NM.st !== 'ok') { drawMarks(); return; }
+      const g = NF.g, need = cardNames().filter(x => !badName(x.text) && !NF.m[nfk(x.kind, x.text)]);
+      if (!need.length) { drawMarks(); return; }
+      const id = new Map(NM.names.map(n => [n.id, n])), ex = new Map();
+      NM.aliases.forEach(a => { const n = id.get(a.name_id); if (n) ex.set(nfk(n.kind, a.alias), n); });
+      const rest = need.filter(x => { const n = ex.get(nfk(x.kind, x.text)); if (n) NF.m[nfk(x.kind, x.text)] = { st: 'ok', name: n.name, status: n.status }; return !n; });
+      drawMarks();
+      for (let i = 0; i < rest.length && g === NF.g; i += 5) {
+        await Promise.all(rest.slice(i, i + 5).map(async x => {
+          let r; try { const f = await API.nameFind(x.kind, x.text); r = f && f.name_id ? { st: 'ok', name: f.name, status: f.status } : { st: 'none' }; } catch (e) { r = { st: 'err' }; }
+          if (g === NF.g) NF.m[nfk(x.kind, x.text)] = r;   // 그사이 정식명을 다시 읽었으면 옛 답은 버림
+        }));
+        drawMarks();
+      }
+    }
+  })().finally(() => { NF_P = null; });
+  return NF_P;
+}
+const likeKey = t => nkey(t).replace(/몰탈/g, '모르타르').replace(/[()]/g, '').replace(/용$/, '');   // '비슷함' 순서에만 씀. 고르는 건 사람
+function linkHits() {
+  const q = nkey(LK.q), me = likeKey(LK.text), al = {};
+  NM.aliases.forEach(a => { (al[a.name_id] = al[a.name_id] || []).push(a.alias); });
+  const like = n => [n.name].concat(al[n.id] || []).some(x => likeKey(x) === me);
+  return NM.names.filter(n => n.kind === LK.kind).map(n => ({ n, like: like(n) }))
+    .filter(x => x.like || !q || nkey(x.n.name).includes(q) || (al[x.n.id] || []).some(a => nkey(a).includes(q)))
+    .sort((a, b) => b.like - a.like || a.n.name.localeCompare(b.n.name, 'ko'));
+}
+function linkList() {
+  if (NM.st !== 'ok') return '<div class="lb">정식명을 불러오지 못했어요. 닫고 [다시 확인]을 눌러 주세요.</div>';
+  const hits = linkHits();
+  return `<div class="lb"><span class="mono" id="lcount">${hits.length}</span>개</div>` + (hits.slice(0, 50).map(({ n, like }) => `<div class="hl lkrow" data-n="${esc(n.id)}"><div style="flex:1;min-width:0"><b>${esc(n.name)}</b>${like ? ' <span class="chip vi">비슷함</span>' : ''}${n.status !== '확정' ? ` <span class="chip am">${esc(n.status)}</span>` : ''}${n.category === '부자재' || !n.auto_input ? ' <span class="chip">자동 입력 제외</span>' : ''}</div>${n.status === '확정' ? `<button class="bt sm" data-a="lpick" data-n="${esc(n.id)}">고르기</button>` : ''}</div>`).join('') || '<div class="lb">찾는 이름이 없어요. 글자를 줄여 찾아 주세요.</div>')
+    + (hits.length > 50 ? `<div class="lb">${hits.length - 50}개 더 있어요 · 더 좁혀 찾아 주세요</div>` : '');
+}
+function openLink(kind, text) {
+  LK = { kind, text, q: text.split(/[\s(]/)[0], pick: null, saving: false }; cur = { link: true };
+  if (NM.st === 'ok' && !linkHits().length) LK.q = '';   // 첫 낱말로 하나도 없으면 전체 목록부터
+  $('sh').innerHTML = `<h2 id="shT" style="margin:0;font-size:19px">이름 연결</h2><div class="row"><span>${kind}</span><b id="lkname">${esc(text)}</b></div>
+  <div class="lb">어느 정식명인지 골라 주세요. 건에 적힌 글자는 안 바뀌고, 장부에 넣을 때 고른 정식명을 써요.</div><div id="lbody"></div><div class="btns"><button class="bt" data-a="close">닫기</button></div>`;
+  $('sheet').classList.add('on'); drawLink();
+}
+function drawLink() {
+  const el = $('lbody'); if (!el || !LK) return; const n = LK.pick && NM.names.find(x => x.id === LK.pick);
+  el.innerHTML = n ? `<div class="warn">'<b>${esc(LK.text)}</b>' → '<b>${esc(n.name)}</b>' 으로 연결할까요?<br>앱에서는 되돌릴 수 없어요(지우기는 PC에서).</div>
+    <div class="btns" style="margin-top:10px"><button class="bt" data-a="lback">취소</button><button class="bt bp" data-a="lsave">연결</button></div><div class="lb" id="lmsg2" role="status"></div>`
+    : `<div style="display:flex;flex-direction:column;gap:6px"><label for="lq" class="lb">찾기 (정식명이나 별칭 일부)</label><input id="lq" value="${esc(LK.q)}" autocomplete="off"></div><div id="llist">${linkList()}</div>`;
+}
+async function saveLink() {
+  const L = LK, n = L && NM.names.find(x => x.id === L.pick); if (!n || L.saving) return;
+  if (L.text.length > 60) { $('lmsg2').textContent = '60자가 넘는 이름은 PC에서 연결해 주세요.'; return; }
+  L.saving = true; document.querySelectorAll('[data-a=lsave],[data-a=lback]').forEach(b => { b.disabled = true; });
+  const r = await addAlias(n, L.text), open = LK === L && cur && cur.link;
+  L.saving = false;
+  if (r.startsWith('저장 실패')) { if (open) { drawLink(); $('lmsg2').textContent = r; } else toast(r); return; }
+  await loadNames();   // 성공이든 '이미 있음'이든 서버 목록으로 다시 맞춤
+  if (open) closeSheet(); else if (TAB === 'pending') checkNames();
+  toast(r || `'${L.text}'을(를) '${n.name}'에 연결했어요.`);
 }
 // ---- 장부 지도(3-2): 보기만. 확정·고치기는 PC 넣기 스크립트로(준만) ----
 let BK_P = null, BKM_P = null;
@@ -686,6 +787,7 @@ function render() {
   else if (TAB === 'history') h += renderHistory();
   else h += renderSettingsTab();
   $('app').innerHTML = h;
+  if (TAB === 'pending') setTimeout(checkNames, 0);
 }
 function factoryPick(j) {
   const fs = Object.keys(Ship.CFG.FACTORY || {});
@@ -693,11 +795,11 @@ function factoryPick(j) {
 }
 function card(j, fresh) {
   const s = D.stage[j.id] || '신규', si = STAGES.indexOf(s);
-  const it = (j.items || []).map(x => `<div>${esc(x.product)} ${x.qty}${x.unit}${x.lid_color ? ` <span class="chip">${esc(x.lid_color)}뚜껑</span>` : ''}${x.label === '무지' ? ' (무지)' : ''}<span style="float:right;color:#A1A1AA">${x.pallets ?? '?'}빠렛</span></div>`).join('') || '<div>품목 없음</div>';
+  const it = (j.items || []).map(x => `<div>${esc(x.product)} ${x.qty}${x.unit}${x.lid_color ? ` <span class="chip">${esc(x.lid_color)}뚜껑</span>` : ''}${x.label === '무지' ? ' (무지)' : ''}<span style="float:right;color:#A1A1AA">${x.pallets ?? '?'}빠렛</span><div style="margin:3px 0 8px">${nmark('제품', x.product)}</div></div>`).join('') || '<div>품목 없음</div>';
   const miss = Ship.missing(j, j.batch_id ? '공장출고' : '확인');
   const B = (kind, label) => { const r = build(kind, j); const dis = !r.ok; return `<div><button class="bt ${kind === '배차' ? 'bp' : ''}" data-a="open" data-k="${kind}" data-j="${esc(j.id)}" ${dis ? 'disabled' : ''}>${label}</button><div class="bs">${dis ? (kind === '입차' ? '배차 확정 후' : '빈 칸 있음') : btnState(kind, j)}</div></div>`; };
   return `<section class="cd ${j.changed_after_send ? 'chg' : ''}${fresh ? ' fresh' : ''}" ${fresh ? 'data-fresh="1"' : ''}>
-  <div class="top">${fresh ? '<span class="chip nw">신규 승인</span>' : ''}<b>${esc(j.company || '회사 미정')} · ${esc(j.site_name || (j.dest_addr || '하차지 미정').split(' ').slice(0, 2).join(' '))}</b><span class="chip ${si ? 'ok' : ''}" style="margin-left:auto">${s}</span>${j.changed_after_send ? '<span class="chip am">변경됨 · 다시 보내야 함</span>' : ''}</div>
+  <div class="top">${fresh ? '<span class="chip nw">신규 승인</span>' : ''}<b>${esc(j.company || '회사 미정')} · ${esc(j.site_name || (j.dest_addr || '하차지 미정').split(' ').slice(0, 2).join(' '))}</b>${nmark('업체', j.company)}<span class="chip ${si ? 'ok' : ''}" style="margin-left:auto">${s}</span>${j.changed_after_send ? '<span class="chip am">변경됨 · 다시 보내야 함</span>' : ''}</div>
   ${s === '신규' ? factoryPick(j) : `<div class="row"><span>공장</span><span>${esc(j.factory ? Ship.factoryLabel(j.factory) : '미정')}</span></div>`}
   <div class="row"><span>도착</span><span>${j.arrive_date ? Ship.md(j.arrive_date) : '날짜 미정'} ${esc(j.arrive_time || (j.ship_type === '당착' ? '당착' : ''))}</span></div>
   <div class="row"><span>하차지</span><span>${esc(j.dest_addr || '미정')}</span></div>
@@ -907,6 +1009,11 @@ document.addEventListener('click', async e => {
   if (a === 'nadd') { if (NM.saving) return; NM.adding = b.dataset.n; drawNames(true); return; }
   if (a === 'nacancel') { if (NM.saving) return; NM.adding = null; drawNames(); return; }
   if (a === 'nasave') { await saveAlias(); return; }
+  if (a === 'nlink') { const m = b.closest('.nmk'); if (m) openLink(m.dataset.k, m.dataset.t); return; }
+  if (a === 'nfretry') { Object.keys(NF.m).forEach(k => { if (NF.m[k].st === 'err') delete NF.m[k]; }); if (NM.st === 'err') NM.st = 'none'; drawMarks(); await checkNames(); return; }
+  if (a === 'lpick') { LK.pick = b.dataset.n; drawLink(); return; }
+  if (a === 'lback') { if (LK.saving) return; LK.pick = null; drawLink(); return; }
+  if (a === 'lsave') { await saveLink(); return; }
   if (a === 'books') { if (!DEMO && !uid) return; openBooks(); if (BK.st !== 'ok') { await loadBooks(); drawBooks(); } await booksPrimary(); return; }
   if (a === 'bretry') { await loadBooks(); if (cur && cur.books) { drawBooks(); await booksPrimary(); } else render(); return; }
   if (a === 'brefresh') {   // 목록 다시 읽고, updated_at 바뀐 장부 지도만 다시
@@ -957,6 +1064,7 @@ document.addEventListener('click', async e => {
 });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('sheet').classList.contains('on')) closeSheet(); if (e.key === 'Enter' && e.target && e.target.id === 'nalias') { e.preventDefault(); saveAlias(); } });
 document.addEventListener('input', e => { if (e.target && e.target.id === 'nq' && !NM.saving) { NM.q = e.target.value; NM.adding = null; drawNames(); }
+  if (e.target && e.target.id === 'lq' && LK) { LK.q = e.target.value; const el = $('llist'); if (el) el.innerHTML = linkList(); }
   if (e.target && e.target.id === 'bq') { BK.q = e.target.value; const el = $('brlist'); if (el) { const q = nkey(BK.q), hits = refs().filter(b => !q || nkey(b.rel_path).includes(q));
     el.innerHTML = (hits.slice(0, 50).map(bookRow).join('') || '<div class="lb">찾는 장부가 없어요.</div>') + (hits.length > 50 ? `<div class="lb" id="bmore">${hits.length - 50}개 더 있어요 · 더 좁혀 찾아 주세요</div>` : ''); } } });
 $('sheet').addEventListener('click', e => { if (e.target.id === 'sheet') closeSheet(); });
