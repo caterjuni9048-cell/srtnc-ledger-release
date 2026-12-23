@@ -18,6 +18,7 @@ let TAB = TAB_OK(location.hash.slice(1)) ? location.hash.slice(1) : 'home';
 let FILTER = '전체', SERVER = DEMO ? 'demo' : 'wait', TREE = false, toastTimer = null;
 let DEMO_LAPTOP = false, DEMO_SCHEMA = false, DEMO_REJECT = false, REJ = null;
 const LAPTOP_MIN = 10;
+let BK = { st: 'none', err: '', books: [], maps: {}, mapErr: {}, pst: 'none', perr: '', open: null, ref: false, q: '' };   // 장부 지도(3-2), 읽기만
 let NM = { st: 'none', err: '', names: [], aliases: [], kind: '제품', q: '', adding: null, saving: false };   // 정식명(3-1)
 let IMPORTING = null, IMPORT_RES = null; // 가져오기 잠금(자동·수동 겹침 방지) + 마지막 결과
 const LAST_KEY = 'ledger_last_import';
@@ -48,7 +49,7 @@ function freshJobs(list) {
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.6.0';
+const APP_VERSION = '0.6.1';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -86,6 +87,20 @@ const SEED = () => ({
   reply: { body: '월요일 가상시 건 00가0000 홍기사 010-0000-0000 입차 오후 3시', ext: { load_date: '2026-12-19', city_gu: '가상시', car_no: '00가0000', car_size: '25톤', driver: '홍기사', driver_phone: '010-0000-0000', enter_time: '12/19(토) 오후 3시' }, done: false },
 });
 // 시험 모드 정식명(가짜). 서버 ledger_names·ledger_aliases 와 같은 모양
+// 시험 모드 장부 지도(가짜). 서버 ledger_books 와 같은 모양
+const BK_SEED = () => {
+  const sh = (sheet, role, auto, extra) => ({ sheet, role, hidden: false, warnings: [], ref_errors: 0, auto_input: auto, ...(extra || {}) });
+  const B = (id, file_name, folder, is_primary, map_status, sheets, extra) => ({ id, rel_path: folder + '\\' + file_name, file_name, role: (sheets[0] || {}).role || '확인 필요', is_primary, map_status,
+    confirmed_by: map_status === 'CONFIRMED' ? '준' : null, confirmed_at: map_status === 'CONFIRMED' ? '2026-12-21T12:09:00Z' : null, stale_at: null, updated_at: '2026-12-21T12:09:00Z', map: { made: '2026-12-21', sheets }, ...(extra || {}) });
+  const books = [
+    B('b1', '예시 출고 장부.xlsx', '예시폴더A', true, 'CONFIRMED', [sh('202612', '월', '가능'), sh('202611', '월', '가능'), sh('총괄', '총괄', '쓰지 않음(총괄·집계·역할 외)')]),
+    B('b2', '예시 생산 장부.xlsx', '예시폴더A', true, 'CONFIRMED', [sh('제품A', '제품', '가능'), sh('제품B', '제품', '멈춤(경고)', { warnings: ['합계 줄 위 빈 줄 없음(줄 끼워 넣기 필요) → 확인 필요', '외부 파일 참조 수식 1칸', '예시 경고 셋'] }), sh('옛시트', '확인 필요', '쓰지 않음(총괄·집계·역할 외)', { hidden: true })]),
+    B('b3', '예시 결산 장부.xlsx', '예시폴더B', true, 'STALE', [sh('집계', '집계표', '가능')], { stale_at: '2026-12-23T00:10:00Z' }),
+    B('b4', '예시 참고 일지.xlsx', '예시폴더B\\일지', false, 'DRAFT', [sh('12월1일', '일지', null), sh('12월2일', '일지', null)]),
+    B('b5', '예시 참고 운반비.xlsx', '예시폴더C', false, 'DRAFT', [sh('12월', '운반비', null, { warnings: ['옛 xls 형식: 수식·서식 미분석(값만)'] })]),
+  ];
+  return books;
+};
 const LN_SEED = () => {
   const N = (id, kind, name, extra = {}) => ({ id, kind, name, category: kind === '제품' ? '제품' : kind, auto_input: true, status: '확정', note: '', ...extra });
   const names = [N('n1', '제품', '제품A 상도'), N('n2', '제품', '제품B 코팅재'), N('n3', '제품', '제품C 프라이머'), N('n4', '제품', '제품D 라벨지', { category: '부자재', auto_input: false }),
@@ -183,6 +198,13 @@ const DemoAPI = {
     const hit = S.ln.aliases.find(a => byId(a.name_id).kind === kind && a.alias === t) || S.ln.aliases.find(a => byId(a.name_id).kind === kind && nkey(a.alias) === nkey(t));
     return hit ? { name_id: hit.name_id, name: byId(hit.name_id).name, status: byId(hit.name_id).status, how: hit.alias === t ? '정확' : '열쇠' } : { name_id: null, name: null, status: null, how: '없음' };
   },
+  async books() {   // 시험용 손잡이: window.__demoBooksFail(목록 실패), window.__demoMapFail(지도 실패), window.__demoBooks(가짜 목록 바꾸기, 저장 안 함)
+    await new Promise(r => setTimeout(r, 10)); if (window.__demoBooksFail) throw new Error('시험: 불러오기 실패');
+    if (window.__demoBooks) { S.bk = window.__demoBooks; window.__demoBooks = null; }
+    return (S.bk || BK_SEED()).map(({ map, ...b }) => ({ ...b })); },
+  async bookMaps(q) {
+    await new Promise(r => setTimeout(r, 10)); if (window.__demoMapFail) throw new Error('시험: 지도 실패');
+    return (S.bk || BK_SEED()).filter(b => q.primary ? b.is_primary : b.id === q.id).map(b => ({ id: b.id, map: JSON.parse(JSON.stringify(b.map)) })); },
   async aliasAdd(row) {
     S.ln = S.ln || LN_SEED(); await new Promise(r => setTimeout(r, 30));
     if (S.ln.aliases.some(a => S.ln.names.find(n => n.id === a.name_id).kind === row.kind && nkey(a.alias) === nkey(row.alias))) { const e = new Error('duplicate key'); e.code = '23505'; throw e; }
@@ -247,13 +269,16 @@ const CloudAPI = {
   async deviceRegister(name) { return CloudAPI.rpc('ship_device_register', { p_name: name }); },
   async deviceRevoke(id) { await CloudAPI.rpc('ship_device_revoke', { p_id: id }); },
   async names() {   // 정식명(3-1): 설정 탭·정식명 시트에서만 읽음(처음 불러오기엔 안 넣음). 1000줄 넘어도 다 읽게 나눠 읽기
-    const all = async (t, cols) => { const out = []; for (let i = 0; ; i += 1000) { const { data, error } = await sb.from(t).select(cols).order('id').range(i, i + 999); if (error) throw error; out.push(...data); if (data.length < 1000) return out; } };
+    const all = allRows;
     const [names, aliases] = await Promise.all([all('ledger_names', 'id, kind, name, category, auto_input, status, note'), all('ledger_aliases', 'id, alias, name_id, approved_by')]);
     return { names, aliases };
   },
   async nameFind(kind, text) { const d = await CloudAPI.rpc('ledger_name_find', { p_kind: kind, p_text: text }); return (Array.isArray(d) ? d[0] : d) || { how: '없음' }; },
   async aliasAdd(row) { const { error } = await sb.from('ledger_aliases').insert(row); if (error) throw error; },
+  async books() { return allRows('ledger_books', 'id, rel_path, file_name, role, is_primary, map_status, confirmed_by, confirmed_at, stale_at, updated_at'); },   // 장부 지도(3-2): map 빼고 목록만
+  async bookMaps(q) { const r = sb.from('ledger_books').select('id, map'); const { data, error } = await (q.primary ? r.eq('is_primary', true) : r.eq('id', q.id)); if (error) throw error; return data || []; },
 };
+async function allRows(t, cols) { const out = []; for (let i = 0; ; i += 1000) { const { data, error } = await sb.from(t).select(cols).order('id').range(i, i + 999); if (error) throw error; out.push(...data); if (data.length < 1000) return out; } }
 const API = DEMO ? DemoAPI : CloudAPI;
 
 // ================= 공통 =================
@@ -401,8 +426,7 @@ function renderHome() {
   <div class="cd"><span class="lb">오늘 보낸 문자</span><b class="mono">${sentToday}건</b></div>
   <div class="cd"><span class="lb">출고증 만들어짐</span><b class="mono">${made}건</b></div>
   <div class="cd"><span class="lb">구조 경고</span>${DEMO ? `<b class="mono" style="color:${DEMO_SCHEMA ? 'var(--rd)' : 'inherit'}">${DEMO_SCHEMA ? 1 : 0}건</b>` : '<b style="font-size:16px">준비 중</b>'}</div></div>
-  <div class="cd"><div class="top"><b>장부 반영 위치</b><span class="chip ex">예시</span><button class="bt sm" style="margin-left:auto" data-a="tree" aria-expanded="${TREE}">${TREE ? '접기' : '열기'}</button></div>
-  <div class="tree">기존 장부.xlsx<br>└ 출고 시트 · 줄 추가 예정<br>└ 생산 시트 · 줄 추가 예정${TREE ? `<br><span class="mono lb">A:날짜 | B:구분 | C:업체 | D:공장 | E:품목 | F:규격 | G:수량</span><br><span class="lb">실제 시트·열·행은 장부 지도를 만든 뒤 확정합니다. 새 파일은 만들지 않습니다.</span>` : ''}</div></div>
+  ${treeCard()}
   ${first ? `<div class="cd"><div class="top"><b>먼저 처리할 출고</b><button class="bt sm" style="margin-left:auto" data-a="tab" data-v="pending">전체 보기 ▶</button></div>
   <div class="row"><span>회사</span><span>${esc(first.company || '회사 미정')}</span></div><div class="row"><span>도착</span><span class="mono">${first.arrive_date ? Ship.md(first.arrive_date) : '날짜 미정'} ${esc(first.arrive_time || '')}</span></div>
   <div class="row"><span>단계</span><span>${esc(D.stage[first.id] || '신규')}</span></div><button class="bt bp" data-a="gojob" data-j="${esc(first.id)}">이 건 처리하기</button></div>` : '<div class="cd">처리할 출고 건이 없어요.</div>'}`;
@@ -444,6 +468,7 @@ function renderSettingsTab() {
   ${installCard()}
   <div class="cd"><b>장부 안전 규칙</b><div class="lb">새 파일 생성 없음 · 기존 장부 줄 추가만 · 임시 사본 확인 후 반영 · 장부 구조 변경 시 자동 반영 중지(항상 켜짐) · 드라이브 백업 사본 저장(준비 중)</div></div>
   ${namesCard()}
+  ${booksCard()}
   <div class="lb" style="text-align:center">버전 <span class="mono">${APP_VERSION}</span></div>`;
 }
 // ---- 정식명(3-1): 보기·찾기·별칭 추가. 별칭 지우기·정식명 고치기는 화면에 없음(PC에서) ----
@@ -518,6 +543,130 @@ async function saveAlias() {
   }
   NM.saving = false; NM.adding = null; await loadNames(); drawNames();
   toast(`'${n.name}'에 별칭 '${t}'을 추가했어요.`);
+}
+// ---- 장부 지도(3-2): 보기만. 확정·고치기는 PC 넣기 스크립트로(준만) ----
+let BK_P = null, BKM_P = null;
+function loadBooks() {
+  if (BK_P) return BK_P;
+  BK.st = 'loading'; BK.err = '';
+  BK_P = (async () => {
+    try { const old = Object.fromEntries(BK.books.map(b => [b.id, b.updated_at])); BK.books = await API.books(); BK.st = 'ok';
+      BK.books.forEach(b => { if (b.id in old && old[b.id] !== b.updated_at) { delete BK.maps[b.id]; delete BK.mapErr[b.id]; } });   // 바뀐 장부만 지도 다시 읽기
+    }
+    catch (e) { BK.st = 'err'; BK.err = (e && e.message) || String(e); }
+  })().finally(() => { BK_P = null; });
+  return BK_P;
+}
+function loadMaps(q) {   // q = {primary:true} 또는 {id}
+  if (q.primary && BKM_P) return BKM_P;
+  if (q.primary) { BK.pst = 'loading'; BK.perr = ''; } else { delete BK.mapErr[q.id]; }
+  const p = (async () => {
+    try { (await API.bookMaps(q)).forEach(r => { BK.maps[r.id] = r.map; }); if (q.primary) BK.pst = 'ok'; else if (!(q.id in BK.maps)) BK.mapErr[q.id] = '지도가 없어요'; }
+    catch (e) { const m = (e && e.message) || String(e); if (q.primary) { BK.pst = 'err'; BK.perr = m; } else BK.mapErr[q.id] = m; }
+  })();
+  if (q.primary) BKM_P = p.finally(() => { BKM_P = null; });
+  return p;
+}
+const BST = { CONFIRMED: ['확정', 'ok'], DRAFT: ['초안', ''], STALE: ['바뀜 · 다시 확인 필요', 'am'] };
+const bchip = b => { const [t, c] = BST[b.map_status] || [b.map_status || '?', '']; return `<span class="chip ${c}">${esc(t)}</span>`; };
+const bfolder = b => { const p = String(b.rel_path || '').replace(/\//g, '\\').split('\\'); p.pop(); return p.join('\\'); };
+const autoKind = v => v == null || v === '' ? '없음' : String(v).startsWith('가능') ? '가능' : String(v).startsWith('멈춤') ? '멈춤' : String(v).startsWith('쓰지 않음') ? '쓰지 않음' : '기타';
+function bookStats(m) {
+  if (!m || !Array.isArray(m.sheets)) return null;
+  const r = { n: m.sheets.length, 가능: 0, 멈춤: 0, '쓰지 않음': 0, 없음: 0, 기타: 0, warn: 0, hidden: 0, refs: 0 };
+  m.sheets.forEach(x => { r[autoKind(x && x.auto_input)]++; if (x && Array.isArray(x.warnings) && x.warnings.length) r.warn++; if (x && x.hidden) r.hidden++; if (x && Number(x.ref_errors) > 0) r.refs++; });
+  return r;
+}
+function statLine(b) {
+  if (!(b.id in BK.maps)) return BK.mapErr[b.id] ? `<span class="lb">지도를 못 읽었어요</span>` : b.is_primary && BK.pst === 'err' ? '<span class="lb">지도를 못 읽었어요</span>' : b.is_primary && primaries().length <= PRIMARY_MAX ? '<span class="lb">지도 읽는 중…</span>' : '';
+  const t = bookStats(BK.maps[b.id]); if (!t) return '<span class="chip am">지도 모양 확인 필요</span>';
+  if (!t.n) return '<span class="chip am">지도가 비었어요 · PC에서 확인</span>';
+  return `<span class="lb mono bstat">시트 ${t.n} · 자동 입력 가능 ${t.가능} · 멈춤 ${t.멈춤} · 쓰지 않음 ${t['쓰지 않음']}${t.없음 ? ' · 없음 ' + t.없음 : ''}${t.기타 ? ' · 확인 필요 ' + t.기타 : ''}</span>`;
+}
+const primaries = () => BK.books.filter(b => b.is_primary).sort((a, b) => a.rel_path.localeCompare(b.rel_path, 'ko'));
+const refs = () => BK.books.filter(b => !b.is_primary).sort((a, b) => a.rel_path.localeCompare(b.rel_path, 'ko'));
+function bookCounts() {
+  const p = primaries(), st = BK.books.filter(b => b.map_status === 'STALE').length;
+  return { text: `장부 ${BK.books.length} · 1차 대상 ${p.length}(확정 ${p.filter(b => b.map_status === 'CONFIRMED').length}) · 바뀜 ${st}`, stale: st };
+}
+function booksCard() {
+  if (!DEMO && !uid) return '';
+  if (BK.st === 'none') setTimeout(async () => { if (BK.st !== 'none') return; await loadBooks(); if (TAB === 'settings' && !sheetOpen()) render(); }, 0);
+  const c = BK.st === 'ok' ? bookCounts() : null;
+  const sum = c ? `<span class="mono" id="bksum">${c.text}</span>` : BK.st === 'err' ? '<span class="chip rd" id="bksum">불러오기 실패</span>' : '<span class="lb" id="bksum">불러오는 중…</span>';
+  return `<div class="cd" id="bkcard"><div class="top"><b>장부 지도</b></div><div class="row"><span>목록</span>${sum}</div>
+  ${c && c.stale ? `<div class="warn" id="bkstale">파일이 바뀐 장부 ${c.stale}개 · 지도를 다시 확인할 때까지 그 장부엔 자동 입력 안 해요</div>` : ''}
+  <div class="lb">장부마다 시트·입력 줄·합계 위치를 적어 둔 표예요. 확정(준 확인)된 장부만 자동 입력에 써요.</div>
+  <div class="btns">${BK.st === 'err' ? '<button class="bt" data-a="bretry">다시 불러오기</button>' : ''}<button class="bt bp" data-a="books">장부 지도 보기</button></div></div>`;
+}
+function bookRow(b) {
+  return `<div class="hl bkrow" style="flex-wrap:wrap" data-b="${esc(b.id)}"><div style="flex:1;min-width:0"><b>${esc(b.file_name)}</b> ${bchip(b)}
+    <div class="lb">${esc(bfolder(b))}</div>${statLine(b)}</div><button class="bt sm" data-a="bopen" data-b="${esc(b.id)}">시트 보기</button></div>`;
+}
+function booksList() {
+  if (BK.st === 'loading' || BK.st === 'none') return '<div class="lb">불러오는 중…</div>';
+  if (BK.st === 'err') return `<div class="warn" role="alert">장부 지도를 불러오지 못했어요: ${esc(BK.err)}</div><button class="bt" data-a="bretry">다시 불러오기</button>`;
+  if (!BK.books.length) return '<div class="lb">장부 지도가 아직 없어요(PC에서 넣기).</div>';
+  if (BK.open) return bookDetail(BK.books.find(b => b.id === BK.open));
+  const p = primaries(), r = refs(), c = bookCounts();
+  let h = `<div class="lb mono" id="bkcount">${c.text}</div>`;
+  if (c.stale) h += `<div class="warn">파일이 바뀐 장부 ${c.stale}개 · 지도를 다시 확인할 때까지 그 장부엔 자동 입력 안 해요</div>`;
+  h += `<div class="lb" style="margin-top:8px"><b>1차 대상 ${p.length}</b> · 자동 입력에 쓰는 장부</div>${p.map(bookRow).join('') || '<div class="lb">없음</div>'}`;
+  if (BK.pst === 'err') h += `<div class="warn" role="alert">지도를 못 읽었어요: ${esc(BK.perr)}</div><button class="bt" data-a="bmretry">다시</button>`;
+  h += `<div class="hl"><div style="flex:1"><b>참고 장부 ${r.length}개</b> <span class="lb">· 자동 입력 안 함</span></div><button class="bt sm" data-a="bref" aria-expanded="${BK.ref}">${BK.ref ? '접기' : '펼치기'}</button></div>`;
+  if (BK.ref) {
+    const q = nkey(BK.q), hits = r.filter(b => !q || nkey(b.rel_path).includes(q));
+    h += `<label for="bq" class="lb">찾기 (파일·폴더 이름 일부)</label><input id="bq" value="${esc(BK.q)}" autocomplete="off" placeholder="예: 운반비"><div id="brlist">${hits.slice(0, 50).map(bookRow).join('') || '<div class="lb">찾는 장부가 없어요.</div>'}
+      ${hits.length > 50 ? `<div class="lb" id="bmore">${hits.length - 50}개 더 있어요 · 더 좁혀 찾아 주세요</div>` : ''}</div>`;
+  }
+  return h;
+}
+const RCHIP = { 가능: 'ok', 멈춤: 'am', '쓰지 않음': '', 없음: '' };
+function bookDetail(b) {
+  if (!b) { BK.open = null; return booksList(); }
+  const back = '<div class="btns"><button class="bt" data-a="bback">← 목록</button><span></span></div>';
+  let h = `${back}<div style="margin-top:8px"><b style="font-size:16px" id="bkname">${esc(b.file_name)}</b> ${bchip(b)}</div><div class="lb">${esc(bfolder(b))}</div>`;
+  if (b.confirmed_at) h += `<div class="lb">확정: ${esc(b.confirmed_by || '')} · ${esc(String(b.confirmed_at).slice(0, 10))}</div>`;
+  if (b.map_status === 'STALE') h += `<div class="warn">${b.stale_at ? esc(String(b.stale_at).slice(0, 16).replace('T', ' ')) + ' ' : ''}노트북이 이 파일이 바뀐 걸 알려 왔어요. 지도를 다시 확인할 때까지 자동 입력 안 해요.</div>`;
+  if (!(b.id in BK.maps)) {
+    if (BK.mapErr[b.id]) return h + `<div class="warn" role="alert">지도를 못 읽었어요: ${esc(BK.mapErr[b.id])}</div><button class="bt" data-a="bmretry" data-b="${esc(b.id)}">다시</button>`;
+    return h + '<div class="lb">지도 읽는 중…</div>';
+  }
+  const m = BK.maps[b.id], t = bookStats(m);
+  if (!t) return h + '<div class="warn">지도 모양 확인 필요(PC에서 다시 만들어 주세요)</div>' + back;
+  if (!t.n) return h + '<div class="warn">지도가 비었어요(시트 0개). PC에서 확인해 주세요.</div>' + back;
+  h += `<div class="lb mono" id="bkdstat">시트 ${t.n} · 가능 ${t.가능} · 멈춤 ${t.멈춤} · 쓰지 않음 ${t['쓰지 않음']}${t.없음 ? ' · 없음 ' + t.없음 : ''}${t.기타 ? ' · 확인 필요 ' + t.기타 : ''}${t.hidden ? ' · 숨김 ' + t.hidden : ''}${t.refs ? ' · 깨진 참조 시트 ' + t.refs : ''}</div>`;
+  h += m.sheets.map(x => {
+    x = x || {}; const k = autoKind(x.auto_input), w = Array.isArray(x.warnings) ? x.warnings : [];
+    return `<div class="hl bksh" style="flex-wrap:wrap"><div style="flex:1;min-width:0"><b>${esc(x.sheet || '(이름 없음)')}</b> <span class="chip">${esc(x.role || '확인 필요')}</span> <span class="chip ${k in RCHIP ? RCHIP[k] : 'am'}">${k === '없음' ? '참고' : k === '기타' ? '확인 필요: ' + esc(x.auto_input) : '자동 입력 ' + k}</span>${x.hidden ? ' <span class="chip">숨김</span>' : ''}${Number(x.ref_errors) > 0 ? ` <span class="chip rd">깨진 참조 ${esc(x.ref_errors)}칸</span>` : ''}
+      ${w.length ? `<div class="lb">${w.slice(0, 2).map(esc).join(' / ')}${w.length > 2 ? ` 외 ${w.length - 2}개` : ''}</div>` : ''}</div></div>`;
+  }).join('');
+  return h + back;
+}
+function openBooks() {
+  cur = { books: true }; BK.open = null;
+  $('sh').innerHTML = `<h2 id="shT" style="margin:0;font-size:19px">장부 지도</h2>
+  <div id="blist">${booksList()}</div>
+  <div class="lb">지도 확정·고치기는 PC에서 해요.</div>
+  <div class="btns"><button class="bt" data-a="brefresh">새로 고침</button><button class="bt" data-a="close">닫기</button></div>`;
+  $('sheet').classList.add('on');
+}
+function drawBooks() { const el = $('blist'); if (el && cur && cur.books) el.innerHTML = booksList(); }
+const PRIMARY_MAX = 20;   // 1차 대상이 이보다 많으면 한꺼번에 안 읽고 [시트 보기]로 하나씩
+async function booksPrimary() { if (BK.st === 'ok' && BK.pst !== 'ok' && primaries().length && primaries().length <= PRIMARY_MAX) { const p = loadMaps({ primary: true }); drawBooks(); await p; drawBooks(); } }
+function treeCard() {
+  const real = BK.st === 'ok' && BK.books.length > 0;
+  if (!DEMO && !uid) return exampleTree();
+  if (BK.st === 'none') setTimeout(async () => { if (BK.st !== 'none') return; await loadBooks(); if (TAB === 'home' && !sheetOpen()) render(); }, 0);
+  if (!real) return exampleTree();
+  const p = primaries();
+  return `<div class="cd" id="treecard"><div class="top"><b>장부 반영 위치</b>${DEMO ? '<span class="chip ex">시험</span>' : ''}<button class="bt sm" style="margin-left:auto" data-a="tree" aria-expanded="${TREE}">${TREE ? '접기' : '열기'}</button></div>
+  <div class="tree">${p.map(b => `<div class="treeb">${esc(b.file_name)} ${bchip(b)}${TREE ? `<div class="lb">${esc(bfolder(b))}${b.id in BK.maps && bookStats(BK.maps[b.id]) ? ' · 자동 입력 가능 시트 ' + bookStats(BK.maps[b.id]).가능 : ''}</div>` : ''}</div>`).join('') || '1차 대상 장부가 없어요.'}
+  ${TREE ? '<span class="lb">새 파일은 만들지 않아요 · 확정된 장부에만 줄 추가</span>' : ''}</div></div>`;
+}
+function exampleTree() {
+  return `<div class="cd"><div class="top"><b>장부 반영 위치</b><span class="chip ex">예시</span><button class="bt sm" style="margin-left:auto" data-a="tree" aria-expanded="${TREE}">${TREE ? '접기' : '열기'}</button></div>
+  <div class="tree">기존 장부.xlsx<br>└ 출고 시트 · 줄 추가 예정<br>└ 생산 시트 · 줄 추가 예정${TREE ? `<br><span class="mono lb">A:날짜 | B:구분 | C:업체 | D:공장 | E:품목 | F:규격 | G:수량</span><br><span class="lb">실제 시트·열·행은 장부 지도를 만든 뒤 확정합니다. 새 파일은 만들지 않습니다.</span>` : ''}</div></div>`;
 }
 function render() {
   const P = pendingOf(D.jobs);
@@ -758,6 +907,17 @@ document.addEventListener('click', async e => {
   if (a === 'nadd') { if (NM.saving) return; NM.adding = b.dataset.n; drawNames(true); return; }
   if (a === 'nacancel') { if (NM.saving) return; NM.adding = null; drawNames(); return; }
   if (a === 'nasave') { await saveAlias(); return; }
+  if (a === 'books') { if (!DEMO && !uid) return; openBooks(); if (BK.st !== 'ok') { await loadBooks(); drawBooks(); } await booksPrimary(); return; }
+  if (a === 'bretry') { await loadBooks(); if (cur && cur.books) { drawBooks(); await booksPrimary(); } else render(); return; }
+  if (a === 'brefresh') {   // 목록 다시 읽고, updated_at 바뀐 장부 지도만 다시
+    BK.mapErr = {}; BK.open = null; await loadBooks(); const P = primaries(), miss = P.filter(x => !(x.id in BK.maps));
+    if (miss.length === P.length || BK.pst !== 'ok') { BK.pst = 'none'; drawBooks(); await booksPrimary(); return; }
+    drawBooks(); if (P.length <= PRIMARY_MAX) await Promise.all(miss.map(x => loadMaps({ id: x.id }))); drawBooks(); return; }
+  if (a === 'bref') { BK.ref = !BK.ref; drawBooks(); if (BK.ref) { const i = $('bq'); if (i) i.focus(); } return; }
+  if (a === 'bback') { BK.open = null; drawBooks(); return; }
+  if (a === 'bopen') { const id = b.dataset.b; BK.open = id; drawBooks(); const sh = $('sh'); if (sh && sh.scrollTo) sh.scrollTo(0, 0);
+    if (!(id in BK.maps)) { await loadMaps({ id }); if (BK.open === id) drawBooks(); } return; }
+  if (a === 'bmretry') { if (b.dataset.b) { await loadMaps({ id: b.dataset.b }); } else { BK.pst = 'none'; await booksPrimary(); } drawBooks(); return; }
   if (a === 'settings') { if (!DEMO && !uid) return; openSettings(); return; }
   if (a === 'ssave') {
     const x = readSettings(); const bad = Ship.checkTemplate(x.confirm.template);
@@ -796,7 +956,9 @@ document.addEventListener('click', async e => {
   }
 });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('sheet').classList.contains('on')) closeSheet(); if (e.key === 'Enter' && e.target && e.target.id === 'nalias') { e.preventDefault(); saveAlias(); } });
-document.addEventListener('input', e => { if (e.target && e.target.id === 'nq' && !NM.saving) { NM.q = e.target.value; NM.adding = null; drawNames(); } });
+document.addEventListener('input', e => { if (e.target && e.target.id === 'nq' && !NM.saving) { NM.q = e.target.value; NM.adding = null; drawNames(); }
+  if (e.target && e.target.id === 'bq') { BK.q = e.target.value; const el = $('brlist'); if (el) { const q = nkey(BK.q), hits = refs().filter(b => !q || nkey(b.rel_path).includes(q));
+    el.innerHTML = (hits.slice(0, 50).map(bookRow).join('') || '<div class="lb">찾는 장부가 없어요.</div>') + (hits.length > 50 ? `<div class="lb" id="bmore">${hits.length - 50}개 더 있어요 · 더 좁혀 찾아 주세요</div>` : ''); } } });
 $('sheet').addEventListener('click', e => { if (e.target.id === 'sheet') closeSheet(); });
 
 (async () => {

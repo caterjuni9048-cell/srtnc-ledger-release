@@ -19,7 +19,7 @@
     CONFIRM_TEMPLATE: '',                         // 빈칸 = 기본 틀
   };
   // ① 발주 확인 문자 기본 틀 — v0.5.6(12/21) 사용자 예시 모양: 공장·출고기록 줄 없음(틀에 넣으면 나옴)
-  const CONFIRM_DEFAULT = '[출고 발주 확인]\n- 납품일시 : {납품일시}\n- 납품장소 : {납품장소}\n- 제품 : {제품}\n{송장표기줄}\n{인수자줄}';
+  const CONFIRM_DEFAULT = '[출고 발주 확인]\n\n- 납품일시 : {납품일시}\n- 납품장소 : {납품장소}\n- 제품 : {제품}\n{송장표기줄}\n{인수자줄}';
   const tplUses = name => (CFG.CONFIRM_TEMPLATE || CONFIRM_DEFAULT).includes('{' + name); // 틀에 {출고공장…} 같은 이름이 있나
   const CONFIRM_VARS = ['납품일시', '납품장소', '제품', '출고공장', '송장표기', '인수자', '출고기록', '출고공장줄', '송장표기줄', '인수자줄', '출고기록줄'];
   const factoryLabel = f => f ? `${f} 공장` : ''; // 공장 표기는 어디서나 '당진 공장' 모양 하나
