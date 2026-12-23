@@ -52,7 +52,7 @@ function freshJobs(list) {
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.6.3';
+const APP_VERSION = '0.6.4';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -574,7 +574,7 @@ function drawNames(focus) {
 async function addAlias(n, t) {
   try {
     const f = await API.nameFind(n.kind, t);
-    if (f && f.name_id) return f.name_id === n.id ? '이미 이 정식명의 별칭이에요.' : `이미 '${f.name}'의 별칭이에요. 바꾸려면 PC에서 정리해 주세요.`;
+    if (f && f.name_id && !(f.how === '표기' && f.name_id !== n.id)) return f.name_id === n.id ? '이미 이 정식명의 별칭이에요.' : `이미 '${f.name}'의 별칭이에요. 바꾸려면 PC에서 정리해 주세요.`;
     await API.aliasAdd({ kind: n.kind, alias: t, name_id: n.id, approved_by: '준' }); return '';
   } catch (e) {
     return e && e.code === '23505' ? '이미 같은 별칭이 있어요(다른 정식명일 수 있어요). 바꾸려면 PC에서 정리해 주세요.' : '저장 실패: ' + ((e && e.message) || e) + ' · 다시 눌러 주세요.';
@@ -606,20 +606,22 @@ function nameState(kind, text) {
 function markHtml(kind, text) {
   const r = nameState(kind, text), c = (cls, t) => `<span class="chip ${cls}" style="white-space:normal">${t}</span>`;
   if (r.st === 'ok') return r.status === '확정' ? c('ok', '✓ ' + (r.name === text ? '정식명' : esc(r.name))) : c('am', r.status === '사용 안 함' ? '사용 안 하는 이름' : '정식명 미확인');
-  if (r.st === 'none') return c('am', '정식명 확인 필요') + ' <button class="bt sm" data-a="nlink">별칭 추가</button>';
+  if (r.st === 'none') return c('am', '정식명 확인 필요');   // 연결 단추는 맨 위 목록에 이름마다 한 번만(nameLine)
   if (r.st === 'bad') return c('am', '이름부터 고쳐 주세요');
   return `<span class="lb">${r.st === 'err' ? '확인 못 함' : '확인 중'}</span>`;
 }
 const nmark = (kind, v) => { const t = String(v ?? '').trim(); return `<span class="nmk" data-k="${kind}" data-t="${esc(t)}">${markHtml(kind, t)}</span>`; };
 function nameLine() {
-  const L = cardNames().map(x => nameState(x.kind, x.text).st), n = k => L.filter(x => x === k).length;
+  const all = cardNames(), L = all.map(x => nameState(x.kind, x.text).st), n = k => L.filter(x => x === k).length;
   if (n('err')) return '<div class="warn" role="status">정식명을 확인하지 못했어요. <button class="bt sm" data-a="nfretry">다시 확인</button></div>';
   const t = [n('none') ? `정식명 확인 필요 이름 <b class="mono">${n('none')}</b>개` : '', n('bad') ? `이름부터 고칠 것 <b class="mono">${n('bad')}</b>개` : ''].filter(Boolean).join(' · ');
-  return t ? `<div class="lb">${t}</div>` : '';
+  const need = all.filter((x, i) => L[i] === 'none'), top = need.slice(0, 8);
+  const list = top.map(x => `<div class="hl nmneed" data-k="${x.kind}" data-t="${esc(x.text)}"><div style="flex:1;min-width:0"><span class="lb">${x.kind}</span> <b>${esc(x.text)}</b></div><button class="bt sm" data-a="nlink" aria-label="${esc(x.text)} 정식명 연결">연결</button></div>`).join('');
+  return t ? `<div class="lb">${t}</div>${list}${need.length > top.length ? `<div class="lb">${need.length - top.length}개 더 있어요 · 연결하면 이어서 나와요</div>` : ''}` : '';
 }
 function drawMarks() {   // 표시 자리만 바꿈(화면 전체를 다시 그리지 않아 스크롤·입력 유지)
   document.querySelectorAll('#app .nmk').forEach(e => { const h = markHtml(e.dataset.k, e.dataset.t); if (e._h !== h) { e._h = h; e.innerHTML = h; } });
-  const l = $('nmline'); if (l) l.innerHTML = nameLine();
+  const l = $('nmline'), h = l && nameLine(); if (l && l._h !== h) { l._h = h; l.innerHTML = h; }
 }
 let NF_P = null;
 function checkNames() {   // 정확히 같은 별칭은 화면에서, 나머지는 이름마다 한 번 서버(ledger_name_find) — 열쇠 규칙은 서버에만 둠
@@ -1055,7 +1057,7 @@ document.addEventListener('click', async e => {
   if (a === 'isel') { if (PK) IN[PK.f] = b.dataset.n; closeSheet(); return; }
   if (a === 'iclear') { IN = IN0(); render(); return; }
   if (a === 'iretry') { await loadNames(); render(); return; }
-  if (a === 'nlink') { const m = b.closest('.nmk'); if (m) openLink(m.dataset.k, m.dataset.t); return; }
+  if (a === 'nlink') { const m = b.closest('.nmneed'); if (m) openLink(m.dataset.k, m.dataset.t); return; }
   if (a === 'nfretry') { Object.keys(NF.m).forEach(k => { if (NF.m[k].st === 'err') delete NF.m[k]; }); if (NM.st === 'err') NM.st = 'none'; drawMarks(); await checkNames(); return; }
   if (a === 'lpick') { LK.pick = b.dataset.n; drawLink(); return; }
   if (a === 'lback') { if (LK.saving) return; LK.pick = null; drawLink(); return; }
