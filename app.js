@@ -19,6 +19,8 @@ let FILTER = '전체', SERVER = DEMO ? 'demo' : 'wait', TREE = false, toastTimer
 let DEMO_LAPTOP = false, DEMO_SCHEMA = false, DEMO_REJECT = false, REJ = null;
 const LAPTOP_MIN = 10;
 let BK = { st: 'none', err: '', books: [], maps: {}, mapErr: {}, pst: 'none', perr: '', open: null, ref: false, q: '' };   // 장부 지도(3-2), 읽기만
+const IN0 = () => ({ date: '', kind: '출고', comp: null, fac: '', prod: null, spec: null, qty: '', unit: '' });
+let IN = IN0(), PK = null;   // 입력 탭(3-4): 적은 값(이 화면에서만 기억) · 고르기 시트
 let NF = { g: 0, m: {} }, LK = null;   // 대기 카드 정식명 표시(3-3): 결과 기억(종류+글자) · 이름 연결 시트
 let NM = { st: 'none', err: '', names: [], aliases: [], kind: '제품', q: '', adding: null, saving: false };   // 정식명(3-1)
 let IMPORTING = null, IMPORT_RES = null; // 가져오기 잠금(자동·수동 겹침 방지) + 마지막 결과
@@ -50,7 +52,7 @@ function freshJobs(list) {
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.6.2';
+const APP_VERSION = '0.6.3';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -434,17 +436,55 @@ function renderHome() {
   <div class="row"><span>회사</span><span>${esc(first.company || '회사 미정')}</span></div><div class="row"><span>도착</span><span class="mono">${first.arrive_date ? Ship.md(first.arrive_date) : '날짜 미정'} ${esc(first.arrive_time || '')}</span></div>
   <div class="row"><span>단계</span><span>${esc(D.stage[first.id] || '신규')}</span></div><button class="bt bp" data-a="gojob" data-j="${esc(first.id)}">이 건 처리하기</button></div>` : '<div class="cd">처리할 출고 건이 없어요.</div>'}`;
 }
+// ---- 입력 탭(3-4): 회사·제품·규격은 정식명(확정·자동 입력 가능)에서만 고름. 저장은 5단계 전까지 꺼짐, 서버 쓰기 없음 ----
+const PKIND = { comp: ['업체', '회사'], prod: ['제품', '제품'], spec: ['규격', '규격'] }, UNITS = ['톤', '포', '말', '세트', 'kg'];
+const canPick = n => n.status === '확정' && !!n.auto_input;
+const picked = f => { const n = IN[f] && NM.names.find(x => x.id === IN[f]); return n && n.kind === PKIND[f][0] && canPick(n) ? n : null; };   // 정식명을 다시 읽어 사라졌으면 빈 칸
+const qtyOf = t => { t = String(t || '').trim(); if (!/^(\d+|\d{1,3}(,\d{3})+)(\.\d+)?$/.test(t)) return null; const n = Number(t.replace(/,/g, '')); return n > 0 && isFinite(n) ? n : null; };
+function inputCheck() {
+  const facs = Object.keys(Ship.CFG.FACTORY || {}), miss = [];
+  if (!IN.date) miss.push('날짜'); if (!picked('comp')) miss.push('회사'); if (!facs.includes(IN.fac)) miss.push('공장'); if (!picked('prod')) miss.push('제품'); if (!picked('spec')) miss.push('규격');
+  if (!IN.qty.trim()) miss.push('수량'); if (!UNITS.includes(IN.unit)) miss.push('단위');
+  return { miss, badQty: !!IN.qty.trim() && qtyOf(IN.qty) == null };
+}
+function inputLine() {
+  const r = inputCheck();
+  if (r.miss.length || r.badQty) return `<div class="lb">${[r.miss.length ? '빈 칸: ' + r.miss.join(', ') : '', r.badQty ? '수량은 0보다 큰 숫자로 적어 주세요' : ''].filter(Boolean).join(' · ')}</div>`;
+  return `<div class="good" id="in_sum" style="display:block">${Ship.md(IN.date)} ${esc(IN.kind)} · ${esc(picked('comp').name)} · ${esc(facName(IN.fac))}<br><b>${esc(picked('prod').name)}</b> · ${esc(picked('spec').name)} · <b class="mono">${qtyOf(IN.qty).toLocaleString('ko-KR', { maximumFractionDigits: 6 })}</b>${esc(IN.unit)}</div><div class="lb">이렇게 장부 한 줄이 돼요. 저장은 다음 단계에서 붙어요.</div>`;
+}
 function renderInput() {
-  const uniq = xs => [...new Set(xs.filter(Boolean))];
-  const comps = uniq(D.jobs.map(j => j.company)), facs = Object.keys(Ship.CFG.FACTORY || {}), prods = uniq(D.jobs.flatMap(j => (j.items || []).map(i => i.product)));
-  const S2 = (id, label, list) => `<label for="${id}">${label}</label><select id="${id}">${list.map(x => `<option>${esc(x)}</option>`).join('')}</select>`;
-  return `<div class="cd"><div class="top"><b>기존 장부 기준 입력</b><span class="chip soon">준비 중</span></div>
+  if ((DEMO || uid) && NM.st === 'none') setTimeout(async () => { if (NM.st !== 'none') return; await loadNames(); if (TAB === 'input' && !sheetOpen()) render(); }, 0);
+  const facs = Object.keys(Ship.CFG.FACTORY || {});
+  const S2 = (id, label, list, v, ask) => `<label for="${id}">${label}</label><select id="${id}">${ask ? `<option value="">고르기</option>` : ''}${list.map(([k, t]) => `<option value="${esc(k)}" ${k === v ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>`;
+  const P = f => { const n = picked(f), l = PKIND[f][1]; return `<span>${l}</span><button class="pk ${n ? '' : 'no'}" id="in_${f}" data-a="ipick" data-f="${f}" aria-label="${l} ${n ? esc(n.name) + ' 바꾸기' : '고르기'}" ${NM.st === 'ok' ? '' : 'disabled'}>${n ? esc(n.name) : NM.st === 'ok' ? '고르기' : NM.st === 'err' ? '불러오기 실패' : '불러오는 중…'}</button>`; };
+  return `<div class="cd"><div class="top"><b>기존 장부 기준 입력</b><span class="chip soon">저장 준비 중</span></div>
   <div class="lb">직접 입력한 건은 서버에 저장했다가, 노트북이 켜지면 임시 사본 확인 후 기존 장부에 줄로 추가할 예정이에요. 저장 기능은 다음 단계에서 붙어요.</div>
-  <div class="fm"><label for="in_date">날짜</label><input id="in_date" type="date">
-  ${S2('in_kind', '구분', ['출고', '생산'])}${S2('in_comp', '회사', comps.length ? comps : ['(출고 건 없음)'])}${S2('in_fac', '공장', facs.map(facName))}${S2('in_prod', '제품', prods.length ? prods : ['(정식명 목록 준비 중)'])}
-  <label for="in_spec">규격</label><input id="in_spec" placeholder="예: 20kg"><label for="in_qty">수량</label><input id="in_qty" inputmode="decimal" class="mono"></div>
-  <div class="lb">회사·공장·제품·규격은 정식명 목록에서만 고르게 돼요. 목록에 없으면 PC의 정식명 목록에 먼저 추가해 주세요.</div>
-  <div class="btns"><button class="bt bp" id="in_save" disabled>저장 (노트북 켜지면 장부에 반영) · 준비 중</button><button class="bt" data-a="tab" data-v="pending">대기에서 빈 칸 채우기</button></div></div>`;
+  ${NM.st === 'err' ? `<div class="warn" role="alert">정식명을 불러오지 못했어요: ${esc(NM.err)}</div><button class="bt" data-a="iretry">다시 불러오기</button>` : ''}
+  <div class="fm"><label for="in_date">날짜</label><input id="in_date" type="date" value="${esc(IN.date)}">
+  ${S2('in_kind', '구분', [['출고', '출고'], ['생산', '생산']], IN.kind)}${P('comp')}${S2('in_fac', '공장', facs.map(f => [f, facName(f)]), IN.fac, true)}${P('prod')}${P('spec')}
+  <label for="in_qty">수량</label><input id="in_qty" inputmode="decimal" autocomplete="off" class="mono" value="${esc(IN.qty)}">${S2('in_unit', '단위', UNITS.map(u => [u, u]), IN.unit, true)}</div>
+  <div id="in_line" role="status">${inputLine()}</div>
+  <div class="btns"><button class="bt bp" id="in_save" disabled>저장 · 준비 중</button><button class="bt" data-a="iclear">비우기</button></div>
+  <button class="bt" data-a="tab" data-v="pending">대기에서 빈 칸 채우기</button></div>`;
+}
+function setInput(e) {   // 적는 대로 기억하고 아래 줄만 바꿈(칸은 다시 안 그림)
+  const k = { in_date: 'date', in_kind: 'kind', in_fac: 'fac', in_qty: 'qty', in_unit: 'unit' }[e.target && e.target.id]; if (!k) return;
+  IN[k] = e.target.value; const l = $('in_line'); if (l) l.innerHTML = inputLine();
+}
+function pickList() {
+  if (NM.st !== 'ok') return '<div class="lb">정식명을 불러오지 못했어요. 닫고 [다시 불러오기]를 눌러 주세요.</div>';
+  const q = nkey(PK.q), al = {}; NM.aliases.forEach(a => { (al[a.name_id] = al[a.name_id] || []).push(a.alias); });
+  const hits = NM.names.filter(n => n.kind === PKIND[PK.f][0] && canPick(n)).map(n => ({ n, own: !q || nkey(n.name).includes(q), via: q ? (al[n.id] || []).find(a => a !== n.name && nkey(a).includes(q)) : null }))
+    .filter(x => x.own || x.via).sort((a, b) => b.own - a.own || a.n.name.localeCompare(b.n.name, 'ko'));
+  return `<div class="lb"><span class="mono" id="pcount">${hits.length}</span>개</div>` + (hits.slice(0, 50).map(({ n, own, via }) => `<button class="pkrow" data-a="isel" data-n="${esc(n.id)}" aria-pressed="${IN[PK.f] === n.id}"><b>${esc(n.name)}</b>${IN[PK.f] === n.id ? ' <span class="chip ok">지금 값</span>' : ''}${!own ? `<span class="lb" style="display:block">별칭: ${esc(via)}</span>` : ''}</button>`).join('') || '<div class="lb">찾는 이름이 없어요. 글자를 줄여 찾아 주세요.</div>')
+    + (hits.length > 50 ? `<div class="lb" id="pmore">${hits.length - 50}개 더 있어요 · 더 좁혀 찾아 주세요</div>` : '');
+}
+function openPick(f) {
+  PK = { f, q: '' }; cur = { pick: true };
+  $('sh').innerHTML = `<h2 id="shT" style="margin:0;font-size:19px">${PKIND[f][1]} 고르기</h2>
+  <div style="display:flex;flex-direction:column;gap:6px"><label for="pq" class="lb">찾기 (정식명이나 별칭 일부)</label><input id="pq" autocomplete="off"></div><div id="plist">${pickList()}</div>
+  <div class="lb">없는 이름은 PC의 정식명 목록에 먼저 넣어야 해요.${f === 'prod' ? ' 부자재는 자동 입력에서 빠져 안 나와요.' : ''}</div><div class="btns"><button class="bt" data-a="close">닫기</button></div>`;
+  $('sheet').classList.add('on'); $('sh').scrollTop = 0;
 }
 function renderHistory() {
   const name = t => { if (t.target.startsWith('job:')) { const j = D.jobs.find(x => 'job:' + x.id === t.target); return j ? j.company || '회사 미정' : '건'; } const B = D.batches[t.target.slice(6)]; return B ? `${Ship.md(B.load_date)} ${facName(B.factory)} ${B.ship_type}` : '묶음'; };
@@ -786,7 +826,9 @@ function render() {
   else if (TAB === 'input') h += renderInput();
   else if (TAB === 'history') h += renderHistory();
   else h += renderSettingsTab();
+  const f = TAB === 'input' && document.activeElement && /^in_/.test(document.activeElement.id) ? document.activeElement : null, fs = f && f.id === 'in_qty' ? f.selectionStart : null;   // 입력 중 다시 그려도 커서 그대로
   $('app').innerHTML = h;
+  if (f) { const e = $(f.id); if (e) { e.focus({ preventScroll: true }); if (fs != null) e.setSelectionRange(fs, fs); } }
   if (TAB === 'pending') setTimeout(checkNames, 0);
 }
 function factoryPick(j) {
@@ -1009,6 +1051,10 @@ document.addEventListener('click', async e => {
   if (a === 'nadd') { if (NM.saving) return; NM.adding = b.dataset.n; drawNames(true); return; }
   if (a === 'nacancel') { if (NM.saving) return; NM.adding = null; drawNames(); return; }
   if (a === 'nasave') { await saveAlias(); return; }
+  if (a === 'ipick') { if (NM.st === 'ok') openPick(b.dataset.f); return; }
+  if (a === 'isel') { if (PK) IN[PK.f] = b.dataset.n; closeSheet(); return; }
+  if (a === 'iclear') { IN = IN0(); render(); return; }
+  if (a === 'iretry') { await loadNames(); render(); return; }
   if (a === 'nlink') { const m = b.closest('.nmk'); if (m) openLink(m.dataset.k, m.dataset.t); return; }
   if (a === 'nfretry') { Object.keys(NF.m).forEach(k => { if (NF.m[k].st === 'err') delete NF.m[k]; }); if (NM.st === 'err') NM.st = 'none'; drawMarks(); await checkNames(); return; }
   if (a === 'lpick') { LK.pick = b.dataset.n; drawLink(); return; }
@@ -1064,6 +1110,8 @@ document.addEventListener('click', async e => {
 });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('sheet').classList.contains('on')) closeSheet(); if (e.key === 'Enter' && e.target && e.target.id === 'nalias') { e.preventDefault(); saveAlias(); } });
 document.addEventListener('input', e => { if (e.target && e.target.id === 'nq' && !NM.saving) { NM.q = e.target.value; NM.adding = null; drawNames(); }
+  setInput(e);
+  if (e.target && e.target.id === 'pq' && PK) { PK.q = e.target.value; const el = $('plist'); if (el) el.innerHTML = pickList(); }
   if (e.target && e.target.id === 'lq' && LK) { LK.q = e.target.value; const el = $('llist'); if (el) el.innerHTML = linkList(); }
   if (e.target && e.target.id === 'bq') { BK.q = e.target.value; const el = $('brlist'); if (el) { const q = nkey(BK.q), hits = refs().filter(b => !q || nkey(b.rel_path).includes(q));
     el.innerHTML = (hits.slice(0, 50).map(bookRow).join('') || '<div class="lb">찾는 장부가 없어요.</div>') + (hits.length > 50 ? `<div class="lb" id="bmore">${hits.length - 50}개 더 있어요 · 더 좁혀 찾아 주세요</div>` : ''); } } });
