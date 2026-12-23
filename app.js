@@ -52,7 +52,7 @@ function freshJobs(list) {
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.6.4';
+const APP_VERSION = '0.6.5';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -249,7 +249,8 @@ const CloudAPI = {
   async sent(kind, target, body) { const t = await CloudAPI.copy(kind, target, body); await CloudAPI.rpc('ship_text_sent', { p_id: t.id, p_by: '손', p_msg: null }); },
   async undo(id) { await CloudAPI.rpc('ship_text_void', { p_id: id, p_reason: '되돌리기' }); },
   async saveJob(job, patch, items) {
-    const edited = [...new Set([...(job.user_edited || []), ...Object.keys(patch)])];
+    const diff = Object.keys(patch).filter(k => (patch[k] ?? '') !== (job[k] ?? ''));   // 실제로 바꾼 칸만 '준이 고침'
+    const edited = [...new Set([...(job.user_edited || []), ...diff])];
     const { error } = await sb.from('ship_jobs').update({ ...patch, user_edited: edited }).eq('id', job.id);
     if (error) throw error;
     if (items) {
@@ -837,10 +838,14 @@ function factoryPick(j) {
   const fs = Object.keys(Ship.CFG.FACTORY || {});
   return `<div class="chips" role="group" aria-label="출고 공장 고르기"><span class="lb">출고 공장</span>${fs.map(f => `<button class="fc ${j.factory === f ? 'on' : ''}" data-a="pickfac" data-j="${esc(j.id)}" data-v="${esc(f)}" aria-pressed="${j.factory === f}">${esc(Ship.factoryLabel(f))}</button>`).join('')}${j.factory ? '' : `<span class="lb" style="color:#FDE68A">${Ship.tplUses('출고공장') ? '고르면 ① 발주 확인이 켜져요' : '배차·공장 문자에 필요해요'}</span>`}</div>`;
 }
+const AUTO_COL = { 하차지: 'dest_addr', '동 이름': 'dest_addr', '도착 시간': 'arrive_time', 공장: 'factory', '공장(기본)': 'factory', 현장명: 'site_name', '현장명(같은 주소)': 'site_name', 인수자: 'receiver', '인수자(같은 현장)': 'receiver', 전화: 'phone', 종류: 'ship_type' };   // 준이 고친 칸은 '자동' 표시에서 뺌
 function card(j, fresh) {
   const s = D.stage[j.id] || '신규', si = STAGES.indexOf(s);
   const it = (j.items || []).map(x => `<div>${esc(x.product)} ${x.qty}${x.unit}${x.lid_color ? ` <span class="chip">${esc(x.lid_color)}뚜껑</span>` : ''}${x.label === '무지' ? ' (무지)' : ''}<span style="float:right;color:#A1A1AA">${x.pallets ?? '?'}빠렛</span><div style="margin:3px 0 8px">${nmark('제품', x.product)}</div></div>`).join('') || '<div>품목 없음</div>';
   const miss = Ship.missing(j, j.batch_id ? '공장출고' : '확인');
+  const past = arrived(j), auto = (j.auto_filled || []).filter(k => !(j.user_edited || []).includes(AUTO_COL[k]));
+  const guess = past ? [] : auto.filter(k => k.includes('(')), sure = auto.filter(k => !k.includes('('));   // 괄호 붙은 것 = 원문이 아니라 규칙·다른 건에서 온 값
+  const noDong = !past && miss.includes('하차지 동 이름');
   const B = (kind, label) => { const r = build(kind, j); const dis = !r.ok; return `<div><button class="bt ${kind === '배차' ? 'bp' : ''}" data-a="open" data-k="${kind}" data-j="${esc(j.id)}" ${dis ? 'disabled' : ''}>${label}</button><div class="bs">${dis ? (kind === '입차' ? '배차 확정 후' : '빈 칸 있음') : btnState(kind, j)}</div></div>`; };
   return `<section class="cd ${j.changed_after_send ? 'chg' : ''}${fresh ? ' fresh' : ''}" ${fresh ? 'data-fresh="1"' : ''}>
   <div class="top">${fresh ? '<span class="chip nw">신규 승인</span>' : ''}<b>${esc(j.company || '회사 미정')} · ${esc(j.site_name || (j.dest_addr || '하차지 미정').split(' ').slice(0, 2).join(' '))}</b>${nmark('업체', j.company)}<span class="chip ${si ? 'ok' : ''}" style="margin-left:auto">${s}</span>${j.changed_after_send ? '<span class="chip am">변경됨 · 다시 보내야 함</span>' : ''}</div>
@@ -850,8 +855,10 @@ function card(j, fresh) {
   ${j.receiver ? `<div class="row"><span>인수자</span><span>${esc(j.receiver)} ${esc(j.phone || '')}</span></div>` : ''}
   ${j.note ? `<div class="row"><span>참조</span><span>${esc(j.note)}</span></div>` : ''}
   <div class="items">${it}</div>
-  ${miss.length ? `<div class="warn">빈 칸: ${miss.map(esc).join(', ')}</div>` : ''}
-  <button class="bt" data-a="edit" data-j="${esc(j.id)}" style="min-height:48px">${miss.length ? '빈 칸 채우기' : '고치기'}</button>
+  ${sure.length ? `<div class="lb autof">자동으로 채움: ${sure.map(esc).join(', ')}</div>` : ''}
+  ${guess.length ? `<div class="lb autog" style="color:#FDE68A">자동으로 넣었어요 · 맞는지 봐 주세요: ${guess.map(esc).join(', ')}</div>` : ''}
+  ${past ? '<div class="lb pastj">도착일이 지난 건이에요 · 빈 칸을 안 채워도 돼요</div>' : miss.length ? `<div class="warn">빈 칸: ${miss.map(esc).join(', ')}${noDong ? ` <button class="bt sm" data-a="dong" data-j="${esc(j.id)}">동 찾기</button>` : ''}</div>` : ''}
+  <button class="bt" data-a="edit" data-j="${esc(j.id)}" style="min-height:48px">${miss.length && !past ? '빈 칸 채우기' : '고치기'}</button>
   <div class="steps" aria-label="진행 단계 ${s}">${STAGES.map((x, i) => `<span class="st ${i < si ? 'd' : i === si ? 'n' : ''}">${x}</span>`).join('')}</div>
   <div class="btns">${B('확인', '① 발주 확인')}${B('배차', '② 배차 문자')}${B('공장출고', '③ 공장 문자')}${B('입차', '④ 입차 문자')}</div>
   <div><button class="bt" data-a="slips" data-j="${esc(j.id)}">⑤ 출고증</button><div class="bs">${esc(slipSummary(j))}</div></div>
@@ -955,6 +962,47 @@ function openEdit(j) {
   <div class="lb" id="shMsg">이미 보낸 문자가 있는 건을 고치면 그 문자는 무효가 되고 '변경됨'으로 표시돼요.</div>`;
   $('sheet').classList.add('on');
 }
+// ---- 동 찾기(우편번호 서비스, 열쇠 없음). 고르면 하차지 끝에 (동)만 붙임. 찾을 주소만 보내고 회사·사람 이름은 안 보냄 ----
+// 도착 시각이 이미 지났나(한국 시각, 서버 ship_arrived 와 같음)
+const arrived = j => {
+  if (!j.arrive_date) return false;
+  const m = /([0-9]{1,2}):[0-9]{2}/.exec(j.arrive_time || ''), k = /(오전|오후|새벽|저녁|밤)\s*([0-9]{1,2})시/.exec(j.arrive_time || '');
+  const h = m ? +m[1] : k ? +k[2] % 12 + (/오후|저녁|밤/.test(k[1]) ? 12 : 0) : 24;
+  return Date.parse(j.arrive_date + 'T00:00:00+09:00') + h * 3600e3 <= Date.now();
+};
+const kstToday = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+const dongQuery = a => { const s = String(a || '').replace(/\([^)]*\)?/g, ' ').split(',')[0].replace(/\s+/g, ' ').trim(), m = s.match(/^.*?[가-힣0-9]+(?:로|길)\s*\d+(?:-\d+)?(?![\d가-힣]*(?:로|길))/); return m ? m[0] : s; };
+const guOf = a => (String(a || '').match(/[가-힣]+[구군](?=\s)/) || [])[0] || '';
+function dongResult(j, d) {   // 우편번호 창에서 고른 답 → 새 하차지(또는 이유)
+  const dong = String(d.bname1 || d.bname || '').trim(), g = guOf(j.dest_addr), full = `${d.roadAddress || ''} ${d.jibunAddress || d.autoJibunAddress || ''} ${d.address || ''}`;
+  if (!/[동읍면리가]$/.test(dong)) return { err: '고른 주소에 동 이름이 없어요. [빈 칸 채우기]에서 적어 주세요.' };
+  if (g && !full.includes(g)) return { err: `고른 주소가 ${g}가 아니에요. 다시 골라 주세요.` };
+  const flat = t => String(t).replace(/\s+/g, ''), key = flat((dongQuery(j.dest_addr).match(/[가-힣0-9]+(?:로|길|동|리)\s*\d+(?:-\d+)?$/) || [])[0] || ''), at = key ? flat(full).indexOf(key) : -1;
+  if (!key || at < 0 || /[\d-]/.test(flat(full)[at + key.length] || '') && !flat(d.roadAddress || '').endsWith(key) && !flat(d.jibunAddress || d.autoJibunAddress || '').endsWith(key)) return { err: `고른 주소가 '${dongQuery(j.dest_addr)}'와 달라요. 다시 골라 주세요.` };
+  return { addr: `${String(j.dest_addr).trim()} (${dong})`, dong };
+}
+let PC_P = null;
+function loadPostcode() {
+  const api = () => (window.kakao && window.kakao.Postcode) || (window.daum && window.daum.Postcode);
+  if (api()) return Promise.resolve(api());
+  PC_P = PC_P || new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'https://t1.kakaocdn.net/mapjsapi/bundle/postcode/prod/postcode.v2.js'; s.onload = () => (api() ? ok(api()) : no(new Error('없음'))); s.onerror = () => no(new Error('못 불러옴')); document.head.appendChild(s); }).catch(e => { PC_P = null; throw e; });
+  return PC_P;
+}
+async function openDong(j) {
+  const me = cur = { dong: j.id };
+  $('sh').innerHTML = `<h2 id="shT" style="margin:0;font-size:19px">동 이름 찾기</h2><div class="row"><span>하차지</span><b>${esc(j.dest_addr)}</b></div><div class="lb">맞는 주소를 누르면 하차지 끝에 (동 이름)이 붙어요.</div>
+  <div id="dongbox" style="height:380px;background:#fff;border-radius:12px;overflow:hidden"></div><div class="lb" id="dongmsg" role="status">주소 찾기를 여는 중…</div><div class="btns"><button class="bt" data-a="close">닫기</button></div>`;
+  $('sheet').classList.add('on');
+  try {
+    const PC = await loadPostcode(); if (cur !== me) return;
+    const show = () => { $('dongbox').innerHTML = ''; new PC({ width: '100%', height: '100%', oncomplete: async d => {
+      if (cur !== me) return; const r = dongResult(j, d);
+      if (r.err) { show(); $('dongmsg').textContent = r.err; return; }
+      closeSheet(); await act(() => API.saveJob(j, { dest_addr: r.addr })); if (!msg) toast(`하차지에 (${r.dong})을 붙였어요.`);
+    } }).embed($('dongbox'), { q: dongQuery(j.dest_addr) }); };
+    show(); $('dongmsg').textContent = '';
+  } catch (e) { if (cur === me) $('dongmsg').textContent = '주소 찾기를 열지 못했어요. [빈 칸 채우기]에서 동 이름을 적어 주세요.'; }
+}
 function readEdit() {
   const patch = {};
   $('sh').querySelectorAll('[data-k]').forEach(e => { patch[e.dataset.k] = e.value.trim() || null; });
@@ -1027,6 +1075,7 @@ document.addEventListener('click', async e => {
   const a = b.dataset.a, job = id => D.jobs.find(j => String(j.id) === String(id));
   if (a === 'tab') { go(b.dataset.v); return; }
   if (a === 'pickfac') { const j = job(b.dataset.j); if (!j || j.factory === b.dataset.v) return; await act(() => API.saveJob(j, { factory: b.dataset.v })); if (!msg) toast(`${Ship.factoryLabel(b.dataset.v)}으로 정했어요. ① 발주 확인을 눌러 문자를 만드세요.`); return; }
+  if (a === 'dong') { const j = job(b.dataset.j); if (j) await openDong(j); return; }
   if (a === 'filter') { FILTER = b.dataset.v; render(); return; }
   if (a === 'tree') { TREE = !TREE; render(); return; }
   if (a === 'dtog') { if (b.dataset.v === 'laptop') DEMO_LAPTOP = !DEMO_LAPTOP; if (b.dataset.v === 'schema') DEMO_SCHEMA = !DEMO_SCHEMA; if (b.dataset.v === 'reject') { DEMO_REJECT = !DEMO_REJECT; REJ = null; } render(); return; }

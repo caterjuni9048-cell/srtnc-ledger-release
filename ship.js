@@ -91,7 +91,7 @@
     need(job.ship_type, 'ship_type'); need(job.load_date, 'load_date');
     (job.items || []).forEach(it => { if (it.unit === '톤' && it.pallets == null) need(false, 'pallets', it.product); });
     if (kind === '배차') return m;
-    (job.items || []).forEach(it => need(it.label, 'label', it.product));
+    (job.items || []).forEach(it => { if (it.unit === '말') need(it.label, 'label', it.product); });   // 라벨은 말통만(준 규칙)
     if (kind === '공장출고') return m;
     need(job.dispatch && job.dispatch.match_state === '사용자 확정', 'dispatch');
     return m;
@@ -280,7 +280,7 @@
       });
       out.push(`=> ${j.dest_addr} / ${j.arrive_time ? j.arrive_time.replace(/\s*도착$/, '') + ' 도착' : '당착'}`);
       out.push(...sharp);
-      out.push(j.items.some(it => it.label === '무지') ? '# 라벨지 부착 없습니다.' : '# 라벨지 부착 부탁드립니다.');
+      if (j.items.some(it => it.label)) out.push(j.items.some(it => it.label === '무지') ? '# 라벨지 부착 없습니다.' : '# 라벨지 부착 부탁드립니다.');   // 말통 없는 건은 라벨 줄 없음
       if (j.invoice_note) out.push(`# 송장 표기는 ${j.invoice_note}입니다.`, '# 상차시 한번 더 확인 부탁드립니다.');
       if (i < list.length - 1) out.push(CFG.LINE);
     });
