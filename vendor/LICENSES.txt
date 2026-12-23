@@ -62,3 +62,8 @@ acknowledgement appear in supporting documentation:
 제공되는 문서에 다음과 같은 문구를 반드시 표시하여야 합니다:
     백묵 바탕, 백묵 돋음, 백묵 굴림, 백묵 헤드라인은 김정환의
     등록상표입니다.
+
+== Baekmuk Gulim (baekmuk-gulim.ttf) ==
+위 Baekmuk Dotum 과 같은 저작권·허가 문구가 그대로 적용됩니다(Copyright (c) 1986-2002 Kim Jeong-Hwan).
+원본 gulim.ttf 에서 한글 2,350자·영문·숫자·기호만 남기고 줄인 수정본입니다(글자 모양은 안 바꿈).
+Same copyright and permission notice as Baekmuk Dotum above. Subset of the original gulim.ttf; glyph shapes unchanged.

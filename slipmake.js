@@ -78,8 +78,56 @@
       date: T(longDate(job.arrive_date)), site: T(str(job.site_name)), addr: T(addr), note: T(NOTE), sdate: T(shortDate(job.arrive_date)),
       time: T(job.ship_type === '당착' ? '당일' : str(job.arrive_time)), receiver: T(str(job.receiver)), phone: T(str(job.phone)),
       qty: { v: kg, t: comma(kg) }, bags: { v: bags, t: bags + '포' }, total: { v: kg, t: comma(kg) + ' kg' },
-      _sheet: sheetName(job.site_name, 1, job.dest_addr), _warn: hasSido(addr) ? [] : ['주소에 시·도 없음 — 확인 필요'],
+      _sheet: sheetName(job.site_name, 1, job.dest_addr), _warn: [...(hasSido(addr) ? [] : ['주소에 시·도 없음 — 확인 필요']), ...noteWarn(job)],
     };
+  }
+
+  // ---- 좌우 2벌 가로형(설계 18): 건 하나가 한 장, 품목 최대 4줄. 이름표(names)는 양식 묶음 안 ----
+  const TITLE = /(이사|소장|과장|차장|부장|대리|팀장|반장|실장|사장|대표|주임|기사|전무|상무|회장)$/;
+  const siteNoOk = s => /^[가-힣A-Za-z0-9 ]*[가-힣]-\d{1,4}$/.test(str(s).trim());
+  /** '오전 6시 30분' → 칸 두 개. 12시간 표기만 */
+  function splitTime(t) {
+    const m = /^(오전|오후)\s*(\d{1,2})\s*시(?:\s*(\d{1,2})\s*분)?$/.exec(str(t).trim());
+    if (!m || +m[2] < 1 || +m[2] > 12 || +(m[3] || 0) > 59) return null;
+    return { ampm: m[1], v: +m[3] ? `${+m[2]}시${m[3]}분` : +m[2], t: +m[3] ? `${+m[2]}시${m[3]}분` : `${+m[2]} 시` };
+  }
+  function refineValues(job, lay) {
+    const its = job.items || [], unknown = its.filter(x => !Object.prototype.hasOwnProperty.call(lay.names, str(x.product).trim())).map(x => str(x.product) || '이름 없음');
+    if (!its.length) throw new SlipStop('품목이 없습니다');
+    if (unknown.length) throw new SlipStop(`양식 이름표에 없는 제품: ${unknown.join(', ')} — [내용 수정]에서 정확한 이름으로 바꿔 주세요`);
+    if (its.length > lay.rows) throw new SlipStop(`한 장에 ${lay.rows}줄까지만 됩니다`);
+    const miss = [['하차지', job.dest_addr], ['인수자', job.receiver], ['도착 날짜', job.arrive_date], ['도착 시간', job.arrive_time]].filter(x => !str(x[1]).trim()).map(x => x[0]);
+    if (miss.length) throw new SlipStop('빈 칸: ' + miss.join(', '));
+    const tm = splitTime(job.arrive_time); if (!tm) throw new SlipStop(`도착 시간을 못 읽었습니다: ${str(job.arrive_time)} — '오전 6시 30분'처럼 적어 주세요`);
+    const T = t => ({ v: t, t }), out = {}; let sum = 0;
+    for (let i = 0; i < lay.rows; i++) {
+      const it = its[i], E = T('');
+      if (!it) { for (const k of ['name', 'spec', 'unit', 'kg', 'per', 'bags', 'pack']) out[k + i] = E; continue; }
+      const n = lay.names[str(it.product).trim()];
+      if (it.unit !== '톤' || !(Number(it.qty) > 0)) throw new SlipStop('앱에서는 톤 제품만 만들 수 있습니다');
+      const kg = Math.round(Number(it.qty) * 1000), bags = kg / n.kg; if (!Number.isInteger(bags)) throw new SlipStop(`${n.kg}kg 포로 나누어 떨어지지 않습니다`);
+      sum += kg;
+      Object.assign(out, { ['name' + i]: T(n.name), ['spec' + i]: T(n.spec), ['unit' + i]: T(n.unit), ['kg' + i]: { v: kg, t: comma(kg) }, ['per' + i]: { v: n.kg, t: str(n.kg) }, ['bags' + i]: { v: bags, t: comma(bags) }, ['pack' + i]: T(n.pack) });
+    }
+    if (!siteNoOk(job.site_name)) { const e = new SlipStop('현장명(지역-번호)을 정해 주세요'); e.code = 'no'; throw e; }
+    const f = lay.fields.find(x => x.key === 'addr'), addr = breakAddr(cleanAddr(job.dest_addr, job.site_name), f.w, f.pt), d = ymd(job.arrive_date), who = str(job.receiver).trim();
+    return Object.assign(out, {
+      site: T(str(job.site_name).trim()), total: { v: sum, t: comma(sum) }, addr: T(addr), date: T(`${d.getUTCMonth() + 1}월 ${d.getUTCDate()}일 (${DOW[d.getUTCDay()]})`),
+      ampm: T(tm.ampm), hour: { v: tm.v, t: tm.t }, who: T(TITLE.test(who) ? who + '님' : who), tel: T(str(job.phone).trim()),
+      _sheet: str(job.site_name).trim().slice(0, 31), _warn: [...(hasSido(addr) ? [] : ['주소에 시·도 없음 — 확인 필요']), ...(str(job.phone).trim() ? [] : ['연락처가 비어 있어요']), ...noteWarn(job)],
+    });
+  }
+  /** 송장 표기 수량이 따로 있는 건: 실제 수량으로 만들었다고 알림 */
+  const noteWarn = job => /송장\s*(표기|각)/.test(str(job.note)) ? [`참조에 송장 표기 수량이 따로 있어요(${str(job.note)}). 이 출고증에는 실제 수량이 들어갔어요.`] : [];
+  function refineFileName(lay, job) {
+    const its = job.items, d = ymd(job.arrive_date), tail = job.ship_type === '당착' ? '당착' : DOW[d.getUTCDay()] + '도착';
+    return [lay.maker, lay.names[str(its[0].product).trim()].short, `${Number(its[0].qty)}톤${its.length > 1 ? `외${its.length - 1}건` : ''}`, str(job.site_name).trim(), str(job.arrive_date).replace(/-/g, ''), tail].join('_').replace(/[\\/:*?"<>|\r\n\t]/g, '');
+  }
+  /** 다음 번호 제안: 같은 지역 '지역-번호' 가운데 가장 큰 것 + 1. 없으면 '지역-'까지만 */
+  function nextNo(addr, names) {
+    const r = regionName(addr); if (!r) return '';
+    const ns = names.map(x => new RegExp(`^${r}-(\\d{1,4})$`).exec(str(x).trim())).filter(Boolean).map(m => +m[1]);
+    return ns.length ? `${r}-${Math.max(...ns) + 1}` : `${r}-`;
   }
 
   /** 파일 이름(노트북 프로그램과 같은 순서, 번호만 뺌) */
@@ -90,20 +138,31 @@
 
   // ---- 자리 잡기: PDF와 그림이 같이 씀 ----
   // 돋움 글자 폭(엑셀 PDF에서 잰 값). 칸에 맞춰 줄이는 크기를 엑셀과 같게
-  const DOTUM = { ' ': .334, ',': .375, '(': .375, ')': .375, k: .51, g: .598, C: .721, S: .639, K: .656, V: .602, '-': .584, '~': .583 };
+  const DOTUM = { ' ': .334, ',': .375, '(': .375, ')': .375, k: .51, g: .598, C: .721, S: .639, K: .656, V: .602, '-': .584, '~': .583, R: .668, E: .629, F: .6, I: .258, N: .697, M: .809, O: .75, T: .583, A: .667, G: .75 };
   const BOLD = 0.025;   // 굵은 글자 테두리(글자 크기 대비)
-  const emW = t => [...t].reduce((s, c) => s + (c.codePointAt(0) > 0x2E7F ? 1 : DOTUM[c] || .583), 0);
+  const GULIM = { ' ': .333, ',': .334, ':': .334, '(': .375, ')': .375, '-': .625, k: .5, g: .605, M: .813, G: .77, R: .666, E: .625, F: .596, I: .27, N: .699, S: .633, Y: .625, T: .582 };
+  const emW = (t, font) => [...t].reduce((s, c) => s + (c.codePointAt(0) > 0x2E7F ? 1 : (font === 'g' ? GULIM[c] || .574 : DOTUM[c] || .583)), 0);
   /** 한 줄을 글자마다 나눠 돋움 간격으로: draw(글자, x, 가로 배율). wide(글자)=쓰는 글꼴의 폭(1pt) */
   function eachGlyph(i, wide, draw) {
-    let x = i.cx - emW(i.t) * i.pt / 2;
+    const w = emW(i.t, i.font) * i.pt; let x = i.al === 'l' ? i.cx : i.al === 'r' ? i.cx - w : i.cx - w / 2;   // cx = 가운데(기본)·왼쪽 끝·오른쪽 끝
     for (const c of i.t) {
-      const adv = emW(c) * i.pt, own = wide(c) * i.pt, sx = c.codePointAt(0) > 0x2E7F || !own ? 1 : Math.min(1.13, adv / own);
+      const adv = emW(c, i.font) * i.pt, own = wide(c) * i.pt, sx = c.codePointAt(0) > 0x2E7F || !own ? 1 : Math.min(1.13, adv / own);
       draw(c, x + (adv - own * sx) / 2, sx); x += adv;
     }
   }
   /** 그릴 글자 목록 [{t, cx, y, pt, bold}] — 좌표는 PDF 포인트(왼쪽 아래가 0) */
   function place(vals, lay) {
     const out = [];
+    if (lay.kind === 'refine') {
+      for (const f of lay.fields) {
+        const lines = vals[f.key].t.split('\n').filter(x => x !== ''); if (!lines.length) continue;
+        const w = Math.max(...lines.map(t => emW(t, f.font))); let pt = f.pt;
+        if (w * pt > f.w) { if (f.shrink) pt = Math.floor(f.w / w / 0.12 + 1e-6) * 0.12; if (!f.shrink || pt < 5) throw new SlipStop(`칸보다 깁니다: ${lines.join(' ')}`); }
+        const y = lines.length === 1 ? f.y : lines.length === 2 && f.y2; if (!y) throw new SlipStop(`줄이 너무 많습니다: ${lines.join(' ')}`);
+        lines.forEach((t, i) => out.push({ t, cx: f.x, al: f.al, y: y[i] + (f.pt - pt) * 0.43, pt, bold: f.bold, font: f.font, red: f.red, key: f.key }));
+      }
+      return out;
+    }
     for (const f of lay.fields) {
       const lines = vals[f.key].t.split('\n').filter(x => x !== ''), n = lines.length;
       if (!n) continue;
@@ -157,20 +216,21 @@
   }
 
   const esc = s => str(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, '');
-  /** 한 칸의 값만 바꿈. 서식 번호와 수식은 그대로, 수식 칸은 계산된 값도 같이 씀 */
-  function setCell(xml, ref, v) {
+  /** 한 칸의 값만 바꿈. 서식 번호와 수식은 그대로, 수식 칸은 계산된 값도 같이 씀. fx: 수식을 새로 씀, ''이면 수식을 뺌 */
+  function setCell(xml, ref, v, fx) {
     const re = new RegExp(`<c r="${ref}"([^>]*?)(?:/>|>([\\s\\S]*?)</c>)`), m = re.exec(xml);
     if (!m) throw new SlipStop('양식에 칸이 없습니다: ' + ref);
-    const attr = m[1].replace(/\s+t="[^"]*"/, ''), f = /<f[\s\S]*?(?:<\/f>|\/>)/.exec(m[2] || ''), num = typeof v === 'number';
+    const attr = m[1].replace(/\s+t="[^"]*"/, ''), f = fx ? [`<f>${esc(fx)}</f>`] : fx === '' ? null : /<f[\s\S]*?(?:<\/f>|\/>)/.exec(m[2] || ''), num = typeof v === 'number';
     const body = f ? `<c r="${ref}"${attr}${num ? '' : ' t="str"'}>${f[0]}<v>${esc(v)}</v></c>`
       : num ? `<c r="${ref}"${attr}><v>${v}</v></c>` : v === '' ? `<c r="${ref}"${attr}/>` : `<c r="${ref}"${attr} t="inlineStr"><is><t xml:space="preserve">${esc(v)}</t></is></c>`;
     return xml.slice(0, m.index) + body + xml.slice(m.index + m[0].length);
   }
   async function makeXlsx(tpl, lay, vals, mark) {
     const files = await unzip(tpl), get = n => files.find(f => f.name === n), dec = f => new TextDecoder().decode(f.data), put = (f, s) => { f.data = new TextEncoder().encode(s); };
-    const sh = get('xl/worksheets/sheet1.xml'), wb = get('xl/workbook.xml');
+    const sh = get(lay.part || 'xl/worksheets/sheet1.xml'), wb = get('xl/workbook.xml');
     let x = dec(sh);
-    for (const f of lay.fields) x = setCell(x, f.cell, vals[f.key].v);
+    if (lay.kind === 'refine') for (const [ref, key, src] of lay.cells) x = setCell(x, ref, vals[key].v, src && (vals[key].v === '' ? '' : src));   // 오른쪽 품목 줄은 쓰는 줄만 수식(안 쓰는 줄에 0이 안 찍히게)
+    else for (const f of lay.fields) x = setCell(x, f.cell, vals[f.key].v);
     put(sh, x);
     const old = esc(lay.sheet), now = esc(vals._sheet), q = s => s.replace(/'/g, "''");
     let w = dec(wb);
@@ -184,25 +244,29 @@
   }
 
   // ---- PDF(pdf-lib + fontkit 이 있을 때) ----
+  /** fontBytes: 돋움 하나, 또는 { d: 돋움, g: 굴림 }. 굴림에 없는 글자는 돋움으로, 둘 다 없으면 만들지 않음 */
   async function makePdf(base, fontBytes, items, lib, fontkit) {
     const doc = await lib.PDFDocument.load(base); doc.registerFontkit(fontkit);
-    const font = await doc.embedFont(fontBytes, { subset: true }), page = doc.getPages()[0];
+    const src = fontBytes.d ? fontBytes : { d: fontBytes }, fonts = {}, page = doc.getPages()[0], has = {};
+    for (const k of Object.keys(src)) if (src[k] && (k === 'd' || items.some(i => i.font === k))) { fonts[k] = await doc.embedFont(src[k], { subset: true }); has[k] = new Set(fonts[k].getCharacterSet()); }
+    const pick = (i, c) => { const u = c.codePointAt(0), k = i.font === 'g' && fonts.g && has.g.has(u) ? 'g' : 'd'; if (!has[k].has(u)) throw new SlipStop(`글꼴에 없는 글자: ${c}`); return fonts[k]; };
     for (const i of items) {
       page.pushOperators(lib.pushGraphicsState());
-      if (i.bold) page.pushOperators(lib.setTextRenderingMode(lib.TextRenderingMode.FillAndOutline), lib.setLineWidth(i.pt * BOLD), lib.setStrokingRgbColor(0, 0, 0));
-      eachGlyph(i, c => font.widthOfTextAtSize(c, 1000) / 1000, (c, x, sx) => {
-        page.pushOperators(lib.setCharacterSqueeze(sx * 100)); page.drawText(c, { x, y: i.y, size: i.pt, font });
+      if (i.bold) page.pushOperators(lib.setTextRenderingMode(lib.TextRenderingMode.FillAndOutline), lib.setLineWidth(i.pt * BOLD), lib.setStrokingRgbColor(i.red ? 1 : 0, 0, 0));
+      eachGlyph(i, c => pick(i, c).widthOfTextAtSize(c, 1000) / 1000, (c, x, sx) => {
+        page.pushOperators(lib.setCharacterSqueeze(sx * 100)); page.drawText(c, { x, y: i.y, size: i.pt, font: pick(i, c), ...(i.red ? { color: lib.rgb(1, 0, 0) } : {}) });
       });
       page.pushOperators(lib.popGraphicsState());
     }
     doc.setTitle('출고증'); doc.setProducer(''); doc.setCreator('');
     return doc.save();
   }
-  /** 미리보기: 바탕 그림 위에 같은 자리로 */
+  /** 미리보기: 바탕 그림 위에 같은 자리로. family: 돋움 이름, 또는 { d, g } */
   function drawPreview(ctx, img, items, lay, family) {
+    const fam = family.d ? family : { d: family };
     const z = lay.dpi / 72; ctx.drawImage(img, 0, 0); ctx.fillStyle = ctx.strokeStyle = '#000'; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic'; ctx.lineJoin = 'round';
     for (const i of items) {
-      ctx.font = `${i.pt * z}px "${family}"`;
+      ctx.font = `${i.pt * z}px ${i.font === 'g' && fam.g ? `"${fam.g}", ` : ''}"${fam.d}"`; ctx.fillStyle = ctx.strokeStyle = i.red ? '#f00' : '#000';
       ctx.lineWidth = i.pt * z * BOLD;
       eachGlyph(i, c => ctx.measureText(c).width / (i.pt * z), (c, x, sx) => {
         ctx.save(); ctx.translate(x * z, (lay.page[1] - i.y) * z); ctx.scale(sx, 1); ctx.fillText(c, 0, 0); if (i.bold) ctx.strokeText(c, 0, 0); ctx.restore();
@@ -210,6 +274,6 @@
     }
   }
 
-  const api = { SlipStop, hasSido, fillSido, cleanAddr, regionName, sheetName, breakAddr, longDate, shortDate, values, fileName, place, unzip, zip, setCell, makeXlsx, makePdf, drawPreview, NOTE };
+  const api = { SlipStop, hasSido, fillSido, cleanAddr, regionName, sheetName, breakAddr, longDate, shortDate, values, refineValues, refineFileName, splitTime, siteNoOk, nextNo, fileName, place, unzip, zip, setCell, makeXlsx, makePdf, drawPreview, NOTE };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.SlipMake = api;
 })(typeof window !== 'undefined' ? window : globalThis);
