@@ -71,6 +71,7 @@ label.r{display:flex;gap:8px;align-items:center;min-height:44px;font-size:14px}
 .big{font-size:20px;font-weight:700}
 .tree{font-size:14px;line-height:1.8}
 .hl{display:flex;gap:8px;align-items:center;font-size:14px;padding:8px 0;border-top:1px solid var(--line)}
+.fmv{display:flex;flex-direction:column;gap:8px}
 </style>
 </head>
 <body>
@@ -78,6 +79,7 @@ label.r{display:flex;gap:8px;align-items:center;min-height:44px;font-size:14px}
 <main id="app"><p>불러오는 중…</p></main>
 <div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="shT"><div class="sh" id="sh"></div></div>
 <div id="toast" role="status" aria-live="polite"></div>
+<input type="file" id="fmFile" aria-label="출고증 양식 파일" tabindex="-1" hidden>
 <nav id="tabs" aria-label="아래 탭"></nav>
 <script src="config.js"></script>
 <script src="supabase.js"></script>
