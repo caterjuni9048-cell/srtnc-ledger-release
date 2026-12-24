@@ -193,6 +193,32 @@
     return extra.length && new TextEncoder().encode(full).length > 230 ? make([`외${extra.length}품목`]) : full;
   }
 
+  // ---- 내보낸 출고증과 지금 내용 비교(설계 22): 종이에 찍히는 값만 ----
+  const flat = v => str(v).replace(/\s+/g, ' ').trim();
+  function paperContent(job, items, keyOf) {
+    return { site: flat(job.site_name), addr: flat(job.dest_addr), date: str(job.arrive_date), time: flat(job.arrive_time), dang: job.ship_type === '당착', who: flat(job.receiver), tel: flat(job.phone), inv: flat(job.invoice_note),
+      items: items.map(x => ({ k: str(keyOf(x)), name: flat(x.product), qty: Number(x.qty) || 0, unit: str(x.unit), lid: flat(x.lid_color) })) };
+  }
+  const PAPER = [['site', '현장명'], ['addr', '주소'], ['date', '도착'], ['time', '시간'], ['who', '인수자'], ['tel', '전화'], ['inv', '송장 표기']];
+  /** 달라진 것 목록(없으면 빈 목록). a=내보낸 것, b=지금 */
+  function diffPaper(a, b) {
+    const out = [], day = v => { const m = /^\d{4}-(\d\d)-(\d\d)$/.exec(str(v)); return m ? `${+m[1]}/${+m[2]}` : str(v); }, show = (k, v) => k === 'date' ? day(v) : str(v);
+    for (const [k, t] of PAPER) if (str(a[k]) !== str(b[k])) out.push(`${t} ${show(k, a[k]) || '없음'} → ${show(k, b[k]) || '없음'}`);
+    if (!!a.dang !== !!b.dang) out.push(b.dang ? '당착으로 바뀜' : '당착 아님으로 바뀜');
+    const q = x => `${x.qty}${x.unit}${x.lid ? ` ${x.lid}` : ''}`, A = a.items || [], B = [...(b.items || [])];
+    for (const x of A) {
+      let i = B.findIndex(y => y.k === x.k); if (i < 0) i = B.findIndex(y => y.name === x.name && !A.some(z => z.k === y.k));
+      if (i < 0) { out.push(`${x.name} ${q(x)} 빠짐`); continue; }
+      const y = B.splice(i, 1)[0];
+      if (x.name !== y.name) out.push(`품목 ${x.name} → ${y.name}`);
+      if (q(x) !== q(y)) out.push(`${y.name} ${q(x)} → ${q(y)}`);
+    }
+    for (const y of B) out.push(`${y.name} ${q(y)} 더해짐`);
+    return out;
+  }
+  /** 파일 이름 끝: 1차 없음, 2차 _변경, 3차 _변경2 (노트북 프로그램과 같음) */
+  const revTail = r => r >= 2 ? '_변경' + (r > 2 ? r - 1 : '') : '';
+
   // ---- 자리 잡기: PDF와 그림이 같이 씀 ----
   // 돋움 글자 폭(엑셀 PDF에서 잰 값). 칸에 맞춰 줄이는 크기를 엑셀과 같게
   const DOTUM = { W: .893, L: .541, ' ': .334, ',': .375, '(': .375, ')': .375, k: .51, g: .598, C: .721, S: .639, K: .656, V: .602, '-': .584, '~': .583, R: .668, E: .629, F: .6, I: .258, N: .697, M: .809, O: .75, T: .583, A: .667, G: .75, D: .725, H: .723, '/': .421, p: .602, a: .579, i: .229, l: .23, s: .516, e: .559, t: .313 };
@@ -376,6 +402,6 @@
     }
   }
 
-  const api = { SlipStop, hasSido, fillSido, cleanAddr, regionName, sheetName, breakAddr, longDate, shortDate, values, refineValues, refineFileName, splitTime, siteNoOk, nextNo, fileName, extraRow, invoiceTon, noteTon, rowGrid, place, unzip, zip, setCell, makeXlsx, makePdf, drawPreview, NOTE };
+  const api = { SlipStop, hasSido, fillSido, cleanAddr, regionName, sheetName, breakAddr, longDate, shortDate, values, refineValues, refineFileName, splitTime, siteNoOk, nextNo, fileName, paperContent, diffPaper, revTail, extraRow, invoiceTon, noteTon, rowGrid, place, unzip, zip, setCell, makeXlsx, makePdf, drawPreview, NOTE };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.SlipMake = api;
 })(typeof window !== 'undefined' ? window : globalThis);
