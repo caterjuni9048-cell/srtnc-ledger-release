@@ -52,7 +52,7 @@ function freshJobs(list) {
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.9.0';
+const APP_VERSION = '0.10.0';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -150,7 +150,7 @@ const DemoAPI = {
     });
     demoSave();
   },
-  async forms() { return DEMO_FORMS.map(({ product, ver, created_at, data }) => ({ product, ver, created_at, names: data.names, per: data.per })); },
+  async forms() { return DEMO_FORMS.map(({ product, ver, created_at, data }) => ({ product, ver, created_at, names: data.names, per: data.per, alias: data.alias })); },
   async form(product, ver) { const f = DEMO_FORMS.find(x => x.product === product && x.ver === ver); return f && f.data; },
   async saveForm(f) { DEMO_FORMS = DEMO_FORMS.filter(x => x.ver !== f.ver).concat({ ...f, created_at: new Date().toISOString() }); },
   async slipCancel(id) { const x = (S.slips || []).find(y => y.id === id); if (x && !['만들어짐', '취소'].includes(x.status)) x.status = '취소'; demoSave(); },
@@ -254,7 +254,7 @@ const CloudAPI = {
   async importTasks() { return CloudAPI.rpc('ship_import_tasks', {}); },
   async saveSettings(x) { const { error } = await sb.from('ship_settings').upsert({ owner_id: uid, data: x }); if (error) throw error; await CloudAPI.rpc('ship_slip_recheck', {}); },
   async slipRequest(job, force, itemId) { await CloudAPI.rpc('ship_slip_request', { p_job: job.id, p_force: !!force, p_item: itemId || null }); },
-  async forms() { const { data, error } = await sb.from('ship_slip_forms').select('product, ver, created_at, names:data->names, per:data->>per').order('created_at', { ascending: false }); if (error) throw error; return data; },
+  async forms() { const { data, error } = await sb.from('ship_slip_forms').select('product, ver, created_at, names:data->names, per:data->>per, alias:data->alias').order('created_at', { ascending: false }); if (error) throw error; return data; },
   async form(product, ver) { const { data, error } = await sb.from('ship_slip_forms').select('data').eq('product', product).eq('ver', ver).single(); if (error) throw error; return data.data; },
   async saveForm(f) { const { error } = await sb.from('ship_slip_forms').insert({ product: f.product, ver: f.ver, data: f.data }); if (error && error.code !== '23505') throw error; },   // 23505 = 같은 묶음이 이미 있음
   async slipCancel(id) { await CloudAPI.rpc('ship_slip_cancel', { p_id: id }); },
@@ -819,7 +819,7 @@ function card(j, fresh) {
   ${past ? '<div class="lb pastj">도착일이 지난 건이에요 · 빈 칸을 안 채워도 돼요</div>' : miss.length ? `<div class="warn">빈 칸: ${miss.map(esc).join(', ')}</div>` : ''}
   <div class="btns"><button class="bt" data-a="edit" data-j="${esc(j.id)}" style="min-height:48px">수정</button><button class="bt br" data-a="jdel" data-j="${esc(j.id)}" style="min-height:48px">삭제</button></div>
   <div><button class="bt" data-a="slips" data-j="${esc(j.id)}">출고증</button><div class="bs">${esc(slipSummary(j))}</div></div>
-  ${(j.items || []).length ? `<div class="fmv">${jobForm(j) ? jobBtn(j) : j.items.map((x, i) => formBtn(j, x, i, j.items.length > 1)).join('') + (noForm(j) ? '<button class="bt sm" data-a="fmpick">양식 파일 넣기</button>' : '')}</div>` : ''}
+  ${(j.items || []).length ? `<div class="fmv">${wetJob(j) ? wetBtn(j) : jobForm(j) ? jobBtn(j) : j.items.map((x, i) => formBtn(j, x, i, j.items.length > 1)).join('') + (noForm(j) ? '<button class="bt sm" data-a="fmpick">양식 파일 넣기</button>' : '')}</div>` : ''}
   ${DEMO && DEMO_REJECT ? rejectBox(j) : ''}
   </section>`;
 }
@@ -852,7 +852,7 @@ function slipState(j, x) {
 }
 function slipSummary(j) {
   const xs = slipsOf(j), n = (j.items || []).length;
-  if (jobForm(j)) { const m = xs.filter(x => x.status === '만들어짐').length; return `앱에서 바로 만들어요 · 품목 ${n}개 한 장${m ? ` · 노트북 파일 ${m}개` : ''}`; }
+  if (wholeJob(j)) { const m = xs.filter(x => x.status === '만들어짐').length; return `앱에서 바로 만들어요 · 품목 ${n}개 한 장${m ? ` · 노트북 파일 ${m}개` : ''}`; }
   if (!xs.length) return (Ship.CFG.SLIP || {}).enabled ? `제품 ${n}개 · 아직 요청 안 함` : '출고증 꺼짐 · 설정에서 켜기';
   const L = xs.map(x => slipState(j, x).st), c = (...k) => L.filter(x => k.includes(x)).length;
   const parts = [`제품 ${n}개`];
@@ -883,7 +883,7 @@ function slipLine(x, s) {
 let SLP = null;
 function slipPoll(j) {   // 창을 열어 둔 동안 기다리는 요청이 있을 때만 상태를 다시 읽음(창이 열려 있으면 화면 새로 고침은 미뤄지므로)
   clearTimeout(SLP); const me = cur;
-  if (jobForm(j) || !slipsOf(j).some(x => WAITING.includes(x.status))) return;
+  if (wholeJob(j) || !slipsOf(j).some(x => WAITING.includes(x.status))) return;
   SLP = setTimeout(async () => {
     if (cur !== me) return;
     if (document.visibilityState !== 'hidden') try {
@@ -904,7 +904,7 @@ function openSlips(j) {
   cur = { slips: j };
   if (!FM.list.length) needForms();
   const cfg = Ship.CFG.SLIP || {}, mode = cfg.mode === '실제' ? '실제(회사·제품 폴더에 저장)' : '시험(시험 폴더에만 저장)';
-  const whole = jobForm(j);   // 건 하나가 한 장인 양식(노트북 프로그램은 못 만듦)
+  const whole = wholeJob(j);   // 건 하나가 한 장인 양식(노트북 프로그램은 못 만듦)
   const rows = (j.items || []).map((it, i) => {
     const key = itemKey(j, it, i), x = slipsOf(j).find(y => y.item_key === key || y.item_id === key);
     if (whole) return `<div class="cd" style="margin:8px 0"><b>${esc(it.product)} ${esc(it.qty)}${esc(it.unit)}</b>${x && x.out_name ? `<div class="lb">노트북이 전에 만든 파일: ${esc(x.out_name)}</div>` : ''}</div>`;   // 노트북 상태·취소는 안 보임(설계 19-3)
@@ -920,7 +920,7 @@ function openSlips(j) {
   }).join('') || '<div class="lb">품목이 없어요.</div>';
   $('sh').innerHTML = `<h2 id="shT" style="margin:0;font-size:19px">출고증 · ${esc(j.company || '')} ${esc(j.site_name || '')}</h2>
   <div class="lb">${whole ? '이 건은 품목을 한 장에 모아 앱에서 바로 만들어요. 노트북 폴더에는 저절로 안 들어가니, [다운로드 엑셀]로 받은 파일을 넣어 주세요.' : '[미리보기]는 노트북 없이 바로 돼요. [만들기 요청]은 노트북 폴더에 새 엑셀 파일로 저장해요(노트북이 켜져 있을 때, 기존 파일은 덮어쓰지 않음).'}</div>
-  ${whole ? jobBtn(j) : `<div class="row"><span>지금 모드</span><span>${esc(mode)}</span></div>`}
+  ${whole ? wetJob(j) ? wetBtn(j) : jobBtn(j) : `<div class="row"><span>지금 모드</span><span>${esc(mode)}</span></div>`}
   ${rows}
   <div class="lb" id="shMsg" role="status"></div>
   <div class="btns"><button class="bt" data-a="edit" data-j="${esc(j.id)}">내용 수정</button><button class="bt" data-a="close">닫기</button></div>`;
@@ -956,15 +956,23 @@ function formBtn(j, it, i, many) {
   const loose = looseOf(j).length, one = tonsOf(j).length === 1;
   if (!isTon(it) && tonsOf(j).some(formOf)) return `<div class="lb fmwith">${esc(qtyName(it))}: ${one ? '위 출고증 한 장에 같이 들어가요' : '차가 여러 대라, 미리보기에서 어느 장에 넣을지 골라요'}</div>`;
   if (formOf(it)) return `<button class="bt bp" data-a="sview" data-j="${esc(j.id)}" data-i="${esc(itemKey(j, it, i))}">${many ? `${esc(it.product)} ${esc(it.qty)}${esc(it.unit)}<br>` : ''}미리보기 · 카톡 · 다운로드${loose && one ? `<br><span style="font-weight:400">${loose + 1}품목 한 장</span>` : ''}</button>`;
-  const why = FM.st === 'err' ? '양식 목록을 못 불러왔어요' : FM.st !== 'ok' ? '출고증 양식 확인 중…' : !FM.list.length ? '양식 파일을 넣으면 [미리보기 · 카톡 · 다운로드]가 나와요'
+  const why = !isTon(it) && FM.st === 'ok' && FM.list.length && !tonsOf(j).length ? `${qtyName(it)}: 말통만 나가는 출고증은 새 양식 파일을 한 번 넣으면 돼요`
+    : FM.st === 'err' ? '양식 목록을 못 불러왔어요' : FM.st !== 'ok' ? '출고증 양식 확인 중…' : !FM.list.length ? '양식 파일을 넣으면 [미리보기 · 카톡 · 다운로드]가 나와요'
     : `${it.product || '이 제품'}: 앱용 출고증 양식이 아직 없어서 미리보기가 안 돼요`;
   return `<div class="lb fmwhy">${esc(why)}</div>`;
 }
 // 건 하나가 한 장인 양식(설계 18): 이름표에 있는 품목이 하나라도 있으면 건 전체를 그 양식으로. 나머지 품목이 안 맞으면 만들 때 이유를 보이고 멈춤
 const inNames = (f, p) => !!f.names && Object.prototype.hasOwnProperty.call(f.names, String(p || '').trim());
 const jobForm = j => FM.list.filter(f => f.per === 'job' && latestForm(f.product) === f).find(f => (j.items || []).some(x => inNames(f, x.product)));
-const jobBtn = j => `<button class="bt bp" data-a="sview" data-j="${esc(j.id)}" data-i="*">미리보기 · 카톡 · 다운로드${j.items.length > 1 ? `<br><span style="font-weight:400">${j.items.length}품목 한 장</span>` : ''}</button>`;
-const noForm = j => FM.st === 'ok' && FM.list.length && (j.items || []).some(x => x.unit === '톤' && !formOf(x));
+const jobBtn = (j, key = '*') => `<button class="bt bp" data-a="sview" data-j="${esc(j.id)}" data-i="${key}">미리보기 · 카톡 · 다운로드${j.items.length > 1 ? `<br><span style="font-weight:400">${j.items.length}품목 한 장</span>` : ''}</button>`;
+const noForm = j => FM.st === 'ok' && FM.list.length && (tonsOf(j).some(x => !formOf(x)) || (!tonsOf(j).length && !jobForm(j) && !wetForms().length));
+// 톤 제품 없이 말통만 나가는 건(설계 21): 건 전체를 한 장으로. 어느 제품 양식인지는 품명('제품 이름 + 코트·프라이머…')으로 찾고, 모르거나 섞이면 미리보기에서 고름
+const wetForms = () => FM.list.filter(f => f.per !== 'job' && Array.isArray(f.alias) && latestForm(f.product) === f);
+const wetJob = j => (j.items || []).length > 0 && !tonsOf(j).length && !jobForm(j) && wetForms().length > 0;
+const wholeJob = j => !!jobForm(j) || wetJob(j);
+const wetBtn = j => jobBtn(j, '~');
+const WET = /^\s*(코트|코팅|프라이머|구체|강화|침투|방청|액상)/;
+const wetMatch = j => wetForms().filter(f => (j.items || []).some(x => { const p = String(x.product || '').trim().toLowerCase(); return f.alias.some(a => p.startsWith(a.toLowerCase()) && WET.test(p.slice(a.length))); }));
 function formBar() {
   if (FM.busy) return `<div class="warn" id="fmbar" role="status">${esc(FM.say || '양식 넣는 중…')}</div>`;
   if (FM.st === 'err') return `<div class="warn" id="fmbar" role="status">출고증 양식 목록을 못 불러왔어요: ${esc(FM.err)}<button class="bt sm" data-a="fmre" style="margin-top:8px">다시 확인</button></div>`;
@@ -991,16 +999,22 @@ function slipLibs() {   // 처음 쓸 때만 받음(약 4MB). 실패하면 다�
   return LIBS;
 }
 const siteNames = j => D.jobs.concat(D.removed).filter(x => x.id !== j.id).map(x => x.site_name).filter(Boolean);
-async function makeSlip(j, it, okNo, picks) {   // it 가 없으면 건 전체를 한 장으로. picks: 차가 여러 대일 때 이 장에 넣기로 고른 품목
-  let extra = [], left = [];
-  if (it) {
+async function makeSlip(j, it, okNo, picks, wet) {   // wet: 말통만 있는 건 { form: 고른 양식 이름 }.
+  // it 가 없으면 건 전체를 한 장으로. picks: 차가 여러 대일 때 이 장에 넣기로 고른 품목
+  let extra = [], left = [], wf = null;
+  if (wet) {
+    if (tonsOf(j).length || !(j.items || []).length) throw new SlipMake.SlipStop('품목이 바뀌었어요. 닫고 다시 눌러 주세요');
+    const m = wet.form ? wetForms().filter(x => x.product === wet.form) : wetMatch(j);
+    if (m.length !== 1) { const e = new SlipMake.SlipStop(m.length ? `품목에 제품이 여러 개 섞여 있어요(${m.map(x => x.product).join(', ')}). 어느 제품 양식으로 만들까요?` : '품명만으로는 어느 제품 양식인지 몰라요. 양식을 골라 주세요.'); e.code = 'form'; throw e; }
+    wf = m[0]; it = j.items[0]; extra = j.items.slice(1);
+  } else if (it) {
     if (tonsOf(j).length < 2) extra = looseOf(j);
     else if (looseOf(j).length) {
       if (!picks) { const e = new SlipMake.SlipStop('톤 제품이 여러 줄이라 차가 여러 대로 보여요. 이 장에 같이 넣을 품목을 골라 주세요.'); e.code = 'pick'; throw e; }
       const inThis = x => picks.includes(itemKey(j, x, j.items.indexOf(x))); extra = looseOf(j).filter(inThis); left = looseOf(j).filter(x => !inThis(x));
     }
   }
-  const f = it ? formOf(it) : jobForm(j); if (!f) throw new SlipMake.SlipStop('이 제품은 아직 앱용 양식이 없어요');
+  const f = wf || (it ? formOf(it) : jobForm(j)); if (!f) throw new SlipMake.SlipStop('이 제품은 아직 앱용 양식이 없어요');
   const d = FM.full[f.ver] || await API.form(f.product, f.ver);
   if (!d || await formHash(d) !== f.ver) throw new Error('양식 파일이 깨졌어요. 만들지 않았어요');
   FM.full[f.ver] = d;
@@ -1015,18 +1029,18 @@ async function makeSlip(j, it, okNo, picks) {   // it 가 없으면 건 전체�
   SlipMake.drawPreview(c.getContext('2d'), img, items, lay, { d: 'SlipDotum', g: gulim ? 'SlipGulim' : '' });
   const png = await new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(new Error('미리보기 그림을 못 만들었어요')), 'image/png'));
   const pdf = await SlipMake.makePdf(unb64(d.pdf), { d: L.font, g: G }, items, L.lib, L.fk), xlsx = await SlipMake.makeXlsx(unb64(d.xlsx), lay, vals, `app:${j.id}`);
-  const name = it ? SlipMake.fileName(lay.maker, f.product, it, j, extra) : SlipMake.refineFileName(lay, j), F = (b, ext, type) => new File([b], `${name}.${ext}`, { type });
-  const ton = it ? SlipMake.noteTon(j) : null;
+  const name = it ? SlipMake.fileName(lay.maker, f.product, it, j, extra, lay.alias) : SlipMake.refineFileName(lay, j), F = (b, ext, type) => new File([b], `${name}.${ext}`, { type });
+  const ton = it && !wet ? SlipMake.noteTon(j) : null;
   return { warn: [...vals._warn, ...(left.length ? [`이 장에 안 넣은 품목: ${left.map(qtyName).join(', ')} — 다른 장에 넣었는지 확인해 주세요`] : [])], ask: ton && ton !== Number(it.qty) ? ton : null, name, png: F(png, 'png', 'image/png'), pdf: F(pdf, 'pdf', 'application/pdf'), xlsx: F(xlsx, 'xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') };
 }
 const isPhone = () => /Android|iPhone|iPad/i.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 const canSend = f => { try { return !!(navigator.canShare && navigator.share && navigator.canShare({ files: [f] })); } catch (e) { return false; } };
 function svDrop() { if (SV && SV.url) URL.revokeObjectURL(SV.url); SV = null; }
-async function openSlipView(j, key, from, okNo, picks) {   // key '*' = 건 전체 한 장
-  const it = key === '*' ? null : (j.items || []).find((x, i) => itemKey(j, x, i) === key); if (key !== '*' && !it) return;
+async function openSlipView(j, key, from, okNo, picks, form) {   // key '*' = 건 전체 한 장, '~' = 말통만 있는 건 한 장(form: 고른 양식)
+  const whole = key === '*' || key === '~', it = whole ? null : (j.items || []).find((x, i) => itemKey(j, x, i) === key); if (!whole && !it) return;
   svDrop(); const n = ++SV_N; cur = { slipview: j }; SV = { n, j, key, from, okNo, picks }; drawSlipView(it, '<div class="lb" id="svwait">만드는 중… 처음 한 번은 글꼴을 받느라 조금 걸려요.</div>');
   try {
-    const r = await makeSlip(j, it, okNo, picks); if (!SV || SV.n !== n) return;
+    const r = await makeSlip(j, it, okNo, picks, key === '~' ? { form } : null); if (!SV || SV.n !== n) return;
     Object.assign(SV, r, { url: URL.createObjectURL(r.png) });
     const phone = isPhone() && canSend(r.pdf);
     drawSlipView(it, `${r.warn.map(x => `<div class="warn">${esc(x)}</div>`).join('')}
@@ -1038,6 +1052,12 @@ async function openSlipView(j, key, from, okNo, picks) {   // key '*' = 건 전�
     ${phone ? '<div class="lb">엑셀은 폰이 바로 보내기를 막아요. [다운로드 엑셀] 뒤 폰의 파일 앱에서 카톡으로 공유하세요.</div>' : ''}`);
   } catch (e) {
     if (!SV || SV.n !== n) return;
+    if (e && e.code === 'newform') { drawSlipView(it, `<div class="warn" id="sverr">${esc(e.message)}</div><button class="bt bp" data-a="fmpick">양식 파일 넣기</button>`); return; }
+    if (e && e.code === 'form') {   // 저절로 정하지 않음. 고른 것은 저장 안 함
+      drawSlipView(it, `<div class="warn" id="sverr">${esc(e.message)}</div>
+      <div class="btns">${wetForms().map(x => `<button class="bt svfm" data-a="svform" data-v="${esc(x.product)}">${esc(x.product)} 양식</button>`).join('')}</div><div class="lb">공급자 이름·도장이 그 양식의 것으로 찍혀요. 고른 것은 저장되지 않아서 다시 열면 또 물어요.</div>`);
+      return;
+    }
     if (e && e.code === 'pick') {
       drawSlipView(it, `<div class="warn" id="sverr">${esc(e.message)}</div>
       ${looseOf(j).map(x => `<label style="display:flex;gap:10px;align-items:center;min-height:44px"><input type="checkbox" class="svpk" value="${esc(itemKey(j, x, j.items.indexOf(x)))}" style="width:22px;height:22px">${esc(qtyName(x))}</label>`).join('')}
@@ -1088,7 +1108,7 @@ async function putForms(file) {
     say('양식 파일 확인 중…');
     let x = null; try { x = JSON.parse(await file.text()); } catch (e) {}
     if (!x || x.kind !== 'srtnc-slip-forms' || !Array.isArray(x.forms) || !x.forms.length) throw new Error('출고증 양식 파일이 아니에요');
-    for (const f of x.forms) { const l = JSON.parse(f.data.layout); if (l.product !== f.product || await formHash(f.data) !== f.ver || (l.per || '') !== (f.data.per || '') || canon(l.names) !== canon(f.data.names)) throw new Error(`${f.product} 양식이 깨졌어요`); }   // 다 맞을 때만 넣기 시작
+    for (const f of x.forms) { const l = JSON.parse(f.data.layout); if (l.product !== f.product || await formHash(f.data) !== f.ver || (l.per || '') !== (f.data.per || '') || canon(l.names) !== canon(f.data.names) || canon(l.alias) !== canon(f.data.alias)) throw new Error(`${f.product} 양식이 깨졌어요`); }   // 다 맞을 때만 넣기 시작
     for (const f of x.forms) { say(`${f.product} 넣는 중…`); await API.saveForm(f); }
     await loadForms(); say(FM.st === 'ok' && !FM.err ? `넣었어요: ${x.forms.map(f => f.product).join(', ')}` : '넣은 뒤 확인을 못 했어요: ' + FM.err);
   } catch (e) { say('넣지 못했어요: ' + ((e && e.message) || e)); }
@@ -1310,6 +1330,7 @@ document.addEventListener('click', async e => {
     await openSlipView(j2, key, from, v); return;
   }
   if (a === 'svpick') { const j = SV && job(SV.j.id); if (j) await openSlipView(j, SV.key, SV.from, SV.okNo, [...document.querySelectorAll('.svpk')].filter(x => x.checked).map(x => x.value)); return; }
+  if (a === 'svform') { const j = SV && job(SV.j.id); if (j) await openSlipView(j, SV.key, SV.from, null, null, b.dataset.v); return; }
   if (a === 'svinv') {   // 참조에 적힌 송장 수량을 '송장 표기' 칸에 저장하고 다시 만듦
     const j = SV && job(SV.j.id), v = b.dataset.v, { key, from, okNo, picks } = SV || {}; if (!j) return;
     b.disabled = true; $('shMsg').textContent = '저장 중…';
