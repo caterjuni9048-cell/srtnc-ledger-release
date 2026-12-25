@@ -52,7 +52,7 @@ function freshJobs(list) {
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.16.0';
+const APP_VERSION = '0.17.0';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -870,9 +870,15 @@ function booksCard() {
   <div class="lb">장부마다 시트·입력 줄·합계 위치를 적어 둔 표예요. 확정(준 확인)된 장부만 자동 입력에 써요.</div>
   <div class="btns">${BK.st === 'err' ? '<button class="bt" data-a="bretry">다시 불러오기</button>' : ''}<button class="bt bp" data-a="books">장부 지도 보기</button></div></div>`;
 }
+// ---- 노트북의 원본 바로 열기(설계 34): 노트북에 이어 둔 주소(srtnc-ledger:)로 notebook/ledger_open.py 를 부름. 고치고 저장하면 장부 폴더에 그대로 저장됨 ----
+const OPEN_HERE = '장부가 있는 노트북에서만 열려요.';
+const openBtn = (kind, rel, t, c = '') => isPhone() || !rel ? '' : `<button class="bt ${c}" data-a="lopen" data-k="${kind}" data-u="srtnc-ledger:${kind}?${esc(encodeURIComponent(rel).replace(/'/g, '%27'))}">${esc(t)}</button>`;
+function goLocal(u) { const a = document.createElement('a'); a.href = u; document.body.append(a); a.click(); a.remove(); }
+const bookNamed = name => { const xs = primaries().filter(b => b.file_name === name); return xs.length === 1 ? xs[0] : null; };   // 이름이 같은 장부가 둘이면 고르지 않음
+const slipOpen = x => x.out_name && x.out_folder != null ? openBtn('slip', [x.out_folder, x.out_name].filter(Boolean).join('\\'), '폴더의 출고증 열기', 'sm') : '';
 function bookRow(b) {
   return `<div class="hl bkrow" style="flex-wrap:wrap" data-b="${esc(b.id)}"><div style="flex:1;min-width:0"><b>${esc(b.file_name)}</b> ${bchip(b)}
-    <div class="lb">${esc(bfolder(b))}</div>${statLine(b)}</div><button class="bt sm" data-a="bopen" data-b="${esc(b.id)}">시트 보기</button></div>`;
+    <div class="lb">${esc(bfolder(b))}</div>${statLine(b)}</div><button class="bt sm" data-a="bopen" data-b="${esc(b.id)}">시트 보기</button>${openBtn('book', b.rel_path, '장부 열기', 'sm')}</div>`;
 }
 function booksList() {
   if (BK.st === 'loading' || BK.st === 'none') return '<div class="lb">불러오는 중…</div>';
@@ -918,7 +924,8 @@ function openBooks() {
   cur = { books: true }; BK.open = null;
   $('sh').innerHTML = `<h2 id="shT" style="margin:0;font-size:19px">장부 지도</h2>
   <div id="blist">${booksList()}</div>
-  <div class="lb">지도 확정·고치기는 PC에서 해요.</div>
+  <div class="lb">지도 확정·고치기는 PC에서 해요.${isPhone() ? '' : ` [장부 열기]는 노트북 장부 폴더의 원본을 엑셀로 열어요. 고치고 저장하면 그대로 장부에 들어가요. ${OPEN_HERE}`}</div>
+  <div class="lb" id="shMsg" role="status"></div>
   <div class="btns"><button class="bt" data-a="brefresh">새로 고침</button><button class="bt" data-a="close">닫기</button></div>`;
   $('sheet').classList.add('on');
 }
@@ -1054,7 +1061,7 @@ function putTable(p) {   // {sheet, title, cols:[[열, 너비]], rows:[{r, new, 
   const line = (x, i) => { const g = i > 1 && x.r > rs[i - 1] + 1; return `<tr class="${i ? x.new ? 'lvnew' : '' : 'lvhd'}${g ? ' lvgap' : ''}"><th>${x.r}</th>${cs.map((c, k) => { const id = x.r + ',' + c, t = x.t[k] || ''; return skip.has(id) ? '' : `<td${span[id] || ''}${num(t) ? ' class="n"' : ''}${x.new && i ? '' : hex((x.bg || [])[k])}>${esc(t)}</td>`; }).join('')}</tr>`; };
   return `<div class="lvbox" tabindex="0"><table class="lvt"><colgroup><col style="width:34px">${p.cols.map(c => `<col style="width:${Math.min(320, Math.max(28, Math.round(c[1] * 1.33)))}px">`).join('')}</colgroup><tbody>${p.rows.map(line).join('')}</tbody></table></div>`;
 }
-const lvFile = (name, at) => { const d = new Date(at), z = n => String(n).padStart(2, '0'); return name.replace(/\.xlsx$/, '') + `_넣은직후_${z(d.getMonth() + 1)}${z(d.getDate())}_${z(d.getHours())}${z(d.getMinutes())}.xlsx`; };
+const lvFile = (name, at) => { const d = new Date(at), z = n => String(n).padStart(2, '0'); return name.replace(/\.xlsx$/, '') + `_사본_넣은직후_${z(d.getMonth() + 1)}${z(d.getDate())}_${z(d.getHours())}${z(d.getMinutes())}.xlsx`; };
 function drawPutView(body) {
   const j = LV.j, x = putOf(j) || {}, r = x.result || {};
   $('sh').innerHTML = `<h2 id="shT" style="margin:0;font-size:19px">장부 미리보기</h2>
@@ -1069,10 +1076,13 @@ async function openPutView(j) {
   try {
     const v = await API.putView(j.id); if (!mine()) return;
     if (!v) { drawPutView('<div class="warn" id="lverr">노트북이 아직 올리는 중이에요. 5분쯤 뒤에 다시 눌러 주세요. 장부에는 이미 들어갔어요.</div>'); return; }
-    LV.files = v.files || []; LV.at = (x && x.updated_at) || v.at;
+    if (!isPhone() && BK.st !== 'ok') { await loadBooks(); if (!mine()) return; }   // 원본 자리를 알아야 [장부 열기]가 나옴. 못 읽으면 사본만
+    LV.files = v.files || []; const opens = LV.files.map(f => { const b = bookNamed(f.name); return b ? openBtn('book', b.rel_path, '장부 열기 · ' + f.name.replace(/\.xlsx$/, '')) : ''; }).join(''); LV.at = (x && x.updated_at) || v.at;
     drawPutView(`<div class="lb">노란 줄이 이번에 넣은 줄이에요. 넣은 직후의 모습이라, 그 뒤에 장부를 고쳤으면 지금 장부와 다를 수 있어요. 표는 옆으로 밀어서 보세요.</div>
     ${Object.entries(v.view || {}).map(([k, p]) => `<div class="lvh"><b>${esc(LV_NAME[k] || k)}</b> <span class="lb">${esc(p.sheet)}${p.title && k === '현장' ? ` · ${esc(p.title)}` : ''}</span></div>${putTable(p)}`).join('')}
-    ${LV.files.map((f, i) => f.here ? `<button class="bt" data-a="lvget" data-v="${i}">엑셀 받기 · ${esc(f.name.replace(/\.xlsx$/, ''))}</button>` : `<div class="lb lvold">${esc(f.name)}: 앱 보관 기간이 지났어요. 노트북의 _장부입력\\보냄 폴더에 있어요.</div>`).join('')}
+    ${opens ? `<div class="lvh"><b>장부를 고치려면</b></div><div class="lb">장부 폴더의 원본이 엑셀로 열려요. 고치고 저장한 뒤 닫으면 그대로 장부에 들어가요. ${OPEN_HERE}</div>${opens}` : isPhone() ? '' : '<div class="lb" id="lvnoopen">장부 자리를 못 읽어서 [장부 열기]를 못 보여요. 잠시 뒤 다시 열어 보거나, 설정의 [장부 지도 보기]에서 열어 주세요.</div>'}
+    <div class="lvh"><b>사본</b></div><div class="lb">넣은 직후의 모습이에요. 사본은 고쳐도 장부에 안 들어가요.${isPhone() ? ' 장부는 노트북에서 고쳐 주세요.' : ''}</div>
+    ${LV.files.map((f, i) => f.here ? `<button class="bt sm" data-a="lvget" data-v="${i}">사본 받기 · ${esc(f.name.replace(/\.xlsx$/, ''))}</button>` : `<div class="lb lvold">${esc(f.name)}: 앱 보관 기간이 지났어요. 노트북의 _장부입력\\보냄 폴더에 있어요.</div>`).join('')}
     ${isPhone() ? '<div class="lb">받은 엑셀은 폰의 파일 앱(다운로드)에 있어요. 카톡으로 보내려면 거기서 공유하세요.</div>' : ''}`);
   } catch (e) { if (mine()) drawPutView(`<div class="warn" id="lverr">미리보기를 못 불러왔어요 · ${esc((e && e.message) || e)}</div>`); }
 }
@@ -1199,7 +1209,7 @@ function openSlips(j, note) {
     if (mix && !(x && (WAITING.includes(x.status) || x.out_name))) return `<div class="cd" style="margin:8px 0"><b>${esc(it.product)} ${esc(it.qty)}${esc(it.unit)}</b>${add}${formBtn(j, it, i)}</div>`;   // 노트북이 만든 것도 기다리는 것도 없으면 노트북 상태를 안 보임
     return `<div class="cd" style="margin:8px 0"><div class="top"><b>${esc(it.product)} ${esc(it.qty)}${esc(it.unit)}</b>
       <span class="chip ${SLIP_TONE[s.st] || ''}" style="margin-left:auto">${esc(mix && x.status === '만들어짐' ? '노트북 파일 있음' : s.st)}</span>${x && x.mode === '시험' && x.out_name ? '<span class="chip">시험</span>' : ''}${!mix && x && x.status === '만들어짐' && x.stale ? '<span class="chip am">내용 바뀜 · 다시 만들기</span>' : ''}</div>
-      ${x ? `<div class="lb">${esc(slipLine(x, s))}</div>` : ''}${!mix && x && x.status === '만들어짐' && x.stale ? '<div class="lb remk">[다시 만들기]를 누르면 노트북이 같은 번호로 새 파일(이름 끝 _변경)을 만들고, 옛 파일은 그 폴더 안 _옛출고증 폴더로 옮겨요. 현장명을 바꿨으면 번호는 새로 매겨요.</div>' : ''}${old ? '<div class="warn">1시간 넘게 저장중이에요. 노트북을 켜서 프로그램을 한 번 돌리면 정리돼요.</div>' : ''}
+      ${x ? `<div class="lb">${esc(slipLine(x, s))}</div>${x.status === '만들어짐' ? slipOpen(x) : ''}` : ''}${!mix && x && x.status === '만들어짐' && x.stale ? '<div class="lb remk">[다시 만들기]를 누르면 노트북이 같은 번호로 새 파일(이름 끝 _변경)을 만들고, 옛 파일은 그 폴더 안 _옛출고증 폴더로 옮겨요. 현장명을 바꿨으면 번호는 새로 매겨요.</div>' : ''}${old ? '<div class="warn">1시간 넘게 저장중이에요. 노트북을 켜서 프로그램을 한 번 돌리면 정리돼요.</div>' : ''}
       ${add}${formBtn(j, it, i)}
       <div class="btns">${btn}${cancel}</div></div>`;
   }).join('') || '<div class="lb">품목이 없어요.</div>';
@@ -1208,6 +1218,7 @@ function openSlips(j, note) {
   <div class="lb">${mixed(j) ? '이 건은 품목을 한 장에 모아 앱에서 만들어요. [미리보기]에서 카톡으로 보내거나 다운로드하면 그 엑셀이 노트북 폴더에도 저장돼요.' : whole ? '이 건은 품목을 한 장에 모아 앱에서 바로 만들어요. 카톡으로 보내거나 다운로드하면 그 엑셀이 노트북 폴더에도 저장돼요.' : '[미리보기]에서 카톡으로 보내거나 다운로드하면 그 엑셀이 노트북 폴더에도 저장돼요. 보내지 않고 폴더에만 넣으려면 [만들기 요청]을 누르세요(기존 파일은 덮어쓰지 않음).'}</div>
   ${whole ? wetJob(j) ? wetBtn(j) : jobBtn(j) : `<div class="row"><span>지금 모드</span><span>${esc(mode)}</span></div>`}
   ${rows}
+  ${!isPhone() && (filesOf(j).some(f => f.status === '저장됨') || ownSlips(j).some(x => x.status === '만들어짐')) ? `<div class="lb">[폴더의 출고증 열기]는 노트북 폴더의 파일을 엑셀로 열어요. 고치고 저장하면 그 파일이 바뀌어요. 여기 [미리보기]와 카톡 보내기에는 안 들어가고, 앱에서 출고증을 다시 만들면 고친 파일은 _옛출고증 폴더로 옮겨져요. ${OPEN_HERE}</div>` : ''}
   <div class="lb" id="shMsg" role="status"></div>
   <div class="btns"><button class="bt" data-a="edit" data-j="${esc(j.id)}">내용 수정</button><button class="bt" data-a="close">닫기</button></div>`;
   $('sheet').classList.add('on'); slipPoll(j);
@@ -1254,7 +1265,7 @@ function fileLines(j) {
   const xs = filesOf(j);
   return xs.map(f => {
     const it = xs.length > 1 && !allKey(f.item_key) && (j.items || []).find(x => f.items.includes(keyIn(j)(x))), nm = it ? `${it.product} ${it.qty}${it.unit} · ` : '';
-    if (f.status === '저장됨') return `<div class="lb nbf">${esc(nm)}노트북 폴더에 저장됨${f.mode === '시험' ? '(시험 폴더)' : ''}: ${esc(f.out_name || f.file_name)}</div>${(f.reasons || []).map(x => `<div class="warn nbw">${esc(x)}</div>`).join('')}`;
+    if (f.status === '저장됨') return `<div class="lb nbf">${esc(nm)}노트북 폴더에 저장됨${f.mode === '시험' ? '(시험 폴더)' : ''}: ${esc(f.out_name || f.file_name)}</div>${slipOpen(f)}${(f.reasons || []).map(x => `<div class="warn nbw">${esc(x)}</div>`).join('')}`;
     if (f.status === '실패') return `<div class="warn nbf">${esc(nm)}노트북 폴더에 못 넣었어요: ${esc(whyText(f.reasons))}<br>출고증을 다시 보내거나 다운로드하면 또 넣어 봐요.</div>`;
     return `<div class="lb nbf">${esc(nm)}노트북 폴더 저장 기다리는 중 · ${laptop() === 'off' ? '노트북이 켜지면 들어가요' : '노트북이 5분마다 확인해서 넣어요'}</div>`;
   }).join('');
@@ -1714,6 +1725,7 @@ document.addEventListener('click', async e => {
   if (a === 'lnoff' || a === 'lnon') { b.disabled = true; await act(() => API.learnSet(b.dataset.r, a === 'lnon')); if (!msg) toast(a === 'lnon' ? '다시 써요.' : '이제 안 써요. [꺼진 것]에서 되살릴 수 있어요.'); return; }
   if (a === 'lnmore') { LN_OFF = !LN_OFF; render(); return; }
   if (a === 'lview') { const j = job(b.dataset.j); if (j) await openPutView(j); else await lost(); return; }
+  if (a === 'lopen') { goLocal(b.dataset.u); shSay(b.dataset.k === 'slip' ? '엑셀을 여는 중이에요. 고친 것은 폴더에만 저장돼요. 카톡에는 고친 파일을 직접 보내 주세요.' : '엑셀을 여는 중이에요. 고치고 저장한 뒤 닫아 주세요. 열어 둔 동안은 새 건을 장부에 안 넣고 기다려요.'); return; }
   if (a === 'lvget') { await getPutFile(b); return; }
   if (['lput', 'lputx', 'lputm', 'lputo'].includes(a)) {
     const j = job(b.dataset.j); if (!j) { await lost(); return; }
