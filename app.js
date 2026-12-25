@@ -52,7 +52,7 @@ function freshJobs(list) {
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.17.1';
+const APP_VERSION = '0.18.0';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -149,6 +149,7 @@ const DemoAPI = {
     (S.slips || []).forEach(x => { if (x.job_id === j.id && ['요청됨', '처리중', '빈 칸 있음', '준 결정 필요', '실패'].includes(x.status) && (/^[*~]$/.test(o.item_key) || o.items.includes(x.item_key))) { x.status = '취소'; x.reasons = [BY_APP]; } });
     demoSave(); return '대기';
   },
+  async works() { if (window.__demoWorks) return window.__demoWorks(); const n = Date.now(), next = new Date((Math.floor(n / 300e3) + 1) * 300e3).toISOString(); return { now: new Date(n).toISOString(), checks: DEMO_LAPTOP ? [WK_PUT, '출고증'].map(kind => ({ kind, at: new Date(n).toISOString(), next_at: next })) : [], works: [] }; },
   async puts() { if (window.__demoPutsFail) throw new Error('시험: 장부 상태 실패'); return (S.puts || []).map(x => ({ ...x })); },   // 시험용 손잡이: window.__demoPutsFail
   async putAsk(id, same) {   // 서버 ledger_put_request 와 같은 규칙
     if (window.__demoPutsFail) throw new Error('시험: 장부 요청 실패');
@@ -288,6 +289,7 @@ const CloudAPI = {
   },
   async fileAdd(o) { return CloudAPI.rpc('ship_slip_file_add', { p_job: o.job_id, p_key: o.item_key, p_items: o.items, p_rev: o.rev, p_product: o.product, p_name: o.file_name, p_sha: o.sha, p_size: o.size, p_data: o.data }); },
   async puts() { return (await CloudAPI.rpc('ledger_put_states', {})) || []; },
+  async works() { return CloudAPI.rpc('ledger_work_list', {}); },
   async putAsk(id, same) { return CloudAPI.rpc('ledger_put_request', { p_job: id, p_same_ok: same || [] }); },
   async putCancel(id) { return CloudAPI.rpc('ledger_put_cancel', { p_job: id }); },
   async putView(id) { return CloudAPI.rpc('ledger_put_view', { p_job: id }); },
@@ -638,7 +640,7 @@ function putLog() {
   if (D.putsBad) return '<div class="lb">장부에 넣은 기록을 못 읽었어요. 잠시 뒤 다시 열어 주세요.</div>';
   const xs = D.puts.filter(x => x.status !== '취소').sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')));
   return xs.map(x => { const live = D.jobs.find(j => j.id === x.job_id), j = live || D.removed.find(y => y.id === x.job_id), q = x.result || {}, w = Object.values(q.rows || {}).map(v => `${v[0]} ${v[1]}행`).join(', '), bad = ['확인 필요', '실패'].includes(x.status);
-    return `<div class="hl" style="flex-wrap:wrap"><span class="mono lb" style="width:84px">${x.updated_at ? tm(x.updated_at) : ''}</span><span style="flex:1;min-width:0">${esc(q.no || (j ? jobName(j) : '목록에서 빠진 건'))}${w ? `<div class="lb">${esc(w)}</div>` : ''}${(bad && x.reasons || []).map(t => `<div class="lb">${esc(t)}</div>`).join('')}</span><span class="chip ${x.status === '들어감' ? 'ok' : bad ? 'am' : ''}">${esc(x.status === '들어감' ? '장부에 넣음' : x.status)}</span>${live && x.status === '들어감' ? viewBtn(live, x) : ''}</div>`; }).join('') || '<div class="lb">아직 장부에 넣은 것이 없어요.</div>';
+    return `<div class="hl" style="flex-wrap:wrap"><span class="mono lb" style="width:84px">${x.updated_at ? tm(x.updated_at) : ''}</span><span style="flex:1;min-width:0">${esc(q.no || (j ? jobName(j) : '목록에서 빠진 건'))}${w ? `<div class="lb">${esc(w)}</div>` : ''}${wkTook(WK_PUT, x.job_id) && x.status === '들어감' ? `<div class="lb">${wkTook(WK_PUT, x.job_id)}</div>` : ''}${(bad && x.reasons || []).map(t => `<div class="lb">${esc(t)}</div>`).join('')}</span><span class="chip ${x.status === '들어감' ? 'ok' : bad ? 'am' : ''}">${esc(x.status === '들어감' ? '장부에 넣음' : x.status)}</span>${live && x.status === '들어감' ? viewBtn(live, x) : ''}</div>`; }).join('') || '<div class="lb">아직 장부에 넣은 것이 없어요.</div>';
 }
 function renderSettingsTab() {
   const C = Ship.CFG, F = C.FACTORY || {}, sl = C.SLIP || {};
@@ -988,6 +990,8 @@ function render() {
   $('app').innerHTML = h;
   if (f) { const e = $(f.id); if (e) { e.focus({ preventScroll: true }); if (fs != null) e.setSelectionRange(fs, fs); } }
   if (TAB === 'pending') setTimeout(checkNames, 0);
+  if (wkWaits().length && WK.next > Date.now() + 15e3) WK.next = 0;   // 방금 새로 걸었으면 바로 읽음
+  wkDraw();
 }
 function factoryPick(j) {
   const fs = Object.keys(Ship.CFG.FACTORY || {});
@@ -1050,6 +1054,92 @@ async function pollPuts() {   // 기다리는 건이 있을 때만 상태만 다
   const was = JSON.stringify(D.puts); await loadPuts(); if (JSON.stringify(D.puts) !== was && !sheetOpen()) render();
 }
 setInterval(pollPuts, 30e3);
+// ---- 노트북 엑셀 작업의 진행과 걸리는 시간(설계 37): 노트북이 5초마다 알린 것을 읽고, 초는 앱이 셈 ----
+let WK = { ok: false, off: 0, checks: [], works: [], next: 0, busy: false };
+const WK_PUT = '장부 넣기', WK_MAKE = '출고증 만들기', WK_SAVE = '출고증 저장', WK_LOST = 45e3;
+const wkNow = () => Date.now() + WK.off;   // 서버 시계(폰 시계가 틀려도 맞게)
+const wkRun = w => w.state === '하는 중', wkLive = w => wkRun(w) && wkNow() - Date.parse(w.updated_at) < WK_LOST;
+const wkLost = w => wkRun(w) && !wkLive(w) && wkNow() - Date.parse(w.updated_at) < 30 * 60e3 && !(w.kind === WK_PUT && w.jobs.length && !D.puts.some(x => w.jobs.includes(x.job_id) && ['처리중', '교체중'].includes(x.status)));   // 끝 소식만 못 온 것은 뺌(건 상태는 따로 확실히 옴)
+const wkSec = s => { s = Math.max(0, Math.round(s)); return s < 60 ? `${s}초` : `${Math.floor(s / 60)}분${s % 60 ? ` ${s % 60}초` : ''}`; };
+const wkMid = a => { a = a.slice().sort((x, y) => x - y); const n = a.length; return n ? (a[(n - 1) >> 1] + a[n >> 1]) / 2 : null; };
+const wkOld = kind => WK.works.filter(w => w.kind === kind && w.state === '끝').slice(0, 10);   // 최근 끝난 것(새것부터)
+function wkUnit(kind, k) {   // 그 단계 한 개에 걸린 초(가운데 값). 기록이 없으면 null
+  return wkMid(wkOld(kind).map(w => { const n = w.plan.findIndex(p => p.k === k); return n < 0 || w.secs[n] == null ? null : w.secs[n] / Math.max(1, w.plan[n].n); }).filter(x => x != null));
+}
+function wkNeed(kind, n) {   // n건을 넣는 데 걸릴 초. 기록이 없으면 null
+  const last = wkOld(kind)[0]; if (!last) return null;
+  return last.plan.reduce((a, p) => a + (wkUnit(kind, p.k) || 0) * (wkMany(kind).includes(p.k) ? n : 1), 0);
+}
+const wkMany = kind => ({ [WK_PUT]: ['put', 'pic'], [WK_MAKE]: ['make'], [WK_SAVE]: ['save'] })[kind] || [];   // 건수만큼 늘어나는 단계
+function wkState(w) {   // {sec: 지난 초, left: 남은 초|null, pct, slow, t}
+  const add = Math.max(0, (wkNow() - Date.parse(w.updated_at)) / 1000), step = Number(w.step_sec) + add, sec = Math.max(0, (wkNow() - Date.parse(w.started_at)) / 1000);
+  const p = w.plan[w.at], n = Math.max(1, p.n), us = w.plan.map(x => wkUnit(w.kind, x.k)), t = p.n > 1 ? `${p.t} ${Math.min(w.i + 1, p.n)}/${p.n}` : p.t;
+  if (us.slice(w.at).some(u => u == null)) return { sec, left: null, pct: null, slow: false, t };
+  const now = us[w.at] * Math.max(1, n - w.i), rest = us.slice(w.at + 1).reduce((a, u, k) => a + u * Math.max(1, w.plan[w.at + 1 + k].n), 0);
+  const left = Math.max(0, now - step) + rest, slow = step > now * 2 + 15;
+  return { sec, left: slow ? null : left, pct: Math.min(99, Math.round(100 * sec / Math.max(1, sec + Math.max(1, left)))), slow, t };
+}
+function wkRunHtml(w, name) {
+  const s = wkState(w), T = name ? `<b>${esc(w.kind)}</b> · ` : '';
+  if (!wkLive(w)) return `<div>${T}노트북 소식이 끊겼어요 · 켜지면 이어서 해요</div>`;
+  const left = s.slow ? `예상보다 오래 걸리고 있어요 · ${wkSec(s.sec)} 지남` : s.left == null ? `처음 재는 작업이라 남은 시간은 아직 몰라요 · ${wkSec(s.sec)} 지남` : s.left < 1.5 ? `${wkSec(s.sec)} 지남 · 거의 끝났어요` : `${wkSec(s.sec)} 지남 · <b>약 ${wkSec(s.left)} 남음</b>`;
+  return `<div>${T}${esc(s.t)}</div><div class="wkb${s.pct == null ? ' un' : ''}" role="progressbar" aria-label="${esc(w.kind)} 진행" aria-valuemin="0" aria-valuemax="100"${s.pct == null ? '' : ` aria-valuenow="${s.pct}"`}><i style="width:${s.pct == null ? 100 : s.pct}%"></i></div><div class="lb">${left}</div>`;
+}
+function wkWaitHtml(kind, n, name) {   // 아직 시작 전. 모르면 ''(부르는 쪽이 원래 글을 보임)
+  const c = WK.checks.find(x => x.kind === (kind === WK_PUT ? WK_PUT : '출고증')), T = name ? `<b>${esc(kind)}</b> ${n}건 · ` : '';
+  if (!WK.ok || !c || !c.next_at) return '';
+  const wait = (Date.parse(c.next_at) - wkNow()) / 1000, need = wkNeed(kind, n), job = need == null ? '' : ` · 작업 약 ${wkSec(Math.max(1, need))}`;
+  const ahead = wait <= 0 && WK.works.find(wkLive); if (ahead) return `<div>${T}앞의 엑셀 작업(${esc(ahead.kind)})이 끝나면 시작해요</div>${job ? `<div class="lb">시작하면 약 ${wkSec(Math.max(1, need))}</div>` : ''}`;
+  if (wait < -90) return `<div>${T}노트북이 꺼져 있거나 쉬는 중이에요 · 켜지면 시작해요</div>${job ? `<div class="lb">시작하면 약 ${wkSec(Math.max(1, need))}</div>` : ''}`;
+  if (wait <= 0) return `<div>${T}곧 시작해요</div>${job ? `<div class="lb">시작하면 약 ${wkSec(Math.max(1, need))}</div>` : ''}`;
+  const d = new Date(Date.parse(c.next_at) - WK.off), at = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  return `<div>${T}<b>약 ${wkSec(wait + (need || 0))} 뒤 ${need == null ? '시작해요' : '끝나요'}</b></div><div class="lb">${at} 시작${job}</div>`;
+}
+const wkOf = (kind, id) => WK.works.find(w => w.kind === kind && w.jobs.includes(id));   // 이 건이 들어 있는 가장 새 작업
+const wkTook = (kind, id) => { const w = wkOf(kind, id); return w && w.state === '끝' ? `${wkSec((Date.parse(w.finished_at) - Date.parse(w.started_at)) / 1000)} 걸림${w.jobs.length > 1 ? `(${w.jobs.length}건 함께)` : ''}` : ''; };
+const wkWaits = () => [[WK_PUT, D.puts.filter(x => x.status === '대기').length], [WK_MAKE, D.slips.filter(x => x.status === '요청됨').length], [WK_SAVE, D.files.filter(x => x.status === '대기').length]].filter(x => x[1]);
+const wkBatch = (kind, n) => Math.min(n, kind === WK_SAVE ? 3 : 5);   // 노트북이 한 번에 하는 건수
+function wkCard(id) {   // 대기 탭 카드의 장부 칸. 모르면 ''
+  const w = wkOf(WK_PUT, id), x = D.puts.find(y => y.job_id === id); if (!x) return '';
+  if (x.status === '대기') { const all = D.puts.filter(y => y.status === '대기').length; return wkWaitHtml(WK_PUT, wkBatch(WK_PUT, all)) + (all > 5 ? `<div class="lb">기다리는 ${all}건을 5건씩 나눠 넣어요</div>` : ''); }
+  return w && ['처리중', '교체중'].includes(x.status) && (wkLive(w) || wkLost(w)) ? wkRunHtml(w) : '';
+}
+function wkSlip(id) {   // 출고증 창: 노트북 만들기·저장을 기다리거나 하는 중일 때. 모르면 ''
+  for (const [kind, xs, wait] of [[WK_MAKE, D.slips, '요청됨'], [WK_SAVE, D.files, '대기']]) {
+    const mine = xs.filter(x => x.job_id === id), w = wkOf(kind, id);
+    if (w && wkLive(w)) return wkRunHtml(w, true);
+    if (mine.some(x => x.status === wait)) return wkWaitHtml(kind, wkBatch(kind, xs.filter(x => x.status === wait).length), true);
+  }
+  return '';
+}
+function wkStrip() {   // 어느 탭에서나 위쪽 띠. 하는 중 → 방금 끝남 → 기다림 차례로 하나만
+  if (!WK.ok || (SERVER !== 'ok' && !DEMO)) return '';
+  const live = WK.works.find(wkLive); if (live) return wkRunHtml(live, true);
+  const lost = WK.works.find(wkLost); if (lost) return wkRunHtml(lost, true);
+  const end = WK.works.find(w => w.finished_at && wkNow() - Date.parse(w.finished_at) < 20e3 && w.state === '끝'), ws = wkWaits();
+  if (end) return `<div><b>${esc(end.kind)}</b> 끝났어요 · ${wkSec((Date.parse(end.finished_at) - Date.parse(end.started_at)) / 1000)} 걸림</div>`;
+  return ws.length ? wkWaitHtml(ws[0][0], wkBatch(...ws[0]), true) : '';
+}
+function wkDraw() {
+  const el = $('work'), h = wkStrip(); if (el.innerHTML !== h) el.innerHTML = h; el.hidden = !h;
+  document.querySelectorAll('[data-wk]').forEach(e => { const t = wkCard(e.dataset.wk); if (t) e.innerHTML = t; });
+  document.querySelectorAll('[data-wks]').forEach(e => { const t = wkSlip(e.dataset.wks); if (e.innerHTML !== t) e.innerHTML = t; });
+}
+async function loadWorks() {
+  if (WK.busy) return; WK.busy = true;
+  const key = () => WK.works.map(w => w.id + w.state).join(), was = key(), ok = WK.ok;
+  try { const t = Date.now(), r = await API.works(); WK.off = Date.parse(r.now) - (t + Date.now()) / 2; WK.checks = r.checks || []; WK.works = r.works || []; WK.ok = true; } catch (e) { WK.ok = false; }   // SQL 022 없음 포함: 원래 글 그대로
+  WK.busy = false;
+  const live = WK.works.some(wkLive), ws = wkWaits(), near = ws.length && WK.checks.some(c => Math.abs(Date.parse(c.next_at) - wkNow()) < 20e3);
+  WK.next = Date.now() + (!WK.ok ? 60e3 : live ? 2.5e3 : near ? 3e3 : ws.length ? 15e3 : 60e3);
+  if (ok && WK.ok && key() !== was) await wkChanged();
+  wkDraw();
+}
+async function wkChanged() {   // 작업이 시작되거나 끝났으면 건 상태도 새로. 창이 열려 있거나 입력 중이면 화면은 안 바꿈
+  const was = JSON.stringify([D.puts, D.files]); await loadPuts(); await loadFiles(D.jobs.map(j => j.id));
+  if (JSON.stringify([D.puts, D.files]) !== was && !sheetOpen() && ['home', 'pending', 'history'].includes(TAB)) render();
+}
+setInterval(() => { if (document.visibilityState === 'hidden' || (!DEMO && !uid)) return; if (Date.now() >= WK.next) loadWorks(); else wkDraw(); }, 1000);
 const putOf = j => D.puts.find(x => x.job_id === j.id);
 const putCfg = () => Ship.CFG.LEDGER || {};
 const putOn = j => ['시험', '실제'].includes(putCfg().mode) && (putCfg().companies || []).includes(String(j.company || '').trim());
@@ -1060,10 +1150,10 @@ function putBox(j) {
   const test = putCfg().mode === '시험', on = putOn(j), wrap = h => `<div class="fmv putb">${h}</div>`, why = ((x && x.reasons) || []).map(t => `<div class="warn">${esc(t)}</div>`).join('');
   const hint = test ? '시험 모드: 사본에만 넣고 원본 장부는 그대로 둬요' : '월별·총 출고내역에 넣어요';
   if (!x || s === '취소') return wrap(putBtn(j, 'lput', '장부에 넣기') + `<div class="bs">${hint}</div>`);
-  if (s === '대기') return wrap(`<div class="lb">장부에 넣기 기다리는 중 · ${laptop() === 'off' ? '노트북이 켜지면 넣어요' : '노트북이 5분마다 확인해서 넣어요'}</div>${(x.reasons || []).map(t => `<div class="lb">${esc(t)}</div>`).join('')}` + putBtn(j, 'lputx', '넣기 취소', 'sm br'));
-  if (s === '처리중' || s === '교체중') return wrap(`<div class="lb">${x.cancel_requested ? '취소하는 중' : '노트북이 장부에 넣는 중'}</div>` + (s === '처리중' && !x.cancel_requested ? putBtn(j, 'lputx', '넣기 취소', 'sm br') : ''));
+  if (s === '대기') return wrap(`<div class="lb">장부에 넣기 기다리는 중</div><div class="wk" data-wk="${esc(j.id)}">${wkCard(j.id) || `<div class="lb">${laptop() === 'off' ? '노트북이 켜지면 넣어요' : '노트북이 5분마다 확인해서 넣어요'}</div>`}</div>${(x.reasons || []).map(t => `<div class="lb">${esc(t)}</div>`).join('')}` + putBtn(j, 'lputx', '넣기 취소', 'sm br'));
+  if (s === '처리중' || s === '교체중') return wrap(`<div class="lb">${x.cancel_requested ? '취소하는 중' : '노트북이 장부에 넣는 중'}</div><div class="wk" data-wk="${esc(j.id)}">${wkCard(j.id)}</div>` + (s === '처리중' && !x.cancel_requested ? putBtn(j, 'lputx', '넣기 취소', 'sm br') : ''));
   if (s === '들어감') { const r = x.result || {}, w = Object.values(r.rows || {}).map(v => `${v[0]} ${v[1]}행`).join(', ');
-    return wrap(`<div class="lb putok">장부에 넣음${r.no ? ` · ${esc(r.no)}` : ''} · ${tm(x.updated_at)}</div>${w ? `<div class="lb">${esc(w)}</div>` : ''}${x.changed ? '<div class="warn putch">장부에 넣은 뒤 이 건의 내용이 바뀌었어요. 장부는 저절로 안 바뀌니 직접 고쳐 주세요.</div>' : ''}` + viewBtn(j, x)); }
+    return wrap(`<div class="lb putok">장부에 넣음${r.no ? ` · ${esc(r.no)}` : ''} · ${tm(x.updated_at)}${wkTook(WK_PUT, j.id) ? ` · ${wkTook(WK_PUT, j.id)}` : ''}</div>${w ? `<div class="lb">${esc(w)}</div>` : ''}${x.changed ? '<div class="warn putch">장부에 넣은 뒤 이 건의 내용이 바뀌었어요. 장부는 저절로 안 바뀌니 직접 고쳐 주세요.</div>' : ''}` + viewBtn(j, x)); }
   if (s === '이미 있음') return wrap('<div class="lb putok">장부에 이미 적혀 있음(준 확인)</div>' + (on ? putBtn(j, 'lput', '그래도 넣기', 'sm') : ''));
   if (s === '사본만') return wrap(`<div class="lb putok">시험: 사본에만 넣었어요(원본 장부는 그대로)${x.result && x.result.no ? ` · ${esc(x.result.no)}` : ''}</div>` + viewBtn(j, x) + putBtn(j, 'lput', test ? '다시 시험' : '장부에 넣기', test ? 'sm' : ''));
   if (s === '확인 필요' && (x.look || []).length) return wrap(`<div class="warn putlook">장부에 비슷한 줄이 이미 있어서 멈췄어요.${x.look.map(t => `<div>· ${esc(t)}</div>`).join('')}</div>` + `<div class="btns">${putBtn(j, 'lputm', '이미 적은 줄이에요')}${putBtn(j, 'lputo', '다른 건이에요, 넣기')}</div>`);
@@ -1238,6 +1328,7 @@ function openSlips(j, note) {
   ${note ? `<div class="good" id="slnote" role="status">${esc(note)}</div>` : ''}${outLines(j)}${fileLines(j)}${lapWarn(j)}
   <div class="lb">${mixed(j) ? '이 건은 품목을 한 장에 모아 앱에서 만들어요. [미리보기]에서 카톡으로 보내거나 다운로드하면 그 엑셀이 노트북 폴더에도 저장돼요.' : whole ? '이 건은 품목을 한 장에 모아 앱에서 바로 만들어요. 카톡으로 보내거나 다운로드하면 그 엑셀이 노트북 폴더에도 저장돼요.' : '[미리보기]에서 카톡으로 보내거나 다운로드하면 그 엑셀이 노트북 폴더에도 저장돼요. 보내지 않고 폴더에만 넣으려면 [만들기 요청]을 누르세요(기존 파일은 덮어쓰지 않음).'}</div>
   ${whole ? wetJob(j) ? wetBtn(j) : jobBtn(j) : `<div class="row"><span>지금 모드</span><span>${esc(mode)}</span></div>`}
+  <div class="wk" data-wks="${esc(j.id)}">${wkSlip(j.id)}</div>
   ${rows}
   ${!isPhone() && (filesOf(j).some(f => f.status === '저장됨') || ownSlips(j).some(x => x.status === '만들어짐')) ? `<div class="lb">[폴더의 출고증 열기]는 노트북 폴더의 파일을 엑셀로 열어요. 고치고 저장하면 그 파일이 바뀌어요. 여기 [미리보기]와 카톡 보내기에는 안 들어가고, 앱에서 출고증을 다시 만들면 고친 파일은 _옛출고증 폴더로 옮겨져요. ${OPEN_HERE}</div>` : ''}
   <div class="lb" id="shMsg" role="status"></div>

@@ -93,11 +93,14 @@ main .fc{min-height:44px}.ck{border-color:rgba(245,158,11,.4);background:var(--a
 .pvr .bd{flex:1;display:flex;flex-direction:column;gap:3px;font-size:14px;color:#D4D4D8;overflow-wrap:anywhere}.pvr b{font-size:17px;color:var(--t)}.pvr .cs{display:flex;flex-wrap:wrap;gap:6px;margin-top:2px}.pvr .ar{color:var(--t2);font-size:18px}
 .pvo{position:relative;scroll-margin-top:98px}.pvo .cd{border-color:#60A5FA}.pvo>.cd>.top{padding-right:92px;min-height:44px}.pvo .pvx{position:absolute;top:14px;right:14px;z-index:1}
 .pvd:focus-visible,.pvn:focus-visible,.pvs button:focus-visible,.pvr:focus-visible,.fc:focus-visible{outline:3px solid var(--am);outline-offset:-2px}
+#work b{font-size:inherit}#work{flex:0 0 100%;font-size:14px;border-top:1px solid var(--line);padding-top:8px}.wk{font-size:14px}
+.wkb{height:8px;border-radius:999px;background:#27272A;overflow:hidden;margin:6px 0 4px}.wkb i{display:block;height:100%;background:#60A5FA;border-radius:999px;transition:width 1s linear}.wkb.un i{opacity:.35}
+header:has(#work:not([hidden]))~main .pvr,header:has(#work:not([hidden]))~main .pvo{scroll-margin-top:178px}
 @media(max-width:379px){#pvck .lb{display:none}}
 </style>
 </head>
 <body>
-<header><b>준의 장부정리</b><span class="sub" id="sub"></span><span class="pill" id="pill" aria-label="연결 상태"></span></header>
+<header><b>준의 장부정리</b><span class="sub" id="sub"></span><span class="pill" id="pill" aria-label="연결 상태"></span><div id="work" hidden></div></header>
 <main id="app"><p>불러오는 중…</p></main>
 <div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="shT"><div class="sh" id="sh"></div></div>
 <div id="toast" role="status" aria-live="polite"></div>
