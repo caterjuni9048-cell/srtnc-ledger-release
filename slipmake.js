@@ -64,6 +64,15 @@
     for (const w of one.match(/\([^()]*\)|[^\s()]+(?:\([^()]*\)[^\s()]*)?/g) || []) { const l = out[out.length - 1]; if (l !== undefined && fit(l + ' ' + w)) out[out.length - 1] = l + ' ' + w; else out.push(w); }
     return out.length <= max && out.every(fit) && out.join('').replace(/\s/g, '') === one.replace(/\s/g, '') ? out.join('\n') : t;
   }
+  /** 현장명이 한 줄로는 6pt보다 작아지면 두 줄(가장 고르게 나뉘는 빈칸·물결 뒤)로. 엑셀이 한없이 줄이면 4pt대라 못 읽음(설계 25) */
+  const SITE = { min: 6, max: 6.5 };
+  function siteText(t, f) {
+    if (!f || f.wrap || !f.shrink || emW(t) * SITE.min <= f.w - 3.7) return { v: t, t }; const room = f.w - 3.7;
+    let best = null;
+    [...t.matchAll(/ +|~/g)].forEach(m => { const e = m.index + m[0].length, a = t.slice(0, m[0] === '~' ? e : m.index), b = t.slice(e), w = Math.max(emW(a), emW(b)); if (a && b && (!best || w < best.w)) best = { w, t: a + '\n' + b }; });
+    const pt = best && Math.min(SITE.max, Math.floor(room / best.w * 2) / 2);
+    return pt >= 5 ? { v: best.t, t: best.t, two: pt } : { v: t, t };
+  }
   const ymd = s => { const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(str(s)); if (!m) throw new SlipStop('도착 날짜가 없습니다'); return new Date(Date.UTC(+m[1], m[2] - 1, +m[3])); };
   const longDate = s => { const d = ymd(s); return `${d.getUTCMonth() + 1}월 ${d.getUTCDate()}일 ${DOW[d.getUTCDay()]}요일`; };
   const shortDate = s => { const d = ymd(s); return `${d.getUTCMonth() + 1}월 ${d.getUTCDate()}일`; };
@@ -105,6 +114,20 @@
     });
   }
 
+  // ---- 출고번호(설계 27): 건에 적힌 것만 찍음. 업무비서의 '미기재' 같은 글은 번호가 아님 ----
+  /** 차가 여러 대(톤 품목 2줄 이상)면 차례대로 -01, -02 (준 12/25 "나누는 것으로 하라"). 서버 017 ship_truck_no 와 같은 규칙 */
+  const shipNo = (job, item) => {
+    const t = flat(job.ship_no); if (!t || /^(미기재|없음|미정|해당\s*없음|0|[-–—]+)$/.test(t)) return '';
+    const tons = (job.items || []).filter(x => x.unit === '톤'), i = item ? tons.indexOf(item) : -1; if (tons.length < 2 || i < 0) return t;
+    const m = /^(.*-)(\d{1,3})$/.exec(t); return m ? m[1] + str(+m[2] + i).padStart(m[2].length, '0') : `${t}-${str(i + 1).padStart(2, '0')}`;
+  };
+  /** 번호 칸 두 곳(위·아래 벌): 현장명 칸보다 4줄 위의 P열. 높이는 거래일자 글자에서 잰 거리(양식 9종 9.6~9.9pt) */
+  const noFields = lay => [0, 1].map(h => {
+    const site = lay.fields.find(x => x.key === 'site' && x.half === h), date = lay.fields.find(x => x.key === 'date' && x.half === h), g = rowGrid(lay)[h];
+    if (!site || !date || !g) throw new SlipStop('이 양식은 출고번호 칸 자리를 몰라요');
+    return { key: 'no', half: h, cell: 'P' + (cellAt(site.cell)[1] - 4), cx: g.cols.P[1], w: g.cols.P[2], y: [date.y[0] + 6.55], pt: 9, sz: 9, shrink: true, valign: 'center' };
+  });
+
   /** 건 내용 → 칸 이름별 값(엑셀에 쓸 값 v, 보이는 글 t). extra: 같은 장에 담을 톤 아닌 품목들 */
   function values(job, item, lay, extra = []) {
     const miss = [['현장명', job.site_name], ['하차지', job.dest_addr], ['인수자', job.receiver], ['도착 날짜', job.arrive_date]].filter(x => !str(x[1]).trim()).map(x => x[0]);
@@ -128,11 +151,11 @@
     if (wet) warn.push(...noteWarn(job));
     const tail = `포(송장${inv}톤기준)`;   // 수량·합계는 늘 실제 수량. 송장 수량은 비고에 같이 보임(준 12/24)
     return {
-      date: T(longDate(job.arrive_date)), site: T(str(job.site_name)), addr: T(addr), note: T(depot ? '' : NOTE), sdate: T(shortDate(job.arrive_date)),
+      date: T(longDate(job.arrive_date)), site: siteText(str(job.site_name).trim(), lay.fields.find(x => x.key === 'site')), addr: T(addr), note: T(depot ? '' : NOTE), sdate: T(shortDate(job.arrive_date)),
       time: T(job.ship_type === '당착' ? '당일' : str(job.arrive_time)), receiver: T(str(job.receiver)), phone: T(str(job.phone)),
       name: wet ? { v: w.name, t: w.name, shrink: true } : first('name'), spec: wet ? T(w.spec) : first('spec'),
       qty: { v: kg, t: comma(kg) }, bags: wet ? { v: w.rem, t: w.rem, tail: w.rem.replace(/^\d+/, ''), per: 20, shrink: true } : inv ? { v: bags + tail, t: bags + tail, tail, shrink: true } : { v: bags, t: bags + '포' }, total: { v: sum, t: comma(sum) + ' kg' }, _rows: more,
-      _sheet: sheetName(job.site_name, 1, job.dest_addr), _warn: warn,
+      _no: shipNo(job, item), _sheet: sheetName(job.site_name, 1, job.dest_addr), _warn: warn,
     };
   }
 
@@ -193,13 +216,22 @@
     return extra.length && new TextEncoder().encode(full).length > 230 ? make([`외${extra.length}품목`]) : full;
   }
 
+  /** 폴더 별칭이 없을 때 '이름 모르타르/몰탈' → '이름'(설계 25). 노트북 slip_core.guess_short 와 같은 규칙: 말통·괄호 이름은 추측 안 함, DH 는 대호·해브 두 제품이라 '(해브)'만 */
+  const FIXED_SHORT = { 'DH모르타르(해브)': 'DH', 'DH몰탈(해브)': 'DH', 'DH(해브)모르타르': 'DH', 'DH(해브)몰탈': 'DH' }, SPELL = { RHEA: '레아', SHUV: '슈브' };
+  function guessShort(product) {
+    const k = str(product).replace(/\s+/g, ''), u = k.toUpperCase(), own = (o, x) => Object.prototype.hasOwnProperty.call(o, x);
+    if (own(FIXED_SHORT, u)) return FIXED_SHORT[u];
+    const b = k.includes('(') || !/(모르타르|몰탈)$/.test(k) ? '' : k.replace(/(모르타르|몰탈)$/, ''), B = b.toUpperCase();
+    return !b || B === 'DH' ? '' : own(SPELL, B) ? SPELL[B] : b;
+  }
+
   // ---- 내보낸 출고증과 지금 내용 비교(설계 22): 종이에 찍히는 값만 ----
   const flat = v => str(v).replace(/\s+/g, ' ').trim();
-  function paperContent(job, items, keyOf) {
-    return { site: flat(job.site_name), addr: flat(job.dest_addr), date: str(job.arrive_date), time: flat(job.arrive_time), dang: job.ship_type === '당착', who: flat(job.receiver), tel: flat(job.phone), inv: flat(job.invoice_note),
+  function paperContent(job, items, keyOf, whole) {   // whole: 현장명이 곧 번호인 양식(출고번호 칸을 따로 안 씀)
+    return { site: flat(job.site_name), addr: flat(job.dest_addr), date: str(job.arrive_date), time: flat(job.arrive_time), dang: job.ship_type === '당착', who: flat(job.receiver), tel: flat(job.phone), inv: flat(job.invoice_note), no: whole ? '' : shipNo(job, items[0]),
       items: items.map(x => ({ k: str(keyOf(x)), name: flat(x.product), qty: Number(x.qty) || 0, unit: str(x.unit), lid: flat(x.lid_color) })) };
   }
-  const PAPER = [['site', '현장명'], ['addr', '주소'], ['date', '도착'], ['time', '시간'], ['who', '인수자'], ['tel', '전화'], ['inv', '송장 표기']];
+  const PAPER = [['site', '현장명'], ['addr', '주소'], ['date', '도착'], ['time', '시간'], ['who', '인수자'], ['tel', '전화'], ['inv', '송장 표기'], ['no', '출고번호']];
   /** 달라진 것 목록(없으면 빈 목록). a=내보낸 것, b=지금 */
   function diffPaper(a, b) {
     const out = [], day = v => { const m = /^\d{4}-(\d\d)-(\d\d)$/.exec(str(v)); return m ? `${+m[1]}/${+m[2]}` : str(v); }, show = (k, v) => k === 'date' ? day(v) : str(v);
@@ -228,8 +260,9 @@
   /** 한 줄을 글자마다 나눠 돋움 간격으로: draw(글자, x, 가로 배율). wide(글자)=쓰는 글꼴의 폭(1pt) */
   function eachGlyph(i, wide, draw) {
     const w = emW(i.t, i.font) * i.pt; let x = i.al === 'l' ? i.cx : i.al === 'r' ? i.cx - w : i.cx - w / 2;   // cx = 가운데(기본)·왼쪽 끝·오른쪽 끝
-    for (const c of i.t) {
-      const adv = emW(c, i.font) * i.pt, own = wide(c) * i.pt, sx = c.codePointAt(0) > 0x2E7F || !own ? 1 : Math.min(1.13, adv / own);
+    for (const c0 of i.t) {
+      const c = c0 === '~' ? '\u223C' : c0;   // 쓰는 글꼴의 물결은 '-'처럼 생겨 '82~647'이 '82-647'로 읽힘 → 같은 글꼴의 물결 기호로 그림
+      const adv = emW(c0, i.font) * i.pt, own = wide(c) * i.pt, sx = c.codePointAt(0) > 0x2E7F || !own ? 1 : Math.min(1.13, adv / own);
       draw(c, x + (adv - own * sx) / 2, sx); x += adv;
     }
   }
@@ -248,11 +281,16 @@
     }
     const more = vals._rows && vals._rows.length ? rowGrid(lay).flatMap(g => vals._rows.flatMap((r, i) => Object.values(g.cols).map(([k, cx, w]) =>
       ({ key: k + (i + 1), cx, w, y: [g.y - g.pitch * (i + 1)], pt: 9.96, sz: 10, shrink: k === 'name' || k === 'rem', valign: 'center', t: { no: str(i + 2), kg: comma(r.kg), unit: 'kg' }[k] || r[k] })))) : [];
-    for (const f0 of lay.fields.concat(more)) {
+    const nos = vals._no ? noFields(lay).map(f => ({ ...f, t: vals._no })) : [];
+    for (const f0 of lay.fields.concat(more, nos)) {
       const f = vals[f0.key] && vals[f0.key].shrink ? { ...f0, shrink: true } : f0;
       const lines = (f.t === undefined ? vals[f.key].t : f.t).split('\n').filter(x => x !== ''), n = lines.length;
       if (!n) continue;
-      const room = f.w - 3.7;
+      const room = f.w - 3.7, two = vals[f.key] && vals[f.key].two;
+      if (two && f0.t === undefined) {   // 두 줄로 나눈 현장명: 한 줄 자리의 가운데를 기준으로 위아래
+        const y = f.y[0] + (f.pt - two) * 0.43, gap = two * 1.2533;
+        lines.forEach((t, i) => out.push({ t, cx: f.cx, y: y + (0.5 - i) * gap, pt: two, bold: f.bold, key: f.key })); continue;
+      }
       let pt = f.sz >= 10 || f.sz < 9 ? Math.round(f.sz * 0.996 * 100) / 100 : f.sz;
       const w = Math.max(...lines.map(emW));
       if (w * pt > room) {
@@ -314,11 +352,17 @@
   }
   const styleOf = (xml, ref) => { const m = new RegExp(`<c r="${ref}"([^>]*?)/?>`).exec(xml); if (!m) throw new SlipStop('양식에 칸이 없습니다: ' + ref); return +((/\ss="(\d+)"/.exec(m[1]) || [])[1] || 0); };
   /** 칸 서식을 복사해 새 서식을 만듦: 글꼴은 from 칸과 같게, 가운데·셀에 맞춤. 테두리·숫자 모양은 그대로 */
-  function restyle(xml, ref, from, sty) {
+  function restyle(xml, ref, from, sty, two) {   // two: 두 줄 칸의 글자 크기(줄 바꿈 켬)
     const m = /<cellXfs([^>]*)>([\s\S]*?)<\/cellXfs>/.exec(sty.xml), xs = m[2].match(/<xf\b[^>]*\/>|<xf\b[^>]*>[\s\S]*?<\/xf>/g);
-    const font = /\sfontId="\d+"/.exec(xs[styleOf(xml, from)])[0], prot = /<protection[^>]*\/>/.exec(xs[styleOf(xml, ref)]);
+    let font = /\sfontId="\d+"/.exec(xs[styleOf(xml, from)])[0]; const prot = /<protection[^>]*\/>/.exec(xs[styleOf(xml, ref)]);
     const head = /^<xf\b([^>]*?)\/?>/.exec(xs[styleOf(xml, ref)])[1].replace(/\s(fontId|applyFont|applyAlignment)="[^"]*"/g, '');
-    const xf = `<xf${head}${font} applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center" shrinkToFit="1"/>${prot ? prot[0] : ''}</xf>`;
+    if (two) {
+      const fm = /<fonts([^>]*)>([\s\S]*?)<\/fonts>/.exec(sty.xml), fs = fm[2].match(/<font\s*\/>|<font\b[^>]*>[\s\S]*?<\/font>/g), one = fs[+/\d+/.exec(font)[0]].replace(/<sz val="[^"]*"\/>/, `<sz val="${two}"/>`);
+      if (!one.includes(`<sz val="${two}"/>`)) throw new SlipStop('양식의 글꼴 크기를 못 읽었습니다');
+      let n = fs.indexOf(one); if (n < 0) { n = fs.length; fs.push(one); }
+      sty.xml = sty.xml.replace(fm[0], () => `<fonts${fm[1].replace(/count="\d+"/, `count="${fs.length}"`)}>${fs.join('')}</fonts>`); font = ` fontId="${n}"`;
+    }
+    const xf = `<xf${head}${font} applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center" ${two ? 'wrapText' : 'shrinkToFit'}="1"/>${prot ? prot[0] : ''}</xf>`;
     let i = xs.indexOf(xf); if (i < 0) { i = xs.length; xs.push(xf); }
     sty.xml = sty.xml.replace(m[0], () => `<cellXfs${m[1].replace(/count="\d+"/, `count="${xs.length}"`)}>${xs.join('')}</cellXfs>`);
     return xml.replace(new RegExp(`(<c r="${ref}")([^>]*?)(/?>)`), (a, b, c, d) => b + c.replace(/\ss="\d+"/, '') + ` s="${i}"` + d);
@@ -352,10 +396,16 @@
         const fx = v.tail && f.half === 0 ? `L${cellAt(f.cell)[1]}/${v.per || 25}&"${v.tail.replace(/"/g, '""')}"` : v.v === '' && f.half && f.formula ? `${lay.fields.find(y => y.key === f.key && !y.half).cell}&""` : undefined;   // 빈 칸을 보는 아래 벌 수식이 0으로 보이지 않게
         x = setCell(x, f.cell, v.v, fx);
       }
-      if (vals.bags.tail || (vals._rows || []).length) {
+      if (vals.bags.tail || vals.site.two || vals._no || (vals._rows || []).length) {
         const st = get('xl/styles.xml'), sty = { xml: dec(st) };
+        if (vals.site.two) for (const f of lay.fields) if (f.key === 'site') x = restyle(x, f.cell, f.cell, sty, vals.site.two);
         if (vals.bags.tail) for (const f of lay.fields) if (vals[f.key].shrink) x = restyle(x, f.cell, f.cell, sty);
-        if (vals._rows.length) x = writeRows(x, rowGrid(lay), vals._rows, sty);
+        if (vals._no) for (const f of noFields(lay)) {
+          const [c, n] = cellAt(f.cell), up = noFields(lay)[0].cell;
+          if (!x.includes(`<mergeCell ref="${c}${n}:Q${n + 2}"/>`)) throw new SlipStop('양식의 출고번호 칸이 예상과 다릅니다');
+          x = setCell(x, f.cell, vals._no, f.half ? `IF(${up}="","",${up})` : ''); x = restyle(x, f.cell, up, sty);
+        }
+        if ((vals._rows || []).length) x = writeRows(x, rowGrid(lay), vals._rows, sty);
         put(st, sty.xml);
       }
     }
@@ -402,6 +452,6 @@
     }
   }
 
-  const api = { SlipStop, hasSido, fillSido, cleanAddr, regionName, sheetName, breakAddr, longDate, shortDate, values, refineValues, refineFileName, splitTime, siteNoOk, nextNo, fileName, paperContent, diffPaper, revTail, extraRow, invoiceTon, noteTon, rowGrid, place, unzip, zip, setCell, makeXlsx, makePdf, drawPreview, NOTE };
+  const api = { SlipStop, hasSido, fillSido, cleanAddr, regionName, sheetName, breakAddr, longDate, shortDate, values, refineValues, refineFileName, splitTime, siteNoOk, nextNo, fileName, guessShort, shipNo, paperContent, diffPaper, revTail, extraRow, invoiceTon, noteTon, rowGrid, place, unzip, zip, setCell, makeXlsx, makePdf, drawPreview, NOTE };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.SlipMake = api;
 })(typeof window !== 'undefined' ? window : globalThis);
