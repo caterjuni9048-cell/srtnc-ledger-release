@@ -52,7 +52,7 @@ function freshJobs(list) {
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.13.0';
+const APP_VERSION = '0.14.0';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -234,14 +234,14 @@ const CloudAPI = {
     const since = new Date(Date.now() - 14 * 864e5).toISOString().slice(0, 10);
     const before = new Date(Date.now() - 24 * 864e5).toISOString().slice(0, 10);   // 묶음은 상차일 기준이라 더 앞까지(14일 전 도착 건의 상차일은 그보다 앞)
     const [jobs, batches, texts, stage, st, slips, devs, gone] = await Promise.all([
-      sb.from('ship_jobs').select('*, ship_items(*)').is('hidden_at', null).gte('arrive_date', since).order('load_date'),
+      sb.from('ship_jobs').select('*, ship_items(*)').is('hidden_at', null).or(`arrive_date.gte.${since},arrive_date.is.null`).order('load_date'),
       sb.from('ship_batches').select('*').gte('load_date', before),
       sb.from('ship_texts').select('*').gte('created_at', since),
       sb.from('ship_job_stage').select('id, stage'),
       sb.from('ship_settings').select('data'),
       sb.from('ship_slips').select(SLIP_COLS).gte('requested_at', since),
       sb.from('ship_devices').select('id, name, created_at, last_seen, revoked_at').order('created_at'),
-      sb.from('ship_jobs').select('id, company, site_name, dest_addr, arrive_date, hidden_at, ship_items(product, qty, unit, line_no)').eq('hide_reason', '준 삭제').gte('arrive_date', since),
+      sb.from('ship_jobs').select('id, company, site_name, dest_addr, arrive_date, hidden_at, ship_items(product, qty, unit, line_no)').eq('hide_reason', '준 삭제').or(`arrive_date.gte.${since},arrive_date.is.null`),
     ]);
     for (const r of [jobs, batches, texts, stage, st, slips, devs, gone]) if (r.error) throw r.error;
     const mine = await CloudAPI.slipsOfJobs(jobs.data.map(j => j.id)), has = new Set(mine.map(x => x.id));   // 보이는 건의 출고증은 요청한 날과 상관없이(안 읽으면 '요청 전'으로 잘못 보임)
@@ -325,27 +325,112 @@ async function allRows(t, cols) { const out = []; for (let i = 0; ; i += 1000) {
 const API = DEMO ? DemoAPI : CloudAPI;
 
 // ================= 공통 =================
+// ---- 대기 탭: 한 주 날짜 줄 + 펼치는 달력 + 접은 줄(설계 30) ----
+const addDay = (s, n) => { const [y, m, d] = s.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10); };
+const monOf = s => { const [y, m, d] = s.split('-').map(Number); return addDay(s, -((new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7)); };
+const mdOf = s => `${+s.slice(5, 7)}/${+s.slice(8)}`;
+const PV_BACK = 14;   // 읽는 범위(도착일 14일)
+let PV_FAR = DEMO ? 3650 : 24;   // 상차일이 이보다 앞이면 '날짜 없음'에 모음(가짜 자료는 날짜가 오래돼도 보임)
+let PV = null;   // 보는 자리 {by 기준, day 고른 날, wk 그 주 월요일, mo 펼친 달, chk 확인할 건, open 펼친 건, today}
+const pvReset = () => { const t = kstToday(); PV = { by: 'load_date', day: t, wk: monOf(t), mo: null, chk: null, open: null, today: t }; };
+const pvWord = () => PV.by === 'load_date' ? '상차' : '도착';
+const pvDate = j => { const v = String(j[PV.by] || ''); return /^\d{4}-\d\d-\d\d$/.test(v) && v >= addDay(kstToday(), -PV_FAR) ? v : null; };
+const pvVis = () => D.jobs.filter(j => FILTER === '전체' || j.factory === FILTER);
+const pvOn = d => pvVis().filter(j => pvDate(j) === d);
+const pvPick = j => !arrived(j) && (!j.factory || !j.ship_type), pvMiss = j => !arrived(j) && Ship.missing(j).length > 0;
+const PV_CHK = {   // 날짜와 상관없이 모아 보는 건(고른 공장 안에서)
+  fresh: ['신규 승인', l => freshJobs(l)], miss: ['빈 칸', l => l.filter(pvMiss)], pick: ['공장·종류 미정', l => l.filter(pvPick)], none: ['날짜 없음', l => l.filter(j => !pvDate(j))] };
+const pvGo = d => { PV.day = d; PV.wk = monOf(d); PV.mo = null; PV.chk = null; };
+function pvShow(j) { const d = pvDate(j); if (d) pvGo(d); else { PV.chk = 'none'; PV.mo = null; } PV.open = j.id; }
+function pvSync() {   // 그리기 전에 맞춤: 자정 넘김, 펼친 건이 옮겨졌거나 빠짐
+  if (!PV) pvReset();
+  const t = kstToday();
+  if (PV.today !== t && !sheetOpen()) { if (PV.day === PV.today && !PV.chk && !PV.open && !PV.mo) { PV.day = t; PV.wk = monOf(t); } PV.today = t; }
+  if (PV.open != null) {
+    const j = D.jobs.find(x => String(x.id) === String(PV.open));
+    if (!j) { PV.open = null; toast('이 건이 목록에서 빠졌어요.'); }
+    else {
+      if (FILTER !== '전체' && j.factory !== FILTER) FILTER = '전체';   // 펼친 건의 공장을 바꾸면 따라감
+      const d = pvDate(j);
+      if (PV.chk ? !PV_CHK[PV.chk][1](pvVis()).includes(j) : d !== PV.day) { const chk = PV.chk; pvShow(j); if (!chk) toast(d ? `${Ship.md(d)} ${pvWord()}로 옮겼어요.` : `${pvWord()}일이 비어서 '날짜 없음'으로 옮겼어요.`); }
+    }
+  }
+  if (PV.chk && !PV_CHK[PV.chk][1](pvVis()).length) PV.chk = null;
+}
+function pvCell(d, lo) {
+  const l = pvOn(d), t = kstToday(), on = d === PV.day && !PV.chk, w = l.some(j => pvMiss(j) || pvPick(j));
+  return `<button class="pvd${d === t ? ' td' : ''}${on ? ' on' : ''}${PV.mo && d.slice(0, 7) !== PV.mo ? ' out' : ''}" data-a="pvday" data-v="${d}" aria-pressed="${on}" aria-label="${Ship.md(d)}${d === t ? ' 오늘' : ''} ${l.length}건${w ? ' 빈 칸 있음' : ''}" ${d < lo ? 'disabled' : ''}><b>${d.slice(8) === '01' ? mdOf(d) : +d.slice(8)}</b><span class="n${l.length ? '' : ' z'}">${l.length || ''}</span>${w ? '<i></i>' : ''}</button>`;
+}
+function pvCal() {
+  const t = kstToday(), lo = [addDay(t, -PV_BACK), ...pvVis().map(pvDate).filter(Boolean)].sort()[0], cells = [];
+  if (PV.mo) { let d = monOf(PV.mo + '-01'); do { for (let i = 0; i < 7; i++, d = addDay(d, 1)) cells.push(pvCell(d, lo)); } while (d.slice(0, 7) === PV.mo); }
+  else for (let i = 0; i < 7; i++) cells.push(pvCell(addDay(PV.wk, i), lo));
+  const title = PV.mo ? `${+PV.mo.slice(0, 4)}년 ${+PV.mo.slice(5)}월` : `${mdOf(PV.wk)} ~ ${mdOf(addDay(PV.wk, 6))}`;
+  const away = PV.chk || PV.day !== t || (PV.mo ? PV.mo !== t.slice(0, 7) : PV.wk !== monOf(t));
+  return `<div class="pvc" id="pvcal"><div class="pvh"><button class="pvn" data-a="pvmv" data-v="-1" aria-label="이전 ${PV.mo ? '달' : '주'}">◀</button><b id="pvttl">${title}</b><button class="pvn" data-a="pvmv" data-v="1" aria-label="다음 ${PV.mo ? '달' : '주'}">▶</button></div>
+  <div class="pvg">${['월', '화', '수', '목', '금', '토', '일'].map((x, i) => `<span class="w${i === 5 ? ' s' : i === 6 ? ' u' : ''}">${x}</span>`).join('')}${cells.join('')}</div>
+  ${PV.mo && PV.mo + '-01' < lo ? `<div class="lb" style="text-align:center">${mdOf(lo)}보다 앞 날짜는 보이지 않아요</div>` : ''}
+  <div class="pvf"><span class="pvs" role="group" aria-label="날짜 기준">${[['load_date', '상차일'], ['arrive_date', '도착일']].map(([k, l]) => `<button data-a="pvby" data-v="${k}" class="${PV.by === k ? 'on' : ''}" aria-pressed="${PV.by === k}">${l}</button>`).join('')}</span><span style="flex:1"></span>${away ? '<button class="fc" data-a="pvtoday">오늘</button>' : ''}<button class="fc ${PV.mo ? 'on' : ''}" data-a="pvmon" aria-expanded="${!!PV.mo}">${PV.mo ? '달력 접기' : '달력'}</button></div></div>`;
+}
+function slipChip(j) {   // 접은 줄의 출고증 한마디. 자세한 상태는 펼친 카드(slipSummary)
+  const L = ownSlips(j).map(x => slipState(j, x).st), fs = filesOf(j).map(f => f.status), has = (...k) => L.some(x => k.includes(x)), o = outsOf(j).at(-1);
+  if (needRemake(j)) return ['am', '출고증 내용 바뀜'];
+  if (has('실패') || fs.includes('실패')) return ['rd', '출고증 실패'];
+  if (o) return ['ok', `출고증 ${outWord(o) === '보낸' ? '보냄' : '받아 둠'}`];
+  if (has('만들어짐') || fs.includes('저장됨')) return ['ok', '출고증 만들어짐'];
+  if (has(...WAITING) || fs.some(x => ['대기', '저장중'].includes(x))) return ['', '출고증 기다림'];
+  if (!arrived(j) && has('준 결정 필요', '빈 칸 있음', '다시 요청 필요')) return ['am', '출고증 확인 필요'];
+  return ['', '출고증 아직 안 만듦'];
+}
+function putChip(j) {
+  const x = putOf(j), s = x && x.status; if (!s || s === '취소') return null;
+  if (s === '들어감') return x.changed ? ['am', '장부 넣은 뒤 바뀜'] : ['ok', '장부 들어감'];
+  return { '이미 있음': ['ok', '장부에 있음'], 사본만: ['', '장부 시험만'], 대기: ['', '장부 기다림'], 처리중: ['', '장부 넣는 중'], 교체중: ['', '장부 넣는 중'] }[s] || ['am', '장부 확인 필요'];
+}
+function jobRow(j, fresh) {
+  if (String(PV.open) === String(j.id)) return `<div class="pvo"><button class="fc pvx" data-a="pvopen" data-j="${esc(j.id)}" aria-expanded="true">접기 ▴</button>${card(j, fresh)}</div>`;
+  const it = j.items || [], d = (n, v) => `${n} ${v ? Ship.md(v) : '미정'}`, L = d('상차', j.load_date), A = `${d('도착', j.arrive_date)} ${esc(j.arrive_time || '')}`.trim();
+  const when = PV.chk ? `${L} → ${A}` : PV.by === 'load_date' ? A : `${L}${j.arrive_time ? ' · ' + esc(j.arrive_time) : ''}`;
+  const chips = [pvMiss(j) ? ['am', `빈 칸 ${Ship.missing(j).length}`] : null, draftOf(j.id) ? ['am', '저장 안 한 수정'] : null, slipChip(j), putChip(j)].filter(Boolean);
+  return `<button class="pvr${fresh ? ' fresh' : ''}" data-a="pvopen" data-j="${esc(j.id)}" aria-expanded="false"><span class="bd"><b>${esc(jobName(j))}</b><span>${it.length ? esc(qtyName(it[0])) + (it.length > 1 ? ` 외 ${it.length - 1}` : '') : '품목 없음'}</span><span class="lb">${esc(j.factory || '공장 미정')}${j.ship_type ? ' · ' + esc(j.ship_type) : ''} · ${when}</span><span class="cs">${chips.map(([c, t]) => `<span class="chip ${c}">${esc(t)}</span>`).join('')}</span></span><span class="ar" aria-hidden="true">▾</span></button>`;
+}
+function pvList() {
+  const vis = pvVis(), fr = new Set(freshJobs(vis).map(j => j.id)), rows = l => l.map(j => jobRow(j, fr.has(j.id))).join('');
+  if (PV.chk) { const l = PV_CHK[PV.chk][1](vis), f = PV.chk === 'fresh', key = j => pvDate(j) || '';
+    return `<div class="pvt" id="pvlt"><span>${PV_CHK[PV.chk][0]} ${l.length}건</span>${f ? '<button class="fc" data-a="freshx">신규 표시 지우기</button>' : '<span class="lb">날짜와 상관없이 모두</span>'}</div>${rows(f ? l : l.slice().sort((a, b) => key(a).localeCompare(key(b))))}`; }
+  const key = j => `${j.factory || ''}|${j.ship_type || ''}`, l = pvOn(PV.day).sort((a, b) => key(a).localeCompare(key(b), 'ko')), t = kstToday();
+  let h = `<div class="pvt" id="pvlt"><span>${Ship.md(PV.day)}${PV.day === t ? ' 오늘' : ''} ${pvWord()} · ${l.length}건</span></div>`;
+  if (l.length) return h + rows(l);
+  const ds = [...new Set(vis.map(pvDate).filter(Boolean))].sort(), n = ds.find(d => d > PV.day) || ds.filter(d => d < PV.day).pop();
+  h += `<div class="cd" id="pvnone"><div>${PV.day === t ? '오늘' : '이날'} ${pvWord()} 건이 없어요.</div>${n ? `<button class="bt" data-a="pvday" data-v="${n}">${n > PV.day ? '다음' : '앞'} ${pvWord()} ${Ship.md(n)} ${pvOn(n).length}건 보기</button>` : ''}${vis.length ? '' : '<div class="lb">업무비서에서 승인한 출고 업무가 있으면 [새 건 가져오기]를 눌러 주세요.</div>'}</div>`;
+  return h;
+}
+function pvAct(a, b) {
+  const v = b.dataset.v;
+  if (a === 'pvday') { pvGo(v); PV.open = null; }
+  if (a === 'pvmv') { if (PV.mo) { const [y, m] = PV.mo.split('-').map(Number); PV.mo = new Date(Date.UTC(y, m - 1 + +v, 1)).toISOString().slice(0, 7); } else PV.wk = addDay(PV.wk, 7 * v); }
+  if (a === 'pvtoday') { const mo = PV.mo, by = PV.by; pvReset(); PV.by = by; if (mo) PV.mo = PV.today.slice(0, 7); }
+  if (a === 'pvmon') PV.mo = PV.mo ? null : (PV.day >= PV.wk && PV.day <= addDay(PV.wk, 6) ? PV.day : PV.wk).slice(0, 7);
+  if (a === 'pvby' && PV.by !== v) { PV.by = v; const j = !PV.chk && PV.open != null && D.jobs.find(x => String(x.id) === String(PV.open)), mo = PV.mo; if (j) { pvShow(j); PV.mo = mo && PV.day.slice(0, 7); } }
+  if (a === 'pvchk') { PV.chk = PV.chk === v ? null : v; PV.open = null; }
+  if (a === 'pvopen') PV.open = String(PV.open) === b.dataset.j ? null : b.dataset.j;
+  render();
+  const k = a === 'pvopen' ? 'j' : 'v', el = [...document.querySelectorAll(`#app [data-a=${a}]`)].find(x => x.dataset[k] === b.dataset[k]); if (!el) return;
+  el.focus({ preventScroll: true });   // 다시 그려도 누른 자리 그대로(키보드)
+  if (a === 'pvopen' && el.scrollIntoView) { const box = PV.open != null ? el.closest('.pvo') : el, y = box.getBoundingClientRect().top; if (y < 70 || (PV.open != null && y > window.innerHeight * .45)) box.scrollIntoView({ block: 'start' }); }
+}
 function renderPending() {
-  const groups = {};
   const facs = [...new Set([...Object.keys(Ship.CFG.FACTORY || {}), ...D.jobs.map(j => j.factory).filter(Boolean)])];
   if (FILTER !== '전체' && !facs.includes(FILTER)) FILTER = '전체';
-  const shown = D.jobs.filter(j => FILTER === '전체' || j.factory === FILTER);
-  const fr = freshJobs(shown), frIds = new Set(fr.map(j => j.id));
-  shown.forEach(j => { if (frIds.has(j.id)) return; const k = j.batch_id || 'none'; (groups[k] = groups[k] || []).push(j); });
-  let h = `<div class="cd">${DEMO ? '' : `<div class="lb">업무비서 서버 · 최근 14일 출고 <span class="mono">${D.jobs.length}</span>건</div>`}${importBox()}</div>`;
-  h += `<div class="chips" role="group" aria-label="공장 고르기">${['전체', ...facs].map(f => `<button class="fc ${FILTER === f ? 'on' : ''}" data-a="filter" data-v="${esc(f)}" aria-pressed="${FILTER === f}">${esc(f === '전체' ? '전체' : facName(f))}</button>`).join('')}<span class="lb" style="margin-left:auto">대기 <b class="mono" id="fcount">${pendingOf(shown).length}</b>건</span></div>`;
-  if (D.jobs.length) h += formBar();
-  h += `<div id="nmline">${nameLine()}</div>`;
-  if (fr.length) { h += `<div class="grp freshh" id="freshgrp"><span style="flex:1">새로 승인된 출고 <b class="mono">${fr.length}</b>건</span><button class="bt sm" data-a="freshx">신규 표시 지우기</button></div>`; fr.forEach(j => h += card(j, true)); }
-  if (!shown.length) h += `<div class="cd">처리할 출고 건이 없어요. 업무비서에서 승인한 출고 업무가 있으면 [업무비서에서 가져오기]를 눌러 주세요.</div>`;
-  Object.keys(groups).sort((a, b) => a === 'none' ? -1 : b === 'none' ? 1 : (D.batches[a]?.load_date || '').localeCompare(D.batches[b]?.load_date || '')).forEach(k => {
-    const g = groups[k];
-    if (k === 'none') h += `<div class="warn">종류(당착·야상·월도착)·공장·상차일을 고를 건 ${g.length}개 — 묶음에 아직 안 들어갔어요</div>`;
-    else if (!D.batches[k]) h += `<div class="grp">상차 묶음 확인 중 · ${g.length}건</div>`;
-    else { const B = D.batches[k]; h += `<div class="grp">${Ship.md(B.load_date)} 상차 · ${esc(facName(B.factory))} · ${B.ship_type}${B.seq > 1 ? ' 추가' : ''} ${g.length}건</div>`; }
-    g.forEach(j => h += card(j));
-  });
-  return h;
+  pvSync();
+  const vis = pvVis(), bad = IMPORT_RES && !IMPORT_RES.ok && !IMPORTING, line = `<div class="lb" id="impline"${bad ? '' : ' style="text-align:center"'}>${impLine()}</div>`;
+  const ck = Object.entries(PV_CHK).map(([k, [n, f]]) => [k, n, f(vis).length]).filter(x => x[2]);
+  return `<div class="chips" role="group" aria-label="공장 고르기">${['전체', ...facs].map(f => `<button class="fc ${FILTER === f ? 'on' : ''}" data-a="filter" data-v="${esc(f)}" aria-pressed="${FILTER === f}">${esc(f)}</button>`).join('')}<button class="fc" style="margin-left:auto" data-a="import" ${IMPORTING ? 'disabled' : ''}>${IMPORTING ? '가져오는 중…' : '새 건 가져오기'}</button></div>
+  ${bad ? line : ''}${D.jobs.length ? formBar() : ''}
+  ${pvCal()}
+  ${ck.length ? `<div class="chips" id="pvck" role="group" aria-label="확인할 건"><span class="lb">확인할 건</span>${ck.map(([k, n, c]) => `<button class="fc ck ${k === 'fresh' ? 'nw' : ''} ${PV.chk === k ? 'on' : ''}" data-a="pvchk" data-v="${k}" aria-pressed="${PV.chk === k}">${n} ${c}</button>`).join('')}</div>` : ''}
+  ${pvList()}
+  <div id="nmline">${nameLine()}</div>${bad ? '' : line}`;   // 정식명 줄은 길어질 수 있어 목록 아래(달력·목록을 밀지 않게)
 }
 function runImport(auto) {
   if (IMPORTING) { if (auto) AGAIN = true; return IMPORTING; }
@@ -364,7 +449,7 @@ function runImport(auto) {
     }
     IMPORTING = null;
     await refresh();
-    if (!auto && ok) { markSeen(); render(); }
+    if (!auto && ok) { markSeen(); render(); if (!IMPORT_RES.n && TAB === 'pending') toast('업무비서에 새 건이 없어요.'); }
     if (AGAIN) { AGAIN = false; setTimeout(autoImport, 0); }
   })();
   return IMPORTING;
@@ -372,13 +457,17 @@ function runImport(auto) {
 function newBar(n) {
   return `<div class="good newbar" role="status" id="newbar"><span style="flex:1">업무비서에서 새로 승인된 출고 <b class="mono">${n}</b>건이 들어왔어요</span><button class="bt bp sm" data-a="newgo">대기에서 보기</button><button class="bt sm" data-a="newx">닫기</button></div>`;
 }
-function importBox() {
+function impLine() {
   const last = lastImport(), res = IMPORT_RES;
   const line = IMPORTING ? '가져오는 중…' : res && !res.ok ? `<span style="color:var(--rd)">가져오기 실패: ${esc(res.err)}</span>`
     : res ? (res.n ? `새 출고 <b class="mono">${res.n}</b>건을 가져왔어요.` : '새 건이 없어요.') : '';
+  return `${line}${last ? `${line ? ' · ' : ''}마지막 가져오기 <span class="mono">${tm(last)}</span> (이 기기)` : ''}`;
+}
+function importBox() {
+  const res = IMPORT_RES;
   return `<div class="chips"><button class="bt bp sm" data-a="import" ${IMPORTING ? 'disabled' : ''}>${IMPORTING ? '가져오는 중…' : '업무비서에서 새 건 가져오기'}</button>
-  ${res && res.ok && res.n ? '<button class="bt sm" data-a="tab" data-v="pending">대기에서 보기</button>' : ''}</div>
-  <div class="lb" id="impline">${line}${last ? `${line ? ' · ' : ''}마지막 가져오기 <span class="mono">${tm(last)}</span> (이 기기)` : ''}</div>`;
+  ${res && res.ok && res.n ? '<button class="bt sm" data-a="newgo">대기에서 보기</button>' : ''}</div>
+  <div class="lb" id="impline">${impLine()}</div>`;
 }
 const facName = f => (Ship.CFG.FACTORY && Ship.CFG.FACTORY[f] && Ship.CFG.FACTORY[f].name) || f;
 // 전에 ④ 입차 안내까지 끝낸 건(서버 기록)만 끝난 것으로 봄. 문자 버튼은 0.6.6에서 없앰(docs/15)
@@ -394,7 +483,7 @@ function pill() {
   const lp = { on: ['dg', '노트북 연결됨'], off: ['da', '노트북 꺼짐'], unknown: ['dx', '노트북 확인 불가'] }[laptop()];
   return `<span class="${sv[0]}">● ${sv[1]}</span><span class="${lp[0]}" id="lpstate">● ${lp[1]}</span><span class="dx">● 드라이브 준비 중</span>`;
 }
-function go(t) { if (!TAB_OK(t)) return; TAB = t; if (t === 'pending') markSeen(); try { history.replaceState(null, '', '#' + t); } catch (e) {} REJ = null; render(); try { window.scrollTo(0, 0); } catch (e) {} }
+function go(t, show) { if (!TAB_OK(t)) return; TAB = t; if (t === 'pending') { markSeen(); pvReset(); if (show) show(); } try { history.replaceState(null, '', '#' + t); } catch (e) {} REJ = null; render(); try { window.scrollTo(0, 0); } catch (e) {} }
 function toast(text, backId) {
   const el = $('toast'); el.innerHTML = `<span style="flex:1">${esc(text)}</span>${backId ? `<button class="bt sm" data-a="jback" data-j="${esc(backId)}">되살리기</button>` : ''}`;
   el.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(hideToast, 5000);
@@ -866,6 +955,7 @@ function card(j, fresh) {
   return `<section class="cd${fresh ? ' fresh' : ''}" ${fresh ? 'data-fresh="1"' : ''}>
   <div class="top">${fresh ? '<span class="chip nw">신규 승인</span>' : ''}<b>${esc(j.company || '회사 미정')} · ${esc(j.site_name || (j.dest_addr || '하차지 미정').split(' ').slice(0, 2).join(' '))}</b>${nmark('업체', j.company)}</div>
   ${s === '신규' ? factoryPick(j) : `<div class="row"><span>공장</span><span>${esc(j.factory ? Ship.factoryLabel(j.factory) : '미정')}</span></div>`}
+  <div class="row"><span>상차</span><span>${j.load_date ? Ship.md(j.load_date) : '날짜 미정'}${j.ship_type ? ' · ' + esc(j.ship_type) : ''}${(D.batches[j.batch_id] || {}).seq > 1 ? ' · 추가' : ''}</span></div>
   <div class="row"><span>도착</span><span>${j.arrive_date ? Ship.md(j.arrive_date) : '날짜 미정'} ${esc(j.arrive_time || (j.ship_type === '당착' ? '당착' : ''))}</span></div>
   <div class="row"><span>하차지</span><span>${esc(j.dest_addr || '미정')}${noDong ? ` <button class="bt sm" data-a="dong" data-j="${esc(j.id)}">동 찾기</button>` : ''}</span></div>
   ${j.receiver ? `<div class="row"><span>인수자</span><span>${esc(j.receiver)} ${esc(j.phone || '')}</span></div>` : ''}
@@ -1508,17 +1598,18 @@ document.addEventListener('click', async e => {
   if (a === 'tab') { go(b.dataset.v); return; }
   if (a === 'pickfac') { const j = job(b.dataset.j); if (!j || j.factory === b.dataset.v) return; await act(() => API.saveJob(j, { factory: b.dataset.v })); if (!msg) toast(`${Ship.factoryLabel(b.dataset.v)}으로 정했어요.`); return; }
   if (a === 'dong') { const j = job(b.dataset.j); if (j) await openDong(j); else await lost(); return; }
-  if (a === 'filter') { FILTER = b.dataset.v; render(); return; }
+  if (a === 'filter') { FILTER = b.dataset.v; PV.open = null; render(); return; }
+  if (a.startsWith('pv')) { pvAct(a, b); return; }
   if (a === 'tree') { TREE = !TREE; render(); return; }
   if (a === 'dtog') { if (b.dataset.v === 'laptop') DEMO_LAPTOP = !DEMO_LAPTOP; if (b.dataset.v === 'schema') DEMO_SCHEMA = !DEMO_SCHEMA; if (b.dataset.v === 'reject') { DEMO_REJECT = !DEMO_REJECT; REJ = null; } render(); return; }
   if (a === 'rej') { REJ = { id: b.dataset.j, reason: null }; render(); return; }
   if (a === 'rejr') { if (REJ) REJ.reason = b.dataset.v; render(); return; }
   if (a === 'rejc') { REJ = null; render(); return; }
   if (a === 'rejok') { if (!REJ || !REJ.reason) return; const r = REJ.reason; REJ = null; render(); toast(`시험: '${r}' 사유로 거절했어요. 저장은 안 돼요.`); return; }
-  if (a === 'gojob') { go('pending'); const el = document.querySelector(`[data-a=edit][data-j="${b.dataset.j}"]`); if (el && el.scrollIntoView) el.closest('section').scrollIntoView({ block: 'start' }); return; }
+  if (a === 'gojob') { const j = job(b.dataset.j); FILTER = '전체'; go('pending', () => { if (j) pvShow(j); }); const el = document.querySelector('.pvo'); if (el && el.scrollIntoView) el.scrollIntoView({ block: 'start' }); return; }
   if (a === 'reset') { S = SEED(); demoSave(); DEMO_LAPTOP = DEMO_SCHEMA = DEMO_REJECT = false; REJ = null; clearTimeout(sigTimer); DEFER = AGAIN = false; setSeen(new Date().toISOString()); try { localStorage.removeItem(FRESH_KEY); } catch (e) {} await refresh(); return; }
   if (a === 'import') { await runImport(false); return; }
-  if (a === 'newgo') { FILTER = '전체'; go('pending'); return; }
+  if (a === 'newgo') { FILTER = '전체'; go('pending', () => { PV.chk = 'fresh'; }); return; }
   if (a === 'freshx') { try { localStorage.setItem(FRESH_KEY, '{}'); } catch (e) {} render(); return; }
   if (a === 'reload') { location.reload(); return; }
   if (a === 'install') { const ev = INSTALL_EVT; if (!ev) return; INSTALL_EVT = null; try { await ev.prompt(); const r = await ev.userChoice; INSTALL_MSG = r && r.outcome === 'accepted' ? '설치했어요. 홈 화면의 장부정리 아이콘으로 여세요.' : '설치를 취소했어요. Chrome 메뉴 ⋮ → 홈 화면에 추가로도 설치할 수 있어요.'; } catch (err) { INSTALL_MSG = 'Chrome 메뉴 ⋮ → 홈 화면에 추가(또는 앱 설치)를 눌러 주세요'; } render(); return; }
