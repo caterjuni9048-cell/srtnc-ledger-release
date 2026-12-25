@@ -52,7 +52,7 @@ function freshJobs(list) {
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.14.0';
+const APP_VERSION = '0.15.0';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -121,6 +121,9 @@ function demoLoad() {
   D.texts = S.texts || []; D.stage = S.stage || {};
 }
 let OUT_T = 0, DEMO_FORMS = [];   // 시험 모드 양식 묶음(저장 안 함)
+const demoPutView = id => { const t = (r, a, n) => ({ r, new: n || 0, t: a }), H = t(8, ['월', '일', '품목', '단위', '수량', '납품장소', '송장번호', '비고']);
+  const p = (sheet, title, file, r) => ({ sheet, title, file, cols: [['A', 25], ['B', 25], ['C', 110], ['D', 30], ['E', 60], ['F', 190], ['G', 70], ['I', 90]], merge: [[r, 6, r + 1, 6]], rows: [H, t(r - 2, ['12', '22', '제품A 모르타르', 'kg', '24,000', '경기 예시시 예시로 1', '예시-1', '']), t(r - 1, ['12', '23', '제품B 모르타르', 'kg', '18,000', '경기 예시시 예시로 2', '예시-2', '']), t(r, ['12', '25', '제품A 모르타르', 'kg', '25,500', '경기 예시시 예시로 3', '예시-3', '송장 27톤'], 1), t(r + 1, ['', '', '제품A 프라이머', 'kg', '60', '', '', ''], 1), { ...t(r + 2, ['합계', '', '', '', '67,560', '', '', '']), bg: ['fff2cc', '', '', '', 'fff2cc'] }] });
+  return { at: new Date().toISOString(), view: { 월별: p('202612', '', 0, 41), 총출고: p('총출고내용', '', 1, 555), 현장: p('제품A_예시', '예시 현장', 1, 20) }, files: [{ name: '1. 가짜 월별.xlsx', size: 1, here: true }, { name: '3. 가짜 총출고.xlsx', size: 1, here: true }] }; };
 const DemoAPI = {
   async load() { Ship.setConfig(S.settings || DEMO_CFG); demoLoad(); D.slips = (S.slips || []).map(x => ({ ...x })); D.devices = S.devices || []; await loadOuts(D.jobs.concat(D.removed).map(j => j.id)); await loadPuts(); },
   async saveSettings(x) { S.settings = x; demoSave(); await DemoAPI.recheck(); },
@@ -154,6 +157,8 @@ const DemoAPI = {
     S.puts = S.puts.filter(y => y !== x).concat({ job_id: id, status: '대기', reasons: [], look: [], same_ok: (same || []).filter(t => x && x.look.includes(t)), result: null, mode: null, changed: false, cancel_requested: false, requested_at: at, updated_at: at }); demoSave(); return '대기';
   },
   async putCancel(id) { const x = (S.puts || []).find(y => y.job_id === id); if (x && x.status === '처리중') x.cancel_requested = true; else if (x && ['대기', '확인 필요', '실패'].includes(x.status)) x.status = '취소'; demoSave(); return x && x.status; },
+  async putView(id) { if (window.__demoPutsFail) throw new Error('시험: 미리보기 실패'); return window.__demoPutView === undefined ? demoPutView(id) : window.__demoPutView; },   // 시험용 손잡이: window.__demoPutView
+  async putFile(id, i) { return window.__demoPutFile || { name: ['1. 가짜 월별.xlsx', '3. 가짜 총출고.xlsx'][i], data: btoa('PK 시험'.replace(/[^\x00-\x7f]/g, '')) }; },
   async putMark(id) { const x = (S.puts || []).find(y => y.job_id === id); if (x) x.status = '이미 있음'; demoSave(); },
   async slipsOfJobs(ids) { return (S.slips || []).filter(x => ids.includes(x.job_id)).map(x => ({ ...x })); },
   async saveJob(job, patch, items) {
@@ -276,6 +281,8 @@ const CloudAPI = {
   async puts() { return (await CloudAPI.rpc('ledger_put_states', {})) || []; },
   async putAsk(id, same) { return CloudAPI.rpc('ledger_put_request', { p_job: id, p_same_ok: same || [] }); },
   async putCancel(id) { return CloudAPI.rpc('ledger_put_cancel', { p_job: id }); },
+  async putView(id) { return CloudAPI.rpc('ledger_put_view', { p_job: id }); },
+  async putFile(id, i) { return CloudAPI.rpc('ledger_put_file', { p_job: id, p_i: i }); },
   async putMark(id) { return CloudAPI.rpc('ledger_put_mark', { p_job: id }); },
   async outAdd(o) { return CloudAPI.rpc('ship_slip_out_add', { p_job: o.job_id, p_key: o.item_key, p_rev: o.rev, p_how: o.how, p_name: o.file_name, p_content: o.content }); },
   async freshSettings() { const { data, error } = await sb.from('ship_settings').select('data'); if (error) throw error; SETTINGS = (data && data[0] && data[0].data) || {}; },
@@ -982,6 +989,7 @@ setInterval(pollPuts, 30e3);
 const putOf = j => D.puts.find(x => x.job_id === j.id);
 const putCfg = () => Ship.CFG.LEDGER || {};
 const putOn = j => ['시험', '실제'].includes(putCfg().mode) && (putCfg().companies || []).includes(String(j.company || '').trim());
+const viewBtn = (j, x) => x.result && x.result.view ? putBtn(j, 'lview', '장부 미리보기 · 엑셀', 'sm') : '';   // 0.15.0 전에 넣은 건은 자료가 없어 안 보임
 const putBtn = (j, a, t, c = '') => `<button class="bt ${c}" data-a="${a}" data-j="${esc(j.id)}">${t}</button>`;
 function putBox(j) {
   const x = putOf(j), s = x && x.status; if (!(j.items || []).length || (!putOn(j) && !['들어감', '이미 있음'].includes(s))) return '';
@@ -991,11 +999,55 @@ function putBox(j) {
   if (s === '대기') return wrap(`<div class="lb">장부에 넣기 기다리는 중 · ${laptop() === 'off' ? '노트북이 켜지면 넣어요' : '노트북이 5분마다 확인해서 넣어요'}</div>${(x.reasons || []).map(t => `<div class="lb">${esc(t)}</div>`).join('')}` + putBtn(j, 'lputx', '넣기 취소', 'sm br'));
   if (s === '처리중' || s === '교체중') return wrap(`<div class="lb">${x.cancel_requested ? '취소하는 중' : '노트북이 장부에 넣는 중'}</div>` + (s === '처리중' && !x.cancel_requested ? putBtn(j, 'lputx', '넣기 취소', 'sm br') : ''));
   if (s === '들어감') { const r = x.result || {}, w = Object.values(r.rows || {}).map(v => `${v[0]} ${v[1]}행`).join(', ');
-    return wrap(`<div class="lb putok">장부에 넣음${r.no ? ` · ${esc(r.no)}` : ''} · ${tm(x.updated_at)}</div>${w ? `<div class="lb">${esc(w)}</div>` : ''}${x.changed ? '<div class="warn putch">장부에 넣은 뒤 이 건의 내용이 바뀌었어요. 장부는 저절로 안 바뀌니 직접 고쳐 주세요.</div>' : ''}`); }
+    return wrap(`<div class="lb putok">장부에 넣음${r.no ? ` · ${esc(r.no)}` : ''} · ${tm(x.updated_at)}</div>${w ? `<div class="lb">${esc(w)}</div>` : ''}${x.changed ? '<div class="warn putch">장부에 넣은 뒤 이 건의 내용이 바뀌었어요. 장부는 저절로 안 바뀌니 직접 고쳐 주세요.</div>' : ''}` + viewBtn(j, x)); }
   if (s === '이미 있음') return wrap('<div class="lb putok">장부에 이미 적혀 있음(준 확인)</div>' + (on ? putBtn(j, 'lput', '그래도 넣기', 'sm') : ''));
-  if (s === '사본만') return wrap(`<div class="lb putok">시험: 사본에만 넣었어요(원본 장부는 그대로)${x.result && x.result.no ? ` · ${esc(x.result.no)}` : ''}</div>` + putBtn(j, 'lput', test ? '다시 시험' : '장부에 넣기', test ? 'sm' : ''));
+  if (s === '사본만') return wrap(`<div class="lb putok">시험: 사본에만 넣었어요(원본 장부는 그대로)${x.result && x.result.no ? ` · ${esc(x.result.no)}` : ''}</div>` + viewBtn(j, x) + putBtn(j, 'lput', test ? '다시 시험' : '장부에 넣기', test ? 'sm' : ''));
   if (s === '확인 필요' && (x.look || []).length) return wrap(`<div class="warn putlook">장부에 비슷한 줄이 이미 있어서 멈췄어요.${x.look.map(t => `<div>· ${esc(t)}</div>`).join('')}</div>` + `<div class="btns">${putBtn(j, 'lputm', '이미 적은 줄이에요')}${putBtn(j, 'lputo', '다른 건이에요, 넣기')}</div>`);
   return wrap(`<div class="lb">${s === '실패' ? '장부에 못 넣었어요' : '넣기 전에 확인이 필요해요'} · 장부는 그대로예요</div>${why}` + putBtn(j, 'lput', '다시 넣기'));
+}
+// ---- 장부 미리보기·엑셀(설계 32): 노트북이 넣은 직후 엑셀 화면에서 읽어 올린 글자를 그대로 그림 ----
+let LV = null, LV_N = 0;
+const LV_NAME = { 월별: '월별 출고내역', 총출고: '총 출고내역', 현장: '현장 시트' };
+function putTable(p) {   // {sheet, title, cols:[[열, 너비]], rows:[{r, new, t, bg}], merge:[[r1,c1,r2,c2]]}
+  const cs = p.cols.map(c => c[0].charCodeAt(0) - 64), rs = p.rows.map(x => x.r), skip = new Set(), span = {};
+  for (const [r1, c1, r2, c2] of p.merge || []) {   // 보이는 줄·열만 세어 합침
+    const R = rs.filter(r => r >= r1 && r <= r2), C = cs.filter(c => c >= c1 && c <= c2); if (!R.length || !C.length) continue;
+    R.forEach(r => C.forEach(c => skip.add(r + ',' + c))); skip.delete(R[0] + ',' + C[0]); span[R[0] + ',' + C[0]] = ` rowspan="${R.length}" colspan="${C.length}"`;
+  }
+  const num = t => /^[-(]?[\d,.]+\)?$/.test(t), hex = b => /^[0-9a-f]{6}$/.test(b || '') ? ` style="background:#${b}"` : '';
+  const line = (x, i) => { const g = i > 1 && x.r > rs[i - 1] + 1; return `<tr class="${i ? x.new ? 'lvnew' : '' : 'lvhd'}${g ? ' lvgap' : ''}"><th>${x.r}</th>${cs.map((c, k) => { const id = x.r + ',' + c, t = x.t[k] || ''; return skip.has(id) ? '' : `<td${span[id] || ''}${num(t) ? ' class="n"' : ''}${x.new && i ? '' : hex((x.bg || [])[k])}>${esc(t)}</td>`; }).join('')}</tr>`; };
+  return `<div class="lvbox" tabindex="0"><table class="lvt"><colgroup><col style="width:34px">${p.cols.map(c => `<col style="width:${Math.min(320, Math.max(28, Math.round(c[1] * 1.33)))}px">`).join('')}</colgroup><tbody>${p.rows.map(line).join('')}</tbody></table></div>`;
+}
+const lvFile = (name, at) => { const d = new Date(at), z = n => String(n).padStart(2, '0'); return name.replace(/\.xlsx$/, '') + `_넣은직후_${z(d.getMonth() + 1)}${z(d.getDate())}_${z(d.getHours())}${z(d.getMinutes())}.xlsx`; };
+function drawPutView(body) {
+  const j = LV.j, x = putOf(j) || {}, r = x.result || {};
+  $('sh').innerHTML = `<h2 id="shT" style="margin:0;font-size:19px">장부 미리보기</h2>
+  <div class="lb">${esc(jobName(j))}${r.no ? ` · ${esc(r.no)}` : ''} · ${x.status === '사본만' ? '시험: 사본에만 넣음' : '장부에 넣음'}</div>
+  ${body}
+  <div class="btns"><button class="bt" data-a="close">닫기</button></div><div class="lb" id="shMsg" role="status"></div>`;
+  $('sheet').classList.add('on');
+}
+async function openPutView(j) {
+  const n = ++LV_N, x = putOf(j); cur = { putview: j }; LV = { n, j }; drawPutView('<div class="lb" id="lvwait">불러오는 중…</div>');
+  const mine = () => LV && LV.n === n && cur && cur.putview === j;
+  try {
+    const v = await API.putView(j.id); if (!mine()) return;
+    if (!v) { drawPutView('<div class="warn" id="lverr">노트북이 아직 올리는 중이에요. 5분쯤 뒤에 다시 눌러 주세요. 장부에는 이미 들어갔어요.</div>'); return; }
+    LV.files = v.files || []; LV.at = (x && x.updated_at) || v.at;
+    drawPutView(`<div class="lb">노란 줄이 이번에 넣은 줄이에요. 넣은 직후의 모습이라, 그 뒤에 장부를 고쳤으면 지금 장부와 다를 수 있어요. 표는 옆으로 밀어서 보세요.</div>
+    ${Object.entries(v.view || {}).map(([k, p]) => `<div class="lvh"><b>${esc(LV_NAME[k] || k)}</b> <span class="lb">${esc(p.sheet)}${p.title && k === '현장' ? ` · ${esc(p.title)}` : ''}</span></div>${putTable(p)}`).join('')}
+    ${LV.files.map((f, i) => f.here ? `<button class="bt" data-a="lvget" data-v="${i}">엑셀 받기 · ${esc(f.name.replace(/\.xlsx$/, ''))}</button>` : `<div class="lb lvold">${esc(f.name)}: 앱 보관 기간이 지났어요. 노트북의 _장부입력\\보냄 폴더에 있어요.</div>`).join('')}
+    ${isPhone() ? '<div class="lb">받은 엑셀은 폰의 파일 앱(다운로드)에 있어요. 카톡으로 보내려면 거기서 공유하세요.</div>' : ''}`);
+  } catch (e) { if (mine()) drawPutView(`<div class="warn" id="lverr">미리보기를 못 불러왔어요 · ${esc((e && e.message) || e)}</div>`); }
+}
+async function getPutFile(b) {
+  const me = LV, i = +b.dataset.v, say = t => { if (LV === me && $('shMsg')) $('shMsg').textContent = t; }; if (!me || !me.files || !me.files[i]) return;
+  b.disabled = true; say('엑셀을 받는 중…');
+  try {
+    const r = await API.putFile(me.j.id, i); if (!r || !r.data) { say('앱 보관 기간이 지났어요. 노트북의 _장부입력\\보냄 폴더에 있어요.'); return; }
+    const raw = unb64(r.data); if (r.sha && window.crypto && crypto.subtle && [...new Uint8Array(await crypto.subtle.digest('SHA-256', raw))].map(c => c.toString(16).padStart(2, '0')).join('') !== r.sha) { say('엑셀이 받는 중에 깨졌어요. 다시 눌러 주세요.'); return; }
+    const name = lvFile(r.name, me.at); saveFile(new File([raw], name, { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })); say(`받았어요: ${name}`);
+  } catch (e) { say('엑셀을 못 받았어요 · ' + ((e && e.message) || e)); } finally { b.disabled = false; }
 }
 const jobName = j => `${j.company || '회사 미정'} · ${j.site_name || (j.dest_addr || '하차지 미정').split(' ').slice(0, 2).join(' ')}`;
 const jobItems = j => (j.items || []).map(x => `${x.product} ${x.qty}${x.unit}`).join(', ') || '품목 없음';
@@ -1388,9 +1440,10 @@ async function svCopy() {
   try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': SV.png })]); $('shMsg').textContent = '출고증 그림을 복사했어요. 카톡 대화창에서 Ctrl+V 하세요.'; await svRecord('그림 복사', SV.png); }
   catch (e) { $('shMsg').textContent = '그림을 복사하지 못했어요. [다운로드 PDF]로 받아 카톡에 끌어다 놓으세요.'; }
 }
+function saveFile(f) { const u = URL.createObjectURL(f), a = document.createElement('a'); a.href = u; a.download = f.name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 60e3); }
 async function svDown(kind) {
   const f = SV && SV[kind]; if (!f) return;
-  const u = URL.createObjectURL(f), a = document.createElement('a'); a.href = u; a.download = f.name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 60e3);
+  saveFile(f);
   $('shMsg').textContent = `받았어요: ${f.name}`; await svRecord(kind === 'pdf' ? 'PDF 받기' : '엑셀 받기', f);
 }
 const formsLine = () => FM.st === 'ok' ? (FM.list.length ? [...new Set(FM.list.map(x => x.product))].map(p => `${esc(p)} (${tm(latestForm(p).created_at)})`).join(', ') : '아직 없음') : FM.st === 'err' ? '불러오기 실패: ' + esc(FM.err) : '불러오는 중…';
@@ -1579,7 +1632,7 @@ window.addEventListener('popstate', () => {
   if (!$('sh').querySelector('[data-a=esave]:disabled,[data-a=ssave]:disabled')) askClose();
 });
 function outside() { if (!writing()) { closeSheet(); return; } if (!$('sh').querySelector('[data-a=esave]:disabled,[data-a=ssave]:disabled')) askClose(); }   // 저장 중이면 그대로 둠
-function closeSheet() { svDrop(); guardOff(); $('sheet').classList.remove('on'); cur = null; render(); }
+function closeSheet() { svDrop(); LV = null; guardOff(); $('sheet').classList.remove('on'); cur = null; render(); }
 async function refresh() { try { await API.load(); if (!DEMO) SERVER = 'ok'; } catch (e) { msg = '불러오기 실패: ' + (e.message || e); if (!DEMO) SERVER = 'err'; } render(); needForms(); }
 async function act(fn) { try { await fn(); msg = ''; } catch (e) { msg = '저장 실패: ' + (e.message || e); } const bad = msg; await refresh(); if (bad) { msg = bad; if (!sheetOpen()) toast(bad); } }
 async function saveSheet(fn, fix) {   // 저장이 끝난 뒤에만 창을 닫음. 실패하면 적은 내용을 그대로 둠
@@ -1615,6 +1668,8 @@ document.addEventListener('click', async e => {
   if (a === 'install') { const ev = INSTALL_EVT; if (!ev) return; INSTALL_EVT = null; try { await ev.prompt(); const r = await ev.userChoice; INSTALL_MSG = r && r.outcome === 'accepted' ? '설치했어요. 홈 화면의 장부정리 아이콘으로 여세요.' : '설치를 취소했어요. Chrome 메뉴 ⋮ → 홈 화면에 추가로도 설치할 수 있어요.'; } catch (err) { INSTALL_MSG = 'Chrome 메뉴 ⋮ → 홈 화면에 추가(또는 앱 설치)를 눌러 주세요'; } render(); return; }
   if (a === 'newx') { markSeen(); render(); return; }
   if (a === 'dapprove') { if (!DEMO) return; S.q = S.q || []; const k = 'EFGHIJKLMN'[(S.qn = (S.qn || 0) + 1) % 10]; S.q.push({ id: 'jq' + S.qn, task_id: 'dq' + S.qn, company: '회사' + k, factory: null, ship_type: null, load_date: '2026-12-21', arrive_date: '2026-12-23', arrive_time: '오전 9시', dest_addr: '경기 예시시 예시로 ' + S.qn, items: [{ product: '제품A 상도', unit: '톤', qty: 3, pallets: 2, label: '있음' }] }); demoSave(); toast('시험: 업무비서에서 1건 승인했어요.'); signal(); return; }
+  if (a === 'lview') { const j = job(b.dataset.j); if (j) await openPutView(j); else await lost(); return; }
+  if (a === 'lvget') { await getPutFile(b); return; }
   if (['lput', 'lputx', 'lputm', 'lputo'].includes(a)) {
     const j = job(b.dataset.j); if (!j) { await lost(); return; }
     const x = putOf(j); b.disabled = true;
