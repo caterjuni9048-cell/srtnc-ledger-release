@@ -11,6 +11,7 @@
     const f = x.factories || {};
     Object.keys(CFG.FACTORY).forEach(k => { const n = f[k] && f[k].name; if (typeof n === 'string' && n.trim()) CFG.FACTORY[k].name = n.trim(); });
     CFG.SLIP = x.slip && typeof x.slip === 'object' ? x.slip : {};
+    CFG.LEDGER = x.ledger && typeof x.ledger === 'object' ? { mode: x.ledger.mode, companies: Array.isArray(x.ledger.companies) ? x.ledger.companies : [] } : {};
   }
   const DOW = ['일', '월', '화', '수', '목', '금', '토'];
   function d(s) { const [y, m, dd] = String(s).split('-').map(Number); return new Date(Date.UTC(y, m - 1, dd)); }
