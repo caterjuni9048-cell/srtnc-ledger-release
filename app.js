@@ -52,7 +52,7 @@ function freshJobs(list) {
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.17.0';
+const APP_VERSION = '0.17.1';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -493,6 +493,7 @@ const facName = f => (Ship.CFG.FACTORY && Ship.CFG.FACTORY[f] && Ship.CFG.FACTOR
 // 전에 ④ 입차 안내까지 끝낸 건(서버 기록)만 끝난 것으로 봄. 문자 버튼은 0.6.6에서 없앰(docs/15)
 const isDone = j => (D.stage[j.id] || '신규') === '입차안내';
 const pendingOf = list => list.filter(j => !isDone(j));
+const todoOf = list => pendingOf(list).filter(j => !arrived(j));   // 할 일 숫자 = 도착이 안 지난 건(설계 36)
 function laptop() {
   if (DEMO) return DEMO_LAPTOP ? 'on' : 'off';
   if (SERVER !== 'ok') return 'unknown';
@@ -501,9 +502,9 @@ function laptop() {
 function pill() {
   const sv = { demo: ['db', '시험'], ok: ['dg', '서버'], err: ['dr', '서버 끊김'], wait: ['dx', '서버'] }[SERVER];
   const lp = { on: ['dg', '노트북 연결됨'], off: ['da', '노트북 꺼짐'], unknown: ['dx', '노트북 확인 불가'] }[laptop()];
-  return `<span class="${sv[0]}">● ${sv[1]}</span><span class="${lp[0]}" id="lpstate">● ${lp[1]}</span><span class="dx">● 드라이브 준비 중</span>`;
+  return `<span class="${sv[0]}">● ${sv[1]}</span><span class="${lp[0]}" id="lpstate">● ${lp[1]}</span>${DEMO ? '<span class="dx">● 드라이브 준비 중</span>' : ''}`;
 }
-function go(t, show) { if (!TAB_OK(t)) return; TAB = t; if (t === 'pending') { markSeen(); pvReset(); if (show) show(); } try { history.replaceState(null, '', '#' + t); } catch (e) {} REJ = null; render(); try { window.scrollTo(0, 0); } catch (e) {} }
+function go(t, show) { if (!TAB_OK(t)) return; TAB = t; if (t === 'pending') { markSeen(); pvReset(); if (show) show(); } try { history.replaceState(history.state, '', '#' + t); } catch (e) {} REJ = null; render(); try { window.scrollTo(0, 0); } catch (e) {} }
 function toast(text, backId) {
   const el = $('toast'); el.innerHTML = `<span style="flex:1">${esc(text)}</span>${backId ? `<button class="bt sm" data-a="jback" data-j="${esc(backId)}">되살리기</button>` : ''}`;
   el.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(hideToast, 5000);
@@ -530,28 +531,42 @@ function flowNodes() {
     return [['g', '① 서버', '완료'], [lp ? 'g' : 'a', '② 노트북', lp ? '완료' : '대기'], [s3[0], '③ 임시확인', s3[1]], [s4[0], '④ 원본반영', s4[1]], [s5[0], '⑤ 백업', s5[1]]];
   }
   const l = laptop();
-  return [[SERVER === 'ok' ? 'g' : 'r', '① 서버', SERVER === 'ok' ? '완료' : '끊김'], [l === 'on' ? 'g' : l === 'off' ? 'a' : '', '② 노트북', l === 'on' ? '연결됨' : l === 'off' ? '대기' : '확인 불가'], ['', '③ 임시확인', '준비 중'], ['', '④ 원본반영', '준비 중'], ['', '⑤ 백업', '준비 중']];
+  return [[SERVER === 'ok' ? 'g' : 'r', '① 서버', SERVER === 'ok' ? '완료' : '끊김'], [l === 'on' ? 'g' : l === 'off' ? 'a' : '', '② 노트북', l === 'on' ? '연결됨' : l === 'off' ? '대기' : '확인 불가'], ...putFlow(), ['', '⑤ 백업', '노트북에서']];   // 백업 결과는 노트북만 앎(서버에 안 알림)
+}
+const putStops = () => D.puts.filter(x => ['확인 필요', '실패'].includes(x.status) && D.jobs.some(j => j.id === x.job_id));
+function putFlow() {   // ③④는 장부 넣기 기록으로만 정함. 모르는 것은 정상이라고 안 적음(설계 36)
+  const two = (c3, t3, c4, t4) => [[c3, '③ 임시확인', t3], [c4, '④ 원본반영', t4]], has = (...s) => D.puts.some(x => s.includes(x.status)), mode = putCfg().mode, test = mode === '시험';
+  if (SERVER !== 'ok' || D.putsBad) return two('', '확인 불가', '', '확인 불가');
+  if (!['시험', '실제'].includes(mode)) return two('', '꺼짐', '', '꺼짐');
+  const n = putStops().length, no = test ? '안 함(시험)' : '대기';
+  if (n) return two('r', `멈춤 ${n}건`, '', '안 함');
+  if (has('교체중')) return two('g', '완료', 'a', '넣는 중');
+  if (has('처리중')) return two('a', '확인 중', '', no);
+  if (has('대기')) return two('a', '기다림', '', no);
+  if (test) return has('사본만') ? two('g', '완료', '', no) : two('', '없음', '', no);
+  return has('들어감') ? two('g', '완료', 'g', '완료') : two('', '없음', '', '없음');
 }
 function renderHome() {
-  const P = pendingOf(D.jobs), first = P[0];
+  const P = todoOf(D.jobs), late = pendingOf(D.jobs).length - P.length, at = j => j.load_date || j.arrive_date || '9999', first = [...P].sort((a, b) => at(a).localeCompare(at(b)))[0];
   const d = new Date(), wd = '일월화수목금토'[d.getDay()];
   const made = D.slips.filter(x => x.status === '만들어짐').length;
-  const lp = laptop();
+  const lp = laptop(), stop = DEMO ? 0 : putStops().length;
   let hint = DEMO && DEMO_SCHEMA ? `<div class="stop" role="status">장부 구조가 바뀌어 ③에서 멈췄어요. 기존 장부 파일은 그대로 두었어요.</div>`
+    : stop && SERVER === 'ok' ? `<div class="stop" role="status">장부 넣기가 멈춘 건 ${stop}건 · 장부는 그대로예요. 대기 탭의 그 건에서 까닭을 볼 수 있어요.</div>`
     : lp === 'off' ? `<div class="warn">노트북이 꺼져 있어 대기 중이에요. 켜지면 임시 사본 확인 후 이어서 반영해요.</div>`
     : lp === 'unknown' ? `<div class="warn">서버에 연결되지 않아 노트북 상태를 확인할 수 없어요.</div>`
     : `<div class="good">③에서 문제가 있으면 기존 장부는 그대로 두고 빨간 멈춤으로 알려요.</div>`;
-  const badge = DEMO ? '<span class="chip ex">시험 미리보기</span>' : '<span class="chip soon">③~⑤ 준비 중</span>';
+  const badge = DEMO ? '<span class="chip ex">시험 미리보기</span>' : putCfg().mode === '시험' ? '<span class="chip ex">시험 모드</span>' : '';
   const inst = INSTALL_EVT && !standalone() ? `<div class="good newbar"><span style="flex:1">휴대폰에 앱으로 설치할 수 있어요</span><button class="bt bp sm" data-a="install">설치</button></div>` : '';
   return `${demoBar()}${inst}
   <div class="cd"><div class="top"><span class="mono">${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} (${wd})</span><span class="chip ok">${SERVER === 'err' ? '클라우드 확인 필요' : '클라우드 정상'}</span></div>
-  <div class="big" id="homeSum">오늘 처리할 출고가 <span class="mono">${P.length}</span>건 있어요</div>${importBox()}</div>
+  <div class="big" id="homeSum">처리할 출고가 <span class="mono">${P.length}</span>건 있어요</div>${late ? `<div class="lb" id="homePast">도착이 지난 건 ${late}건은 대기 탭에 그대로 있어요.</div>` : ''}${importBox()}</div>
   <div class="cd"><div class="top"><b>장부 반영 흐름</b><span style="margin-left:auto">${badge}</span></div>
   <div class="line" id="flow">${flowNodes().map(([c, n, s]) => `<div class="nd ${c}"><i></i><span>${n}</span><span>${s}</span></div>`).join('')}</div>${hint}</div>
   <div class="kpi">
   <div class="cd"><span class="lb">처리 대기</span><b class="mono">${P.length}건</b></div>
   <div class="cd"><span class="lb">출고증 만들어짐</span><b class="mono">${made}건</b></div>
-  <div class="cd"><span class="lb">구조 경고</span>${DEMO ? `<b class="mono" style="color:${DEMO_SCHEMA ? 'var(--rd)' : 'inherit'}">${DEMO_SCHEMA ? 1 : 0}건</b>` : '<b style="font-size:16px">준비 중</b>'}</div></div>
+  <div class="cd"><span class="lb">${DEMO ? '구조 경고' : '장부에 넣음'}</span>${DEMO ? `<b class="mono" style="color:${DEMO_SCHEMA ? 'var(--rd)' : 'inherit'}">${DEMO_SCHEMA ? 1 : 0}건</b>` : D.putsBad ? '<b style="font-size:16px">확인 불가</b>' : `<b class="mono" id="kpiput">${D.puts.filter(x => x.status === '들어감').length}건</b>`}</div></div>
   ${treeCard()}
   ${first ? `<div class="cd"><div class="top"><b>먼저 처리할 출고</b><button class="bt sm" style="margin-left:auto" data-a="tab" data-v="pending">전체 보기 ▶</button></div>
   <div class="row"><span>회사</span><span>${esc(first.company || '회사 미정')}</span></div><div class="row"><span>도착</span><span class="mono">${first.arrive_date ? Ship.md(first.arrive_date) : '날짜 미정'} ${esc(first.arrive_time || '')}</span></div>
@@ -617,7 +632,13 @@ function renderHistory() {
   const warn = DEMO && DEMO_SCHEMA ? `<div class="stop"><b>장부 구조가 바뀌어 자동 반영을 멈췄어요</b><br>기존 장부 파일은 그대로 두었어요.<br><span style="text-decoration:line-through;color:#71717A">①~② 완료</span> · ③ 임시 사본 확인 멈춤 · ④~⑤ 안 함
   <button class="bt" disabled style="margin-top:8px">자동 반영 다시 켜기 · 구조 확인 전까지 꺼짐</button></div>` : '';
   return `${demoBar()}${warn}${rows ? `<div class="cd"><b>지난 문자 기록 (최근 14일)</b><div class="lb">문자는 이제 업무비서에서 만들어요. 여기는 전에 만든 기록만 보여요.</div>${rows}</div>` : ''}
-  ${removedCard()}<div class="cd"><b>출고증</b>${sl}</div><div class="cd"><b>장부 반영 기록</b><span class="chip soon" style="align-self:flex-start">준비 중</span><div class="lb">기존 장부에 줄을 넣은 기록은 노트북 연결 단계에서 여기에 보여요.</div></div>`;
+  ${removedCard()}<div class="cd"><b>출고증</b>${sl}</div><div class="cd" id="putlog"><b>장부 반영 기록</b>${putLog()}</div>`;
+}
+function putLog() {
+  if (D.putsBad) return '<div class="lb">장부에 넣은 기록을 못 읽었어요. 잠시 뒤 다시 열어 주세요.</div>';
+  const xs = D.puts.filter(x => x.status !== '취소').sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')));
+  return xs.map(x => { const live = D.jobs.find(j => j.id === x.job_id), j = live || D.removed.find(y => y.id === x.job_id), q = x.result || {}, w = Object.values(q.rows || {}).map(v => `${v[0]} ${v[1]}행`).join(', '), bad = ['확인 필요', '실패'].includes(x.status);
+    return `<div class="hl" style="flex-wrap:wrap"><span class="mono lb" style="width:84px">${x.updated_at ? tm(x.updated_at) : ''}</span><span style="flex:1;min-width:0">${esc(q.no || (j ? jobName(j) : '목록에서 빠진 건'))}${w ? `<div class="lb">${esc(w)}</div>` : ''}${(bad && x.reasons || []).map(t => `<div class="lb">${esc(t)}</div>`).join('')}</span><span class="chip ${x.status === '들어감' ? 'ok' : bad ? 'am' : ''}">${esc(x.status === '들어감' ? '장부에 넣음' : x.status)}</span>${live && x.status === '들어감' ? viewBtn(live, x) : ''}</div>`; }).join('') || '<div class="lb">아직 장부에 넣은 것이 없어요.</div>';
 }
 function renderSettingsTab() {
   const C = Ship.CFG, F = C.FACTORY || {}, sl = C.SLIP || {};
@@ -629,7 +650,7 @@ function renderSettingsTab() {
   <div class="row"><span>새 건 자동 알림</span><span id="rtstate">${DEMO ? '시험 (가짜 신호)' : RT === 'on' ? '실시간 연결됨' : RT === 'wait' ? '연결 중' : '실시간 끊김 · 2분마다 확인'}</span></div>
   <button class="bt bp" data-a="settings">설정 고치기</button></div>
   ${installCard()}
-  <div class="cd"><b>장부 안전 규칙</b><div class="lb">새 파일 생성 없음 · 기존 장부 줄 추가만 · 임시 사본 확인 후 반영 · 장부 구조 변경 시 자동 반영 중지(항상 켜짐) · 드라이브 백업 사본 저장(준비 중)</div></div>
+  <div class="cd"><b>장부 안전 규칙</b><div class="lb">새 파일 생성 없음 · 기존 장부 줄 추가만 · 임시 사본 확인 후 반영 · 장부 구조 변경 시 자동 반영 중지(항상 켜짐) · 드라이브 백업 사본은 노트북이 30분마다</div></div>
   ${learnCard()}
   ${namesCard()}
   ${booksCard()}
@@ -871,7 +892,7 @@ function booksCard() {
   <div class="btns">${BK.st === 'err' ? '<button class="bt" data-a="bretry">다시 불러오기</button>' : ''}<button class="bt bp" data-a="books">장부 지도 보기</button></div></div>`;
 }
 // ---- 노트북의 원본 바로 열기(설계 34): 노트북에 이어 둔 주소(srtnc-ledger:)로 notebook/ledger_open.py 를 부름. 고치고 저장하면 장부 폴더에 그대로 저장됨 ----
-const OPEN_HERE = '장부가 있는 노트북에서만 열려요.';
+const OPEN_HERE = '장부가 있는 노트북에서만 열려요. 엑셀 위쪽에 [편집 사용]이 보이면 눌러야 고칠 수 있어요.';
 const openBtn = (kind, rel, t, c = '') => isPhone() || !rel ? '' : `<button class="bt ${c}" data-a="lopen" data-k="${kind}" data-u="srtnc-ledger:${kind}?${esc(encodeURIComponent(rel).replace(/'/g, '%27'))}">${esc(t)}</button>`;
 function goLocal(u) { const a = document.createElement('a'); a.href = u; document.body.append(a); a.click(); a.remove(); }
 const bookNamed = name => { const xs = primaries().filter(b => b.file_name === name); return xs.length === 1 ? xs[0] : null; };   // 이름이 같은 장부가 둘이면 고르지 않음
@@ -947,7 +968,7 @@ function exampleTree() {
   <div class="tree">기존 장부.xlsx<br>└ 출고 시트 · 줄 추가 예정<br>└ 생산 시트 · 줄 추가 예정${TREE ? `<br><span class="mono lb">A:날짜 | B:구분 | C:업체 | D:공장 | E:품목 | F:규격 | G:수량</span><br><span class="lb">실제 시트·열·행은 장부 지도를 만든 뒤 확정합니다. 새 파일은 만들지 않습니다.</span>` : ''}</div></div>`;
 }
 function render() {
-  const P = pendingOf(D.jobs);
+  const P = todoOf(D.jobs);
   $('sub').textContent = (TABS.find(x => x[0] === TAB) || [])[1] || '';
   $('pill').innerHTML = pill();
   $('tabs').innerHTML = TABS.map(([k, l]) => `<button data-a="tab" data-v="${k}" class="${TAB === k ? 'on' : ''}" ${TAB === k ? 'aria-current="page"' : ''}>${l}${k === 'pending' ? `<span class="nb mono" id="pbadge">${P.length}</span>` : ''}</button>`).join('');
@@ -1022,7 +1043,7 @@ function learnCard() {
   ${off.length ? `<button class="bt sm" data-a="lnmore" aria-expanded="${LN_OFF}">꺼진 것 ${off.length}개 ${LN_OFF ? '접기' : '보기'}</button>${LN_OFF ? off.map(row).join('') : ''}` : ''}</div>`;
 }
 // ---- 장부에 넣기(설계 29): 노트북이 엑셀 장부 두 곳(월별·총 출고내역)에 적음 ----
-async function loadPuts() { try { D.puts = await API.puts(); } catch (e) {} }   // 못 읽어도(SQL 018 없음 포함) 나머지 화면은 그대로
+async function loadPuts() { try { D.puts = await API.puts(); D.putsBad = false; } catch (e) { D.putsBad = true; } }   // 못 읽어도(SQL 018 없음 포함) 나머지 화면은 그대로
 const putBusy = () => D.puts.some(x => ['대기', '처리중', '교체중'].includes(x.status));
 async function pollPuts() {   // 기다리는 건이 있을 때만 상태만 다시 읽음. 창이 열려 있거나 다른 탭이면 안 읽음
   if (!putBusy() || TAB !== 'pending' || sheetOpen() || document.visibilityState === 'hidden') return;
@@ -1187,7 +1208,7 @@ function slipPoll(j) {   // 창을 열어 둔 동안 기다리는 요청이 있�
 }
 const shSay = t => { const e = $('shMsg'); if (e) { e.textContent = t; if (t && e.scrollIntoView) e.scrollIntoView({ block: 'nearest' }); } };
 const shLock = on => $('sh').querySelectorAll('button').forEach(b => { b.disabled = on; });
-async function lost() { guardOff(); $('sheet').classList.remove('on'); svDrop(); cur = null; await refresh(); toast('이 건이 목록에서 빠졌어요. 목록을 새로 읽었어요.'); }   // 열어 둔 사이 삭제·취소된 건
+async function lost() { $('sheet').classList.remove('on'); svDrop(); cur = null; await refresh(); toast('이 건이 목록에서 빠졌어요. 목록을 새로 읽었어요.'); }   // 열어 둔 사이 삭제·취소된 건
 function openSlips(j, note) {
   cur = { slips: j, note };
   if (!FM.list.length) needForms();
@@ -1537,7 +1558,7 @@ function openEdit(j) {
   <button class="bt" data-a="iadd">품목 더하기</button>
   <div class="btns"><button class="bt" data-a="close">닫기</button><button class="bt bp" data-a="esave">저장</button></div>
   <div class="lb" id="shMsg"></div>`;
-  $('sheet').classList.add('on'); guardOn();
+  $('sheet').classList.add('on'); cur.snap = formNow();
   const d = draftOf(j.id); if (!d) return; if (d.now === cur.snap) { dropDraft(); return; }   // 이미 저장된 내용
   const same = d.base === cur.snap; if (same) putDraft(d.now); else dropDraft();   // 그 사이 건이 바뀌었으면 적던 글로 덮지 않음
   $('shT').insertAdjacentHTML('afterend', `<div class="warn" id="eddraft">${same ? '저장 안 한 내용을 이어서 보여 드려요. 저장하려면 [저장]을 눌러 주세요.<button class="bt sm" data-a="edfirst" style="margin-top:8px">처음 내용으로</button>' : '저장 안 한 내용이 있었지만 그 사이 이 건이 바뀌어 넣지 않았어요. 지금 내용을 보고 다시 고쳐 주세요.'}</div>`);
@@ -1635,7 +1656,7 @@ function openSettings() {
   <button class="bt" data-a="dreg">노트북 연결 코드 만들기</button><pre class="msg" id="dtok" hidden></pre>
   <div class="btns"><button class="bt" data-a="close">닫기</button><button class="bt bp" data-a="ssave">저장</button></div>
   <div class="lb" id="shMsg"></div>`;
-  $('sheet').classList.add('on'); guardOn();
+  $('sheet').classList.add('on'); cur.snap = formNow();
 }
 const touched = e => e.tagName === 'SELECT' ? ![...e.options].some(o => o.defaultSelected && o.selected) : e.value !== e.defaultValue;
 function readSettings() {   // 준이 바꾼 칸만 얹음(나머지는 서버 값 그대로)
@@ -1675,16 +1696,39 @@ function askClose() {   // 창 아래 줄로 묻기. 다시 적기 시작하면 
   el.innerHTML = `<b>${d ? '고친 내용을 아직 저장 안 했어요' : '고친 내용은 없어요'}</b><div class="btns"><button class="bt" data-a="askx">${d ? '저장 안 하고 닫기' : '닫기'}</button><button class="bt bp" data-a="askstay">${d ? '계속 고치기' : '계속 보기'}</button></div>`;
 }
 const askOff = () => { const e = $('shask'); if (e) e.remove(); };
-let HB = false;   // 뒤로 가기를 한 번 받아 줄 기록 칸을 넣었나
-function guardOn() { cur.snap = formNow(); if (!HB) { try { history.pushState({ sheet: 1 }, ''); HB = true; } catch (e) {} } }
-function guardOff() { if (HB) { HB = false; try { history.back(); } catch (e) {} } }
+// ---- 뒤로 가기(설계 36): 기록 칸 수(history.state.sheet) = 지금 창의 깊이. 창이 열려 있으면 뒤로 가기는 앱을 나가지 않고 창에서 한 단계 앞으로 ----
+let HW = 0, HT = false, HN = 0;   // HW 칸을 빼는 중 · HT 뒤로 가기를 받은 뒤 아직 안 누름(이때 넣은 칸은 크롬이 건너뛰어서 누를 때까지 기다림) · HN 빼기 되풀이 수
+const histNow = () => { const x = history.state; return (x && x.sheet) || 0; };
+const innerView = () => SV && SV.from === 'slips' ? 'slips' : cur && cur.link && LK && LK.pick ? 'link' : cur && cur.books && BK.open ? 'books' : '';
+const sheetDepth = () => !sheetOpen() ? 0 : writing() ? 3 : innerView() ? 2 : 1;   // 적는 창은 연달아 눌러도 묻기에 머물게 셋
+function histSync() {
+  if (HW) return;
+  const want = sheetDepth(), n = histNow(); if (!want) HT = false; if (n === want) { HN = 0; return; }
+  try {
+    if (n < want) { if (!HT) for (let i = n + 1; i <= want; i++) history.pushState({ sheet: i }, ''); }
+    else if (HN < 5) { HN++; HW = setTimeout(() => { HW = 0; histSync(); }, 1000); history.go(want - n); }
+  } catch (e) {}
+}
+function stepBack() {   // 화면의 [뒤로]·[취소]·[← 목록]·[닫기]와 같은 동작
+  const v = innerView();
+  if (v === 'slips') { const j = D.jobs.find(x => String(x.id) === String(SV.j.id)); svDrop(); if (j) openSlips(j); else closeSheet(); }
+  else if (v === 'link') { if (!LK.saving) { LK.pick = null; drawLink(); } }
+  else if (v === 'books') { BK.open = null; drawBooks(); }
+  else closeSheet();
+}
+const saving = () => !!$('sh').querySelector('[data-a=esave]:disabled,[data-a=ssave]:disabled');
 window.addEventListener('popstate', () => {
-  if (!HB) return; HB = false; if (!writing()) return;
-  try { history.pushState({ sheet: 1 }, ''); HB = true; } catch (e) {}
-  if (!$('sh').querySelector('[data-a=esave]:disabled,[data-a=ssave]:disabled')) askClose();
+  if (HW) { clearTimeout(HW); HW = 0; histSync(); return; }
+  if (histNow() >= sheetDepth()) { histSync(); return; }   // 앞으로 가기로 빈 칸에 들어옴
+  if (!writing()) { stepBack(); histSync(); return; }
+  HT = true; if (!histNow()) { try { history.pushState({ sheet: 1 }, ''); } catch (e) {} }
+  if (!saving()) askClose();
 });
-function outside() { if (!writing()) { closeSheet(); return; } if (!$('sh').querySelector('[data-a=esave]:disabled,[data-a=ssave]:disabled')) askClose(); }   // 저장 중이면 그대로 둠
-function closeSheet() { svDrop(); LV = null; guardOff(); $('sheet').classList.remove('on'); cur = null; render(); }
+new MutationObserver(histSync).observe($('sheet'), { attributes: true, attributeFilter: ['class'], childList: true, subtree: true });
+for (const ev of ['click', 'input']) document.addEventListener(ev, () => { HT = false; histSync(); }, true);
+histSync();   // 창이 열린 채 새로 고침되면 남은 칸을 뺌
+function outside() { if (!writing()) { closeSheet(); return; } if (!saving()) askClose(); }   // 저장 중이면 그대로 둠
+function closeSheet() { svDrop(); LV = null; $('sheet').classList.remove('on'); cur = null; render(); }
 async function refresh() { try { await API.load(); if (!DEMO) SERVER = 'ok'; } catch (e) { msg = '불러오기 실패: ' + (e.message || e); if (!DEMO) SERVER = 'err'; } render(); needForms(); }
 async function act(fn) { try { await fn(); msg = ''; } catch (e) { msg = '저장 실패: ' + (e.message || e); } const bad = msg; await refresh(); if (bad) { msg = bad; if (!sheetOpen()) toast(bad); } }
 async function saveSheet(fn, fix) {   // 저장이 끝난 뒤에만 창을 닫음. 실패하면 적은 내용을 그대로 둠
@@ -1694,7 +1738,7 @@ async function saveSheet(fn, fix) {   // 저장이 끝난 뒤에만 창을 닫�
     if (cur === me) { shLock(false); shSay(t + ' · 적은 내용은 그대로 있어요. 다시 [저장]을 눌러 주세요.'); } else toast(t);
     return false;
   }
-  msg = ''; if (me && me.edit && draftOf(me.edit.id)) dropDraft(); if (cur === me) { guardOff(); $('sheet').classList.remove('on'); cur = null; }
+  msg = ''; if (me && me.edit && draftOf(me.edit.id)) dropDraft(); if (cur === me) { $('sheet').classList.remove('on'); cur = null; }
   await refresh(); return true;
 }
 document.addEventListener('click', async e => {
