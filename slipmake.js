@@ -156,7 +156,7 @@
     const tail = `포(송장${inv}톤기준)`;   // 수량·합계는 늘 실제 수량. 송장 수량은 비고에 같이 보임(준 12/24)
     return {
       date: T(longDate(job.arrive_date)), site: siteText(str(job.site_name).trim(), lay.fields.find(x => x.key === 'site')), addr: T(addr), note: T(depot ? '' : NOTE), sdate: T(shortDate(job.arrive_date)),
-      time: T(job.ship_type === '당착' ? '당일' : str(job.arrive_time)), receiver: T(str(job.receiver)), phone: T(str(job.phone)),
+      time: T(job.ship_type === '당착' ? '당일' : str(job.arrive_time)), receiver: T(whoText(job.receiver)), phone: T(str(job.phone)),
       name: wet ? { v: w.name, t: w.name, shrink: true } : first('name'), spec: wet ? T(w.spec) : first('spec'),
       qty: { v: kg, t: comma(kg) }, bags: wet ? { v: w.rem, t: w.rem, tail: w.rem.replace(/^\d+/, ''), per: 20, shrink: true } : inv ? { v: bags + tail, t: bags + tail, tail, shrink: true } : { v: bags, t: bags + '포' }, total: { v: sum, t: comma(sum) + ' kg' }, _rows: more,
       _no: shipNo(job, item), _sheet: sheetName(job.site_name, 1, job.dest_addr), _warn: warn,
@@ -165,6 +165,12 @@
 
   // ---- 좌우 2벌 가로형(설계 18): 건 하나가 한 장, 품목 최대 4줄. 이름표(names)는 양식 묶음 안 ----
   const TITLE = /(이사|소장|과장|차장|부장|대리|팀장|반장|실장|사장|대표|주임|기사|전무|상무|회장)$/;
+  /** 한강식 출고증의 인수자: 뒤에 '님'(노트북 slip_core.who_text 와 같음) */
+  function whoText(s) {
+    const t = str(s).trim();
+    if (!t || t.endsWith('님') || /^(미정|없음|미기재|미확인|현장|상동|본인|확인중|추후)$/.test(t)) return t;
+    return TITLE.test(t) ? t + '님' : /^[가-힣]{2,4}$/.test(t) ? t + ' 님' : t;
+  }
   const siteNoOk = s => /^[가-힣A-Za-z0-9 ]*[가-힣]-\d{1,4}$/.test(str(s).trim());
   /** '오전 6시 30분' → 칸 두 개. 12시간 표기만 */
   function splitTime(t) {
@@ -456,6 +462,6 @@
     }
   }
 
-  const api = { SlipStop, hasSido, fillSido, cleanAddr, regionName, sheetName, breakAddr, longDate, shortDate, values, refineValues, refineFileName, splitTime, siteNoOk, nextNo, fileName, guessShort, setPrintNames, printName, shipNo, paperContent, diffPaper, revTail, extraRow, invoiceTon, noteTon, rowGrid, place, unzip, zip, setCell, makeXlsx, makePdf, drawPreview, NOTE };
+  const api = { SlipStop, hasSido, fillSido, cleanAddr, regionName, sheetName, breakAddr, longDate, shortDate, values, refineValues, refineFileName, splitTime, whoText, siteNoOk, nextNo, fileName, guessShort, setPrintNames, printName, shipNo, paperContent, diffPaper, revTail, extraRow, invoiceTon, noteTon, rowGrid, place, unzip, zip, setCell, makeXlsx, makePdf, drawPreview, NOTE };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.SlipMake = api;
 })(typeof window !== 'undefined' ? window : globalThis);

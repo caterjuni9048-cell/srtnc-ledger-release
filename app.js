@@ -5,7 +5,7 @@ const DEMO = /[?&]demo\b/.test(location.search) || !CFG.supabaseUrl || !CFG.anon
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const tm = iso => { const d = new Date(iso); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
-let D = { jobs: [], batches: {}, texts: [], stage: {}, slips: [], outs: [], outsErr: '', files: [], puts: [], devices: [], removed: [] };
+let D = { jobs: [], batches: {}, texts: [], stage: {}, slips: [], outs: [], outsErr: '', files: [], puts: [], devices: [], removed: [], learn: null };
 const SLIP_COLS = 'id, job_id, item_id, item_key, status, reasons, rev, stale, mode, out_name, out_folder, cancel_requested, attempts, requested_at, updated_at, snapshot';
 const slipRow = x => ({ ...x, product: x.snapshot?.item?.product }), WAITING = ['요청됨', '처리중', '저장중'], APP_ONLY = '앱에서만 만드는 양식';
 const SLIP_TONE = { '만들어짐': 'ok', '실패': 'rd', '준 결정 필요': 'am', '빈 칸 있음': 'am', '다시 요청 필요': 'am', '취소': '', '요청됨': '', '처리중': '', '저장중': '' };
@@ -52,7 +52,7 @@ function freshJobs(list) {
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.15.0';
+const APP_VERSION = '0.16.0';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -125,7 +125,7 @@ const demoPutView = id => { const t = (r, a, n) => ({ r, new: n || 0, t: a }), H
   const p = (sheet, title, file, r) => ({ sheet, title, file, cols: [['A', 25], ['B', 25], ['C', 110], ['D', 30], ['E', 60], ['F', 190], ['G', 70], ['I', 90]], merge: [[r, 6, r + 1, 6]], rows: [H, t(r - 2, ['12', '22', '제품A 모르타르', 'kg', '24,000', '경기 예시시 예시로 1', '예시-1', '']), t(r - 1, ['12', '23', '제품B 모르타르', 'kg', '18,000', '경기 예시시 예시로 2', '예시-2', '']), t(r, ['12', '25', '제품A 모르타르', 'kg', '25,500', '경기 예시시 예시로 3', '예시-3', '송장 27톤'], 1), t(r + 1, ['', '', '제품A 프라이머', 'kg', '60', '', '', ''], 1), { ...t(r + 2, ['합계', '', '', '', '67,560', '', '', '']), bg: ['fff2cc', '', '', '', 'fff2cc'] }] });
   return { at: new Date().toISOString(), view: { 월별: p('202612', '', 0, 41), 총출고: p('총출고내용', '', 1, 555), 현장: p('제품A_예시', '예시 현장', 1, 20) }, files: [{ name: '1. 가짜 월별.xlsx', size: 1, here: true }, { name: '3. 가짜 총출고.xlsx', size: 1, here: true }] }; };
 const DemoAPI = {
-  async load() { Ship.setConfig(S.settings || DEMO_CFG); demoLoad(); D.slips = (S.slips || []).map(x => ({ ...x })); D.devices = S.devices || []; await loadOuts(D.jobs.concat(D.removed).map(j => j.id)); await loadPuts(); },
+  async load() { Ship.setConfig(S.settings || DEMO_CFG); demoLoad(); D.slips = (S.slips || []).map(x => ({ ...x })); D.devices = S.devices || []; await loadOuts(D.jobs.concat(D.removed).map(j => j.id)); await loadPuts(); await loadLearn(); },
   async saveSettings(x) { S.settings = x; demoSave(); await DemoAPI.recheck(); },
   async freshSettings() {},
   async outsOfJobs(ids) { if (window.__demoOutsFail) throw new Error('시험: 기록 실패'); return (S.outs || []).filter(x => ids.includes(x.job_id)).map(x => ({ ...x })); },   // 시험용 손잡이: window.__demoOutsFail
@@ -160,6 +160,15 @@ const DemoAPI = {
   async putView(id) { if (window.__demoPutsFail) throw new Error('시험: 미리보기 실패'); return window.__demoPutView === undefined ? demoPutView(id) : window.__demoPutView; },   // 시험용 손잡이: window.__demoPutView
   async putFile(id, i) { return window.__demoPutFile || { name: ['1. 가짜 월별.xlsx', '3. 가짜 총출고.xlsx'][i], data: btoa('PK 시험'.replace(/[^\x00-\x7f]/g, '')) }; },
   async putMark(id) { const x = (S.puts || []).find(y => y.job_id === id); if (x) x.status = '이미 있음'; demoSave(); },
+  async learnView() {   // 기억(설계 33). 시험용 손잡이: window.__demoLearn(가짜 자료 넣기), window.__demoLearnFail
+    if (window.__demoLearnFail) throw new Error('시험: 기억 실패');
+    if (window.__demoLearn) { S.learn = window.__demoLearn; window.__demoLearn = null; demoSave(); }
+    return JSON.parse(JSON.stringify({ rules: [], uses: [], asks: [], ...(S.learn || {}), mode: ((S.settings || {}).learn || {}).mode || '끔' })); },
+  async learnAnswer(id, yes) { const L = S.learn, my = L.asks.filter(x => x.job_id === id); L.asks = L.asks.filter(x => x.job_id !== id);
+    if (yes) my.forEach((x, i) => L.rules.unshift({ id: 'r' + Date.now() + i, field: x.field, scope_text: x.where, from_text: x.from, to_text: x.to, status: '씀', used: 0 })); demoSave(); return my.length; },
+  async learnSet(id, on) { const x = S.learn.rules.find(y => y.id === id); if (!x) throw new Error('그 기억이 없습니다'); x.status = on ? '씀' : '끔'; x.off_reason = on ? null : '준이 지움'; demoSave(); },
+  async learnUndo(id) { const L = S.learn, u = L.uses.find(x => x.id === id), j = u && S.jobs.find(x => x.id === u.job_id); if (!u) return; const o = u.ref === j.id ? j : j.items.find(x => x.id === u.ref); o[u.field] = u.before || null;
+    L.uses = L.uses.filter(x => x !== u); const x = L.rules.find(y => y.id === u.rule_id); if (x) { x.status = '끔'; x.off_reason = '준이 되돌림'; } demoSave(); },
   async slipsOfJobs(ids) { return (S.slips || []).filter(x => ids.includes(x.job_id)).map(x => ({ ...x })); },
   async saveJob(job, patch, items) {
     const j = S.jobs.find(x => x.id === job.id);
@@ -257,7 +266,7 @@ const CloudAPI = {
     D.batches = Object.fromEntries(batches.data.map(b => [b.id, b]));
     D.texts = texts.data.map(t => ({ ...t, target: t.job_id ? 'job:' + t.job_id : 'batch:' + t.batch_id }));
     D.stage = Object.fromEntries(stage.data.map(s => [s.id, s.stage]));
-    await Promise.all([loadOuts(D.jobs.concat(D.removed).map(j => j.id)), loadPuts()]);
+    await Promise.all([loadOuts(D.jobs.concat(D.removed).map(j => j.id)), loadPuts(), loadLearn()]);
   },
   async slipsOfJobs(ids) {
     const out = [];
@@ -284,6 +293,10 @@ const CloudAPI = {
   async putView(id) { return CloudAPI.rpc('ledger_put_view', { p_job: id }); },
   async putFile(id, i) { return CloudAPI.rpc('ledger_put_file', { p_job: id, p_i: i }); },
   async putMark(id) { return CloudAPI.rpc('ledger_put_mark', { p_job: id }); },
+  async learnView() { return CloudAPI.rpc('ship_learn_view', {}); },
+  async learnAnswer(id, yes) { return CloudAPI.rpc('ship_learn_answer', { p_job: id, p_yes: yes }); },
+  async learnSet(id, on) { return CloudAPI.rpc('ship_learn_set', { p_id: id, p_on: on }); },
+  async learnUndo(id) { return CloudAPI.rpc('ship_learn_undo', { p_use: id }); },
   async outAdd(o) { return CloudAPI.rpc('ship_slip_out_add', { p_job: o.job_id, p_key: o.item_key, p_rev: o.rev, p_how: o.how, p_name: o.file_name, p_content: o.content }); },
   async freshSettings() { const { data, error } = await sb.from('ship_settings').select('data'); if (error) throw error; SETTINGS = (data && data[0] && data[0].data) || {}; },
   async rpc(fn, args) { const { data, error } = await sb.rpc(fn, args); if (error) throw error; return data; },
@@ -617,6 +630,7 @@ function renderSettingsTab() {
   <button class="bt bp" data-a="settings">설정 고치기</button></div>
   ${installCard()}
   <div class="cd"><b>장부 안전 규칙</b><div class="lb">새 파일 생성 없음 · 기존 장부 줄 추가만 · 임시 사본 확인 후 반영 · 장부 구조 변경 시 자동 반영 중지(항상 켜짐) · 드라이브 백업 사본 저장(준비 중)</div></div>
+  ${learnCard()}
   ${namesCard()}
   ${booksCard()}
   <div class="lb" style="text-align:center">버전 <span class="mono">${APP_VERSION}</span></div>`;
@@ -970,6 +984,7 @@ function card(j, fresh) {
   <div class="items">${it}</div>
   ${sure.length ? `<div class="lb autof">자동으로 채움: ${sure.map(esc).join(', ')}</div>` : ''}
   ${guess.length ? `<div class="lb autog" style="color:#FDE68A">자동으로 넣었어요 · 맞는지 봐 주세요: ${guess.map(esc).join(', ')}</div>` : ''}
+  ${learnLines(j, past)}
   ${past ? '<div class="lb pastj">도착일이 지난 건이에요 · 빈 칸을 안 채워도 돼요</div>' : miss.length ? `<div class="warn">빈 칸: ${miss.map(esc).join(', ')}</div>` : ''}
   ${draftOf(j.id) ? '<div class="lb draft">저장 안 한 수정 내용이 있어요. [수정]을 누르면 이어서 고칠 수 있어요.</div>' : ''}<div class="btns"><button class="bt" data-a="edit" data-j="${esc(j.id)}" style="min-height:48px">수정</button><button class="bt br" data-a="jdel" data-j="${esc(j.id)}" style="min-height:48px">삭제</button></div>
   <div><button class="bt" data-a="slips" data-j="${esc(j.id)}">출고증</button><div class="bs">${esc(slipSummary(j))}</div></div>
@@ -977,6 +992,27 @@ function card(j, fresh) {
   ${putBox(j)}
   ${DEMO && DEMO_REJECT ? rejectBox(j) : ''}
   </section>`;
+}
+// ---- 고친 것 기억(설계 33): 판단은 서버(SQL 021)가 하고 화면은 보여 주기·답·끄기만 ----
+async function loadLearn() { try { D.learn = await API.learnView(); } catch (e) { D.learn = null; } }   // SQL 021 이 없거나 못 읽으면 이 기능만 안 보임
+const LEARN_F = { dest_addr: '하차지', site_name: '현장명', receiver: '인수자', phone: '전화', lid_color: '뚜껑색', label: '라벨' };
+const learnTo = (a, b) => `${a ? esc(a) : '(빈칸)'} → <b>${esc(b)}</b>`;
+function learnLines(j, past) {
+  const L = D.learn; if (!L || L.mode !== '씀' || past) return '';
+  const now = u => String((u.ref === String(j.id) ? j : (j.items || []).find(x => String(x.id) === u.ref) || {})[u.field] ?? '');
+  const us = L.uses.filter(u => u.job_id === j.id && now(u) === u.after), as = L.asks.filter(x => x.job_id === j.id);
+  return us.map(u => `<div class="lnuse"><div class="lb">지난번에 고치신 대로 바꿨어요<br>${LEARN_F[u.field] || esc(u.field)}: ${learnTo(u.before, u.after)}</div><button class="bt sm" data-a="lnundo" data-u="${esc(u.id)}">되돌리기</button></div>`).join('')
+    + (as.length ? `<div class="lnask" role="group" aria-label="다음에도 이렇게 할지"><b>다음에도 이렇게 바꿀까요?</b>${as.map(x => `<div>${LEARN_F[x.field] || esc(x.field)}: ${learnTo(x.from, x.to)}<div class="lb">쓰는 곳: ${esc(x.where)}</div></div>`).join('')}<div class="btns"><button class="bt" data-a="lnno" data-j="${esc(j.id)}">이번만</button><button class="bt bp" data-a="lnyes" data-j="${esc(j.id)}">다음에도</button></div></div>` : '');
+}
+let LN_OFF = false;   // 꺼진 기억 펼침
+function learnCard() {
+  const L = D.learn; if (!L) return '';
+  const on = L.rules.filter(x => x.status === '씀'), off = L.rules.filter(x => x.status === '끔');
+  const row = x => `<div class="lnrow"><div><div class="lb">${LEARN_F[x.field] || esc(x.field)} · ${esc(x.scope_text)}</div><div>${learnTo(x.from_text, x.to_text)}</div><div class="lb">${x.status === '끔' ? `꺼짐: ${esc(x.off_reason || '')}` : x.used ? `지금까지 ${x.used}건에 씀` : '아직 쓴 적 없음'}</div></div><button class="bt sm" data-a="${x.status === '끔' ? 'lnon' : 'lnoff'}" data-r="${esc(x.id)}">${x.status === '끔' ? '다시 쓰기' : '지우기'}</button></div>`;
+  return `<div class="cd" id="lncard"><div class="top"><b>기억한 고침</b><span class="chip" style="margin-left:auto">${{ 씀: '쓰는 중', 기록만: '기록만 하는 중' }[L.mode] || '꺼짐'}</span></div>
+  <div class="lb">[수정]에서 고치신 것 가운데 다음에도 같은 것만 기억해요. 수량·날짜·공장·번호는 기억하지 않아요.</div>
+  ${on.map(row).join('') || '<div class="lb">아직 기억한 것이 없어요.</div>'}
+  ${off.length ? `<button class="bt sm" data-a="lnmore" aria-expanded="${LN_OFF}">꺼진 것 ${off.length}개 ${LN_OFF ? '접기' : '보기'}</button>${LN_OFF ? off.map(row).join('') : ''}` : ''}</div>`;
 }
 // ---- 장부에 넣기(설계 29): 노트북이 엑셀 장부 두 곳(월별·총 출고내역)에 적음 ----
 async function loadPuts() { try { D.puts = await API.puts(); } catch (e) {} }   // 못 읽어도(SQL 018 없음 포함) 나머지 화면은 그대로
@@ -1549,6 +1585,7 @@ function curSettings() {   // 서버에 있던 설정 그대로 + 화면에 있�
   x.factories = x.factories || {}; Object.keys(F).forEach(k => { const f = x.factories[k] || {}; x.factories[k] = { ...f, name: f.name || F[k].name }; });
   x.slip = { enabled: false, auto: false, mode: '시험', form_types: '미정', date_style: '미정', nested_copy: '미정', broken_formula: '미정', save_rule: '미정', folder_alias: {}, kg_per_bag: {}, ...(x.slip || {}) };
   x.ledger = { ...(x.ledger || {}) }; if (!['시험', '실제'].includes(x.ledger.mode)) x.ledger.mode = '끔'; if (!Array.isArray(x.ledger.companies)) x.ledger.companies = [];
+  x.learn = { ...(x.learn || {}) }; if (!['기록만', '씀'].includes(x.learn.mode)) x.learn.mode = '끔';
   return x;
 }
 const pairs = o => Object.entries(o || {}).map(([k, v]) => `${k}=${v}`).join('\n');
@@ -1579,6 +1616,9 @@ function openSettings() {
   <div class="fm">${SEL('ledger.mode', '장부에 넣기', x.ledger.mode, ['끔', '시험', '실제'])}
   <label for="s_ledger.companies">장부에 넣을 회사 (한 줄에 하나)</label><textarea id="s_ledger.companies" data-s="ledger.companies" rows="2">${esc(x.ledger.companies.join('\n'))}</textarea></div>
   <div class="lb">시험 = 사본에만 넣음, 실제 = 원본 장부에 넣음. 지금은 월별·총 출고내역만 돼요.</div>
+  ${D.learn ? `<h3 style="margin:14px 0 4px;font-size:16px">고친 것 기억</h3>
+  <div class="fm">${SEL('learn.mode', '기억하기', x.learn.mode, ['끔', '기록만', '씀'])}</div>
+  <div class="lb">기록만 = 고친 것을 적어 두기만 함, 씀 = 다음 건에 저절로 바꿔 넣음.</div>` : ''}
   <div class="lb">노트북 연결</div>
   ${(D.devices || []).map(d => `<div class="row"><span>${esc(d.name)}${d.revoked_at ? ' (끊김)' : ''}</span><span>${d.last_seen ? '마지막 ' + tm(d.last_seen) : '아직 연결 안 됨'} ${d.revoked_at ? '' : `<button class="bt br" style="min-height:36px;width:auto" data-a="drevoke" data-d="${esc(d.id)}">끊기</button>`}</span></div>`).join('') || '<div class="lb">연결된 노트북 없음</div>'}
   <button class="bt" data-a="dreg">노트북 연결 코드 만들기</button><pre class="msg" id="dtok" hidden></pre>
@@ -1597,6 +1637,7 @@ function readSettings() {   // 준이 바꾼 칸만 얹음(나머지는 서버 �
     else if (k === 'slip.kg_per_bag') x.slip.kg_per_bag = unpairs(e.value, true);
     else if (k === 'ledger.companies') x.ledger.companies = [...new Set(e.value.split('\n').map(t => t.trim()).filter(Boolean))];
     else if (k === 'ledger.mode') x.ledger.mode = v;
+    else if (k === 'learn.mode') { if (x.learn.mode === '끔') x.learn.since = new Date().toISOString(); x.learn.mode = v; }   // since: 기록을 시작한 때(그 전에 고친 칸은 자동값을 모름)
     else if (k.startsWith('slip.')) x.slip[k.slice(5)] = v;
     else if (k.includes('.')) { const [f, p] = k.split('.'); x.factories[f][p] = v; }
   });
@@ -1668,6 +1709,10 @@ document.addEventListener('click', async e => {
   if (a === 'install') { const ev = INSTALL_EVT; if (!ev) return; INSTALL_EVT = null; try { await ev.prompt(); const r = await ev.userChoice; INSTALL_MSG = r && r.outcome === 'accepted' ? '설치했어요. 홈 화면의 장부정리 아이콘으로 여세요.' : '설치를 취소했어요. Chrome 메뉴 ⋮ → 홈 화면에 추가로도 설치할 수 있어요.'; } catch (err) { INSTALL_MSG = 'Chrome 메뉴 ⋮ → 홈 화면에 추가(또는 앱 설치)를 눌러 주세요'; } render(); return; }
   if (a === 'newx') { markSeen(); render(); return; }
   if (a === 'dapprove') { if (!DEMO) return; S.q = S.q || []; const k = 'EFGHIJKLMN'[(S.qn = (S.qn || 0) + 1) % 10]; S.q.push({ id: 'jq' + S.qn, task_id: 'dq' + S.qn, company: '회사' + k, factory: null, ship_type: null, load_date: '2026-12-21', arrive_date: '2026-12-23', arrive_time: '오전 9시', dest_addr: '경기 예시시 예시로 ' + S.qn, items: [{ product: '제품A 상도', unit: '톤', qty: 3, pallets: 2, label: '있음' }] }); demoSave(); toast('시험: 업무비서에서 1건 승인했어요.'); signal(); return; }
+  if (a === 'lnundo') { b.disabled = true; await act(() => API.learnUndo(b.dataset.u)); if (!msg) toast('원래대로 돌렸어요. 다음부터 이 고침은 안 써요.'); return; }
+  if (a === 'lnyes' || a === 'lnno') { b.closest('.lnask').querySelectorAll('button').forEach(x => { x.disabled = true; }); await act(() => API.learnAnswer(b.dataset.j, a === 'lnyes')); if (!msg) toast(a === 'lnyes' ? '기억했어요. 다음 건부터 이렇게 바꿔요.' : '이번만 고친 것으로 할게요.'); return; }
+  if (a === 'lnoff' || a === 'lnon') { b.disabled = true; await act(() => API.learnSet(b.dataset.r, a === 'lnon')); if (!msg) toast(a === 'lnon' ? '다시 써요.' : '이제 안 써요. [꺼진 것]에서 되살릴 수 있어요.'); return; }
+  if (a === 'lnmore') { LN_OFF = !LN_OFF; render(); return; }
   if (a === 'lview') { const j = job(b.dataset.j); if (j) await openPutView(j); else await lost(); return; }
   if (a === 'lvget') { await getPutFile(b); return; }
   if (['lput', 'lputx', 'lputm', 'lputo'].includes(a)) {
