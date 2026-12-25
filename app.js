@@ -52,7 +52,7 @@ function freshJobs(list) {
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.12.2';
+const APP_VERSION = '0.12.3';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -518,10 +518,17 @@ function loadNames() {
   if (NM_P) return NM_P;
   NM.st = 'loading'; NM.err = '';
   NM_P = (async () => {
-    try { const r = await API.names(); NM.names = r.names; NM.aliases = r.aliases; NM.st = 'ok'; NF = { g: NF.g + 1, m: {} }; }
+    try { const r = await API.names(); NM.names = r.names; NM.aliases = r.aliases; NM.st = 'ok'; NF = { g: NF.g + 1, m: {} }; if (window.SlipMake) SlipMake.setPrintNames(printPairs()); }
     catch (e) { NM.st = 'err'; NM.err = (e && e.message) || String(e); }
   })().finally(() => { NM_P = null; });
   return NM_P;
+}
+/** 출고증에 정식명으로 찍을 말통 이름(설계 28): 준이 연결한 별칭 가운데 앞의 제품 이름이 같고 둘 다 액상 이름인 것만.
+    제품이 바뀌어 보이는 연결은 종이에 안 씀 */
+function printPairs() {
+  const id = new Map(NM.names.map(n => [n.id, n])), wet = (t, b) => WET.test(t.slice(b.length));
+  return NM.aliases.map(a => [a, id.get(a.name_id)]).filter(([a, n]) => n && a.approved_by === '준' && n.kind === '제품' && n.status === '확정' && n.auto_input !== false && a.alias !== n.name)
+    .filter(([a, n]) => { const b = a.alias.split(/\s/)[0]; return b && n.name.split(/\s/)[0] === b && wet(a.alias, b) && wet(n.name, b); }).map(([a, n]) => [a.alias, n.name]);
 }
 function nameCounts() {
   const c = { 제품: 0, 업체: 0, 규격: 0 }; let un = 0;
@@ -627,7 +634,7 @@ function checkNames() {   // 정확히 같은 별칭은 화면에서, 나머지�
   if (NF_P) return NF_P;
   NF_P = (async () => {
     for (;;) {
-      if (NM.st === 'none' || NM.st === 'loading') await loadNames();
+      if (NM.st === 'none' || NM.st === 'loading') { await loadNames(); if (NM.st === 'ok' && D.outs.length && TAB === 'pending' && !sheetOpen()) setTimeout(render, 0); }
       if (NM.st !== 'ok') { drawMarks(); return; }
       const g = NF.g, need = cardNames().filter(x => !badName(x.text) && !NF.m[nfk(x.kind, x.text)]);
       if (!need.length) { drawMarks(); return; }
@@ -1008,7 +1015,11 @@ function outStates(j) {   // 내보낸 출고증마다 마지막 것 [{key, out,
   if (FM.st !== 'ok' || !FM.list.length || !outsOf(j).length) return [];   // 양식 목록을 알아야 한 장 단위를 앎
   const keys = paperKeys(j), xs = outsOf(j), last = new Map(xs.map(x => [x.item_key, x])), r = [];
   for (const [key, out] of last) {
-    if (keys.includes(key)) r.push({ key, out, diff: SlipMake.diffPaper(out.content, paperNow(j, key, (out.content.items || []).map(x => x.k))) });
+    if (keys.includes(key)) {
+      const was = out.content.items || [], now = paperNow(j, key, was.map(x => x.k));
+      if (NM.st !== 'ok') now.items.forEach(x => { const o = was.find(y => y.k === x.k); if (o && x.unit !== '톤') x.name = o.name; });   // 정식명을 읽기 전에는 이름이 달라졌는지 모름(읽은 뒤 다시 그림)
+      r.push({ key, out, diff: SlipMake.diffPaper(out.content, now) });
+    }
     else if (!xs.some(x => keys.includes(x.item_key) && byTime(x, out) > 0)) r.push({ key, out, diff: [`이 출고증의 품목(${(out.content.items || []).map(x => `${x.name} ${x.qty}${x.unit}`).join(', ')})이 바뀌거나 빠졌어요`] });
   }
   return r;
@@ -1177,7 +1188,8 @@ async function makeSlip(j, it, okNo, picks, wet) {   // wet: 말통만 있는 �
   const key = wet ? '~' : it ? keyIn(j)(it) : '*', R = outRev(j, key, SlipMake.paperContent(j, wet || !it ? j.items : [it, ...extra], keyIn(j), !it));
   const name = (it ? SlipMake.fileName(lay.maker, f.product, it, j, extra, lay.alias) : SlipMake.refineFileName(lay, j)) + SlipMake.revTail(R.rev), F = (b, ext, type) => new File([b], `${name}.${ext}`, { type });
   const ton = it && !wet ? SlipMake.noteTon(j) : null;
-  return { product: f.product, keys: (wet || !it ? j.items : [it, ...extra]).map(keyIn(j)), warn: [...vals._warn, ...sameNo(j, vals._no), ...(left.length ? [`이 장에 안 넣은 품목: ${left.map(qtyName).join(', ')} — 다른 장에 넣었는지 확인해 주세요`] : [])], info: vals._no && !wet && tonsOf(j).length > 1 ? `차가 ${tonsOf(j).length}대라 출고번호를 나눠 찍어요: ${tonsOf(j).map(x => SlipMake.shipNo(j, x)).join(' · ')} (이 장은 ${vals._no})` : '', ask: ton && ton !== Number(it.qty) ? ton : null, name, rev: R.rev, con: R.con, chg: R.diff, was: R.last, png: F(png, 'png', 'image/png'), pdf: F(pdf, 'pdf', 'application/pdf'), xlsx: F(xlsx, 'xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') };
+  const on = (wet || !it ? j.items : [it, ...extra]).filter(x => x.unit !== '톤'), re = on.filter(x => SlipMake.printName(x) !== String(x.product || '').trim());
+  return { product: f.product, keys: (wet || !it ? j.items : [it, ...extra]).map(keyIn(j)), names: re.map(x => `${String(x.product).trim()} → ${SlipMake.printName(x)}`), warn: [...(on.length && NM.st !== 'ok' ? ['정식명 목록을 못 읽어서 품명을 건에 적힌 그대로 찍었어요. 닫고 다시 열면 또 읽어요'] : []), ...vals._warn, ...sameNo(j, vals._no), ...(left.length ? [`이 장에 안 넣은 품목: ${left.map(qtyName).join(', ')} — 다른 장에 넣었는지 확인해 주세요`] : [])], info: vals._no && !wet && tonsOf(j).length > 1 ? `차가 ${tonsOf(j).length}대라 출고번호를 나눠 찍어요: ${tonsOf(j).map(x => SlipMake.shipNo(j, x)).join(' · ')} (이 장은 ${vals._no})` : '', ask: ton && ton !== Number(it.qty) ? ton : null, name, rev: R.rev, con: R.con, chg: R.diff, was: R.last, png: F(png, 'png', 'image/png'), pdf: F(pdf, 'pdf', 'application/pdf'), xlsx: F(xlsx, 'xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') };
 }
 const nosOf = j => jobForm(j) ? [] : [...new Set(tonsOf(j).length ? tonsOf(j).map(x => SlipMake.shipNo(j, x)) : [SlipMake.shipNo(j)])].filter(Boolean);
 const sameNo = (j, no) => no && D.jobs.some(x => x.id !== j.id && nosOf(x).includes(no)) ? [`출고번호 ${no}은(는) 다른 건에도 있어요. 확인해 주세요`] : [];
@@ -1188,13 +1200,13 @@ async function openSlipView(j, key, from, okNo, picks, form) {   // key '*' = �
   const whole = key === '*' || key === '~', it = whole ? null : (j.items || []).find((x, i) => itemKey(j, x, i) === key); if (!whole && !it) return;
   svDrop(); const n = ++SV_N; cur = { slipview: j }; SV = { n, j, key, from, okNo, picks }; drawSlipView(it, '<div class="lb" id="svwait">만드는 중… 처음 한 번은 글꼴을 받느라 조금 걸려요.</div>');
   try {
-    await loadOuts([j.id]); if (!SV || SV.n !== n) return;   // 다른 기기에서 보낸 것까지 보고 차례를 정함
+    await Promise.all([loadOuts([j.id]), NM.st === 'ok' ? null : loadNames()]); if (!SV || SV.n !== n) return;   // 다른 기기에서 보낸 것까지 보고 차례를 정함
     const r = await makeSlip(j, it, okNo, picks, key === '~' ? { form } : null); if (!SV || SV.n !== n) return;
     Object.assign(SV, r, { url: URL.createObjectURL(r.png) });
     const phone = isPhone() && canSend(r.pdf);
     const rv = r.rev > 1 ? `<div class="${r.chg.length ? 'warn' : 'lb'}" id="svrev">변경본이에요(파일 이름 끝 ${esc(SlipMake.revTail(r.rev))}).${r.chg.length ? ` ${outWord(r.was)} 출고증(${tm(r.was.created_at)})에서 바뀐 것: ${r.chg.map(esc).join(' · ')}<br>받는 분께 앞의 출고증 대신 이것을 쓰라고 알려 주세요.` : ''}</div>`
       : D.outsErr ? '<div class="warn" id="svrev">전에 보낸 기록을 못 읽어서 변경본인지 확인하지 못했어요. 파일 이름에 _변경이 안 붙었을 수 있어요.</div>' : '';
-    drawSlipView(it, `${rv}${r.info ? `<div class="lb" id="svinfo">${esc(r.info)}</div>` : ''}${r.warn.map(x => `<div class="warn">${esc(x)}</div>`).join('')}
+    drawSlipView(it, `${rv}${r.info ? `<div class="lb" id="svinfo">${esc(r.info)}</div>` : ''}${r.names.length ? `<div class="lb" id="svname">품명은 연결해 둔 정식명으로 찍어요: ${r.names.map(esc).join(' · ')}</div>` : ''}${r.warn.map(x => `<div class="warn">${esc(x)}</div>`).join('')}
     ${r.ask ? `<div class="warn" id="svask">참조에 송장 ${r.ask}톤이 적혀 있어요. 지금 출고증에는 실제 수량(${esc(it.qty)}톤)만 있어요.<button class="bt sm" data-a="svinv" data-v="${r.ask}톤" style="margin-top:8px">비고에 송장 ${r.ask}톤 기준도 함께 적기</button></div>` : ''}
     <img id="svimg" src="${SV.url}" alt="출고증 미리보기" style="width:100%;background:#fff;border-radius:8px">
     ${phone ? `<button class="bt bp" data-a="svkakao" data-v="pdf">카톡으로 보내기 (PDF)</button>${canSend(r.png) ? '<button class="bt" data-a="svkakao" data-v="png">카톡으로 보내기 (그림)</button>' : ''}<div class="lb">누르면 앱 고르는 창이 떠요. 카카오톡 → 받는 사람을 고르면 보내져요.</div>`

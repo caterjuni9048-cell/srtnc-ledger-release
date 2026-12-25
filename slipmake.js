@@ -81,12 +81,16 @@
   // ---- 한 장에 여러 품목 + 송장 수량(설계 20) ----
   /** 톤이 아닌 품목 한 줄. 무게를 아는 것만(지난 출고증 기준) */
   const PACK = { 말: ['20kg/pail', () => true], 세트: ['20kg/set', p => /철근\s*방청제/.test(p)], 포: ['20kg/지대', p => /바탕\s*조정재/.test(p)] };
+  /** 종이에 찍는 이름(설계 28): 준이 정식명에 연결해 둔 말통 이름만 바꿈(건의 글자는 그대로). 표는 앱이 정식명 목록에서 넣어 줌 */
+  let PRINT = new Map();
+  const setPrintNames = m => { PRINT = new Map(m); };
+  const printName = it => { const p = str(it.product).trim(); return it.unit === '톤' ? p : PRINT.get(p) || p; };
   function extraRow(it) {
     const p = str(it.product).trim(), k = Object.prototype.hasOwnProperty.call(PACK, it.unit) && PACK[it.unit], n = Number(it.qty);
     if (!p) throw new SlipStop('이름 없는 품목이 있습니다');
     if (!k || !k[1](p)) throw new SlipStop(`${p} ${str(it.qty)}${str(it.unit)}: 한 ${str(it.unit) || '개'}의 무게를 몰라 한 장에 못 담습니다`);
     if (!(n > 0) || !Number.isInteger(n)) throw new SlipStop(`${p}: 수량이 정수가 아닙니다`);
-    return { name: p, spec: k[0], kg: n * 20, rem: n + it.unit + (str(it.lid_color).trim() ? ` (${str(it.lid_color).trim()}캡)` : '') };
+    return { name: printName(it), spec: k[0], kg: n * 20, rem: n + it.unit + (str(it.lid_color).trim() ? ` (${str(it.lid_color).trim()}캡)` : '') };
   }
   /** 건의 '송장 표기' 칸 → 톤 수. 비었으면 null, 못 읽으면 멈춤 */
   function invoiceTon(job) {
@@ -210,7 +214,7 @@
   /** 파일 이름(노트북 프로그램과 같은 순서, 번호만 뺌) */
   function fileName(maker, short, item, job, extra = [], alias = []) {   // alias: 액상 품명에 쓰는 다른 이름도 앞에서 뺌
     const d = ymd(job.arrive_date), tail = job.ship_type === '당착' ? '당착' : DOW[d.getUTCDay()] + '도착', wet = item.unit !== '톤', inv = wet ? null : invFor(job, item);
-    const one = x => { const p = str(x.product).trim(); const a = [short, ...alias].find(y => p.startsWith(y) && p.slice(y.length).trim()); return (a ? p.slice(a.length).trim() : p) + Number(x.qty) + x.unit; };
+    const one = x => { const p = printName(x); const a = [short, ...alias].find(y => p.startsWith(y) && p.slice(y.length).trim()); return (a ? p.slice(a.length).trim() : p) + Number(x.qty) + x.unit; };
     const make = ex => [...(maker && maker !== short ? [maker] : []), short, ...(wet ? [one(item), ...ex] : [Number(item.qty) + item.unit]), str(job.site_name), str(job.arrive_date).replace(/-/g, ''), tail, ...(inv ? [`송장${inv}톤기준`] : []), ...(wet ? [] : ex)].join('_').replace(/[\\/:*?"<>|\r\n\t]/g, '');
     const full = make(extra.map(one));   // 폰은 파일 이름이 255바이트까지(한글 3바이트): 길면 품목 이름을 줄임
     return extra.length && new TextEncoder().encode(full).length > 230 ? make([`외${extra.length}품목`]) : full;
@@ -229,7 +233,7 @@
   const flat = v => str(v).replace(/\s+/g, ' ').trim();
   function paperContent(job, items, keyOf, whole) {   // whole: 현장명이 곧 번호인 양식(출고번호 칸을 따로 안 씀)
     return { site: flat(job.site_name), addr: flat(job.dest_addr), date: str(job.arrive_date), time: flat(job.arrive_time), dang: job.ship_type === '당착', who: flat(job.receiver), tel: flat(job.phone), inv: flat(job.invoice_note), no: whole ? '' : shipNo(job, items[0]),
-      items: items.map(x => ({ k: str(keyOf(x)), name: flat(x.product), qty: Number(x.qty) || 0, unit: str(x.unit), lid: flat(x.lid_color) })) };
+      items: items.map(x => ({ k: str(keyOf(x)), name: flat(printName(x)), qty: Number(x.qty) || 0, unit: str(x.unit), lid: flat(x.lid_color) })) };
   }
   const PAPER = [['site', '현장명'], ['addr', '주소'], ['date', '도착'], ['time', '시간'], ['who', '인수자'], ['tel', '전화'], ['inv', '송장 표기'], ['no', '출고번호']];
   /** 달라진 것 목록(없으면 빈 목록). a=내보낸 것, b=지금 */
@@ -452,6 +456,6 @@
     }
   }
 
-  const api = { SlipStop, hasSido, fillSido, cleanAddr, regionName, sheetName, breakAddr, longDate, shortDate, values, refineValues, refineFileName, splitTime, siteNoOk, nextNo, fileName, guessShort, shipNo, paperContent, diffPaper, revTail, extraRow, invoiceTon, noteTon, rowGrid, place, unzip, zip, setCell, makeXlsx, makePdf, drawPreview, NOTE };
+  const api = { SlipStop, hasSido, fillSido, cleanAddr, regionName, sheetName, breakAddr, longDate, shortDate, values, refineValues, refineFileName, splitTime, siteNoOk, nextNo, fileName, guessShort, setPrintNames, printName, shipNo, paperContent, diffPaper, revTail, extraRow, invoiceTon, noteTon, rowGrid, place, unzip, zip, setCell, makeXlsx, makePdf, drawPreview, NOTE };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.SlipMake = api;
 })(typeof window !== 'undefined' ? window : globalThis);
