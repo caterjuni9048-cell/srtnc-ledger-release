@@ -11,7 +11,7 @@
     const f = x.factories || {};
     Object.keys(CFG.FACTORY).forEach(k => { const n = f[k] && f[k].name; if (typeof n === 'string' && n.trim()) CFG.FACTORY[k].name = n.trim(); });
     CFG.SLIP = x.slip && typeof x.slip === 'object' ? x.slip : {};
-    CFG.LEDGER = x.ledger && typeof x.ledger === 'object' ? { mode: x.ledger.mode, companies: Array.isArray(x.ledger.companies) ? x.ledger.companies : [], day_items: Object.fromEntries(Object.entries(x.ledger.day_items || {}).map(([f, l]) => [f, (Array.isArray(l) ? l : []).filter(e => Array.isArray(e) && e[0] && ['톤', '말', '세트', '포'].includes(e[1]))])) } : {};
+    CFG.LEDGER = x.ledger && typeof x.ledger === 'object' ? { mode: x.ledger.mode, companies: Array.isArray(x.ledger.companies) ? x.ledger.companies : [], in_items: (Array.isArray(x.ledger.in_items) ? x.ledger.in_items : []).filter(i => Array.isArray(i) && i[0]).map(i => i.slice(0, 3).map(v => String(v || ''))), day_items: Object.fromEntries(Object.entries(x.ledger.day_items || {}).map(([f, l]) => [f, (Array.isArray(l) ? l : []).filter(e => Array.isArray(e) && e[0] && ['톤', '말', '세트', '포'].includes(e[1]))])) } : {};
   }
   const DOW = ['일', '월', '화', '수', '목', '금', '토'];
   function d(s) { const [y, m, dd] = String(s).split('-').map(Number); return new Date(Date.UTC(y, m - 1, dd)); }

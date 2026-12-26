@@ -52,7 +52,7 @@ function freshJobs(list) {
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.19.0';
+const APP_VERSION = '0.20.0';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -125,7 +125,7 @@ const demoPutView = id => { const t = (r, a, n) => ({ r, new: n || 0, t: a }), H
   const p = (sheet, title, file, r) => ({ sheet, title, file, cols: [['A', 25], ['B', 25], ['C', 110], ['D', 30], ['E', 60], ['F', 190], ['G', 70], ['I', 90]], merge: [[r, 6, r + 1, 6]], rows: [H, t(r - 2, ['12', '22', '제품A 모르타르', 'kg', '24,000', '경기 예시시 예시로 1', '예시-1', '']), t(r - 1, ['12', '23', '제품B 모르타르', 'kg', '18,000', '경기 예시시 예시로 2', '예시-2', '']), t(r, ['12', '25', '제품A 모르타르', 'kg', '25,500', '경기 예시시 예시로 3', '예시-3', '송장 27톤'], 1), t(r + 1, ['', '', '제품A 프라이머', 'kg', '60', '', '', ''], 1), { ...t(r + 2, ['합계', '', '', '', '67,560', '', '', '']), bg: ['fff2cc', '', '', '', 'fff2cc'] }] });
   return { at: new Date().toISOString(), view: { 월별: p('202612', '', 0, 41), 총출고: p('총출고내용', '', 1, 555), 현장: p('제품A_예시', '예시 현장', 1, 20) }, files: [{ name: '1. 가짜 월별.xlsx', size: 1, here: true }, { name: '3. 가짜 총출고.xlsx', size: 1, here: true }] }; };
 const DemoAPI = {
-  async load() { Ship.setConfig(S.settings || DEMO_CFG); demoLoad(); D.slips = (S.slips || []).map(x => ({ ...x })); D.devices = S.devices || []; await loadOuts(D.jobs.concat(D.removed).map(j => j.id)); await loadPuts(); await loadDays(); await loadLearn(); },
+  async load() { Ship.setConfig(S.settings || DEMO_CFG); demoLoad(); D.slips = (S.slips || []).map(x => ({ ...x })); D.devices = S.devices || []; await loadOuts(D.jobs.concat(D.removed).map(j => j.id)); await loadPuts(); await loadDays(); await loadJournals(); await loadLearn(); },
   async saveSettings(x) { S.settings = x; demoSave(); await DemoAPI.recheck(); },
   async freshSettings() {},
   async outsOfJobs(ids) { if (window.__demoOutsFail) throw new Error('시험: 기록 실패'); return (S.outs || []).filter(x => ids.includes(x.job_id)).map(x => ({ ...x })); },   // 시험용 손잡이: window.__demoOutsFail
@@ -166,6 +166,11 @@ const DemoAPI = {
   async daySet(id, st, o) { const x = (S.days || []).find(y => y.id === id); Object.assign(x, { status: st, reasons: [], look: [], result: null, updated_at: new Date().toISOString() }, o || {}); demoSave(); return st; },
   async dayCancel(id) { return this.daySet(id, '취소'); }, async dayMark(id) { return this.daySet(id, '이미 있음'); }, async dayAsk(id, same, asis) { return this.daySet(id, '대기', { same_ok: same, as_is: asis }); },
   async dayView(id) { return demoPutView(id); }, async dayFile(id, i) { return this.putFile(id, i); },
+  async journals() { if (window.__demoJnFail) throw new Error('시험: 일지 실패'); const g = (S.settings || {}).ledger || {}; return { mode: (g.journal_since && g.journal) || '끔', since: g.journal_since || null, ins: (S.ins || []).filter(x => !x.gone).map(x => ({ ...x })), rows: (S.journals || []).map(x => ({ ...x })) }; },   // 서버 ledger_journal_* 와 같은 규칙. 시험용 손잡이: window.__demoJnFail
+  async inAdd(rows) { if (window.__demoJnFail) throw new Error('시험: 입고 적기 실패'); S.ins = S.ins || []; let n = 0; rows.forEach(r => { if (S.ins.some(x => x.id === r.id)) return; n++; S.ins.unshift({ ...r }); }); demoSave(); if (window.__demoInCut) { window.__demoInCut = false; throw new Error('시험: 답이 끊김'); } return n; },
+  async inDrop(id) { const x = (S.ins || []).find(y => y.id === id); if (x) x.gone = true; demoSave(); return !!x; },
+  async journalAsk(id) { const x = (S.journals || []).find(y => y.id === id); Object.assign(x, { status: '대기', reasons: [] }); demoSave(); return '대기'; },
+  async journalView(id) { return demoPutView(id); }, async journalFile(id, i) { return this.putFile(id, i); },
   async learnView() {   // 기억(설계 33). 시험용 손잡이: window.__demoLearn(가짜 자료 넣기), window.__demoLearnFail
     if (window.__demoLearnFail) throw new Error('시험: 기억 실패');
     if (window.__demoLearn) { S.learn = window.__demoLearn; window.__demoLearn = null; demoSave(); }
@@ -272,7 +277,7 @@ const CloudAPI = {
     D.batches = Object.fromEntries(batches.data.map(b => [b.id, b]));
     D.texts = texts.data.map(t => ({ ...t, target: t.job_id ? 'job:' + t.job_id : 'batch:' + t.batch_id }));
     D.stage = Object.fromEntries(stage.data.map(s => [s.id, s.stage]));
-    await Promise.all([loadOuts(D.jobs.concat(D.removed).map(j => j.id)), loadPuts(), loadDays(), loadLearn()]);
+    await Promise.all([loadOuts(D.jobs.concat(D.removed).map(j => j.id)), loadPuts(), loadDays(), loadJournals(), loadLearn()]);
   },
   async slipsOfJobs(ids) {
     const out = [];
@@ -307,6 +312,12 @@ const CloudAPI = {
   async dayAsk(id, same, asis) { return CloudAPI.rpc('ledger_day_retry', { p_id: id, p_same_ok: same || [], p_as_is: !!asis }); },
   async dayView(id) { return CloudAPI.rpc('ledger_day_view', { p_id: id }); },
   async dayFile(id, i) { return CloudAPI.rpc('ledger_day_file', { p_id: id, p_i: i }); },
+  async journals() { return CloudAPI.rpc('ledger_journal_list', {}); },
+  async inAdd(rows) { return CloudAPI.rpc('ledger_in_add', { p_rows: rows }); },
+  async inDrop(id) { return CloudAPI.rpc('ledger_in_drop', { p_id: id }); },
+  async journalAsk(id) { return CloudAPI.rpc('ledger_journal_retry', { p_id: id }); },
+  async journalView(id) { return CloudAPI.rpc('ledger_journal_view', { p_id: id }); },
+  async journalFile(id, i) { return CloudAPI.rpc('ledger_journal_file', { p_id: id, p_i: i }); },
   async learnView() { return CloudAPI.rpc('ship_learn_view', {}); },
   async learnAnswer(id, yes) { return CloudAPI.rpc('ship_learn_answer', { p_job: id, p_yes: yes }); },
   async learnSet(id, on) { return CloudAPI.rpc('ship_learn_set', { p_id: id, p_on: on }); },
@@ -581,7 +592,7 @@ function renderHome() {
   <div class="cd"><span class="lb">처리 대기</span><b class="mono">${P.length}건</b></div>
   <div class="cd"><span class="lb">출고증 만들어짐</span><b class="mono">${made}건</b></div>
   <div class="cd"><span class="lb">${DEMO ? '구조 경고' : '장부에 넣음'}</span>${DEMO ? `<b class="mono" style="color:${DEMO_SCHEMA ? 'var(--rd)' : 'inherit'}">${DEMO_SCHEMA ? 1 : 0}건</b>` : D.putsBad ? '<b style="font-size:16px">확인 불가</b>' : `<b class="mono" id="kpiput">${D.puts.filter(x => x.status === '들어감').length}건</b>`}</div></div>
-  ${dayHome()}
+  ${dayHome()}${jnHome()}
   ${treeCard()}
   ${first ? `<div class="cd"><div class="top"><b>먼저 처리할 출고</b><button class="bt sm" style="margin-left:auto" data-a="tab" data-v="pending">전체 보기 ▶</button></div>
   <div class="row"><span>회사</span><span>${esc(first.company || '회사 미정')}</span></div><div class="row"><span>도착</span><span class="mono">${first.arrive_date ? Ship.md(first.arrive_date) : '날짜 미정'} ${esc(first.arrive_time || '')}</span></div>
@@ -608,7 +619,7 @@ function renderInput() {
   const facs = Object.keys(Ship.CFG.FACTORY || {});
   const S2 = (id, label, list, v, ask) => `<label for="${id}">${label}</label><select id="${id}">${ask ? `<option value="">고르기</option>` : ''}${list.map(([k, t]) => `<option value="${esc(k)}" ${k === v ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>`;
   const P = f => { const n = picked(f), l = PKIND[f][1]; return `<span>${l}</span><button class="pk ${n ? '' : 'no'}" id="in_${f}" data-a="ipick" data-f="${f}" aria-label="${l} ${n ? esc(n.name) + ' 바꾸기' : '고르기'}" ${NM.st === 'ok' ? '' : 'disabled'}>${n ? esc(n.name) : NM.st === 'ok' ? '고르기' : NM.st === 'err' ? '불러오기 실패' : '불러오는 중…'}</button>`; };
-  return dayCard() + `<div class="cd"><div class="top"><b>기존 장부 기준 입력</b><span class="chip soon">저장 준비 중</span></div>
+  return dayCard() + jnCard() + `<div class="cd"><div class="top"><b>기존 장부 기준 입력</b><span class="chip soon">저장 준비 중</span></div>
   <div class="lb">직접 입력한 건은 서버에 저장했다가, 노트북이 켜지면 임시 사본 확인 후 기존 장부에 줄로 추가할 예정이에요. 저장 기능은 다음 단계에서 붙어요.</div>
   ${NM.st === 'err' ? `<div class="warn" role="alert">정식명을 불러오지 못했어요: ${esc(NM.err)}</div><button class="bt" data-a="iretry">다시 불러오기</button>` : ''}
   <div class="fm"><label for="in_date">날짜</label><input id="in_date" type="date" value="${esc(IN.date)}">
@@ -1069,7 +1080,7 @@ async function pollPuts() {   // 기다리는 건이 있을 때만 상태만 다
 setInterval(pollPuts, 30e3);
 // ---- 노트북 엑셀 작업의 진행과 걸리는 시간(설계 37): 노트북이 5초마다 알린 것을 읽고, 초는 앱이 셈 ----
 let WK = { ok: false, off: 0, checks: [], works: [], next: 0, busy: false };
-const WK_PUT = '장부 넣기', WK_MAKE = '출고증 만들기', WK_SAVE = '출고증 저장', WK_DAY = '생산일보 적기', WK_LOST = 45e3;
+const WK_PUT = '장부 넣기', WK_MAKE = '출고증 만들기', WK_SAVE = '출고증 저장', WK_DAY = '생산일보 적기', WK_JN = '일지 적기', WK_LOST = 45e3;
 const wkNow = () => Date.now() + WK.off;   // 서버 시계(폰 시계가 틀려도 맞게)
 const wkRun = w => w.state === '하는 중', wkLive = w => wkRun(w) && wkNow() - Date.parse(w.updated_at) < WK_LOST;
 const wkLost = w => wkRun(w) && !wkLive(w) && wkNow() - Date.parse(w.updated_at) < 30 * 60e3 && !([WK_PUT, WK_DAY].includes(w.kind) && w.jobs.length && !(w.kind === WK_DAY ? D.days : D.puts).some(x => w.jobs.includes(w.kind === WK_DAY ? x.id : x.job_id) && ['처리중', '교체중'].includes(x.status)));   // 끝 소식만 못 온 것은 뺌(건 상태는 따로 확실히 옴)
@@ -1083,7 +1094,7 @@ function wkNeed(kind, n) {   // n건을 넣는 데 걸릴 초. 기록이 없으�
   const last = wkOld(kind)[0]; if (!last) return null;
   return last.plan.reduce((a, p) => a + (wkUnit(kind, p.k) || 0) * (wkMany(kind).includes(p.k) ? n : 1), 0);
 }
-const wkMany = kind => ({ [WK_PUT]: ['put', 'pic'], [WK_DAY]: ['put', 'pic'], [WK_MAKE]: ['make'], [WK_SAVE]: ['save'] })[kind] || [];   // 건수만큼 늘어나는 단계
+const wkMany = kind => ({ [WK_PUT]: ['put', 'pic'], [WK_DAY]: ['put', 'pic'], [WK_JN]: ['put', 'pic'], [WK_MAKE]: ['make'], [WK_SAVE]: ['save'] })[kind] || [];   // 건수만큼 늘어나는 단계
 function wkState(w) {   // {sec: 지난 초, left: 남은 초|null, pct, slow, t}
   const add = Math.max(0, (wkNow() - Date.parse(w.updated_at)) / 1000), step = Number(w.step_sec) + add, sec = Math.max(0, (wkNow() - Date.parse(w.started_at)) / 1000);
   const p = w.plan[w.at], n = Math.max(1, p.n), us = w.plan.map(x => wkUnit(w.kind, x.k)), t = p.n > 1 ? `${p.t} ${Math.min(w.i + 1, p.n)}/${p.n}` : p.t;
@@ -1151,7 +1162,7 @@ async function loadWorks() {
 }
 async function wkChanged() {   // 작업이 시작되거나 끝났으면 건 상태도 새로. 창이 열려 있거나 입력 중이면 화면은 안 바꿈
   const was = JSON.stringify([D.puts, D.files]); await loadPuts(); await loadFiles(D.jobs.map(j => j.id));
-  await loadDays(); if (TAB === 'input' && !sheetOpen()) drawDays();
+  await Promise.all([loadDays(), loadJournals()]); if (TAB === 'input' && !sheetOpen()) { drawDays(); drawJournals(); }
   if (JSON.stringify([D.puts, D.files]) !== was && !sheetOpen() && ['home', 'pending', 'history'].includes(TAB)) render();
 }
 setInterval(() => { if (document.visibilityState === 'hidden' || (!DEMO && !uid)) return; if (Date.now() >= WK.next) loadWorks(); else wkDraw(); }, 1000);
@@ -1274,9 +1285,78 @@ async function dayClick(a, b) {
   await act(() => a === 'dyx' ? API.dayCancel(x.id) : a === 'dym' ? API.dayMark(x.id) : API.dayAsk(x.id, a === 'dyo' ? x.look : [], a === 'dyi'));
   if (!msg) toast(a === 'dyx' ? '뺐어요.' : a === 'dym' ? '이미 적은 것으로 표시했어요.' : '다시 걸었어요.');
 }
+// ---- 일일생산일지·일일업무일지(설계 39): 오늘 입고 적기 + 노트북이 적은 날짜별 일지의 상태 ----
+const GI_UNIT = ['톤', '장', '말', '세트', '포', 'kg', '톤백', 'box'], JN = () => D.jn || { mode: '끔', ins: [], rows: [] }, GI0 = () => ({ date: '', fac: '', item: '', qty: '', unit: '', maker: '', memo: '', ids: {}, off: null, more: false, all: false });
+let GI = GI0();
+async function loadJournals() { try { const r = await API.journals(); D.jn = { mode: r.mode, since: r.since, ins: r.ins || [], rows: r.rows || [] }; D.jnBad = false; } catch (e) { D.jnBad = true; } }   // SQL 024 없음 포함: 나머지 화면은 그대로
+const jnOn = () => !D.jnBad && JN().mode !== '끔', jnLate = x => ['대기', '교체중'].includes(x.status) && ((x.days || []).at(-1) || x.day) < addDay(kstToday(), -1), jnStuck = () => jnOn() ? JN().rows.filter(x => ['확인 필요', '실패'].includes(x.status) || jnLate(x)) : [];   // 하루가 지나도 못 적은 것도 알림
+function inKnown() {   // 고르기 단추: 서버 설정 in_items([품목, 단위, 업체])와 최근 적은 것
+  const seen = new Set(), out = []; for (const [item, unit, maker] of (putCfg().in_items || []).concat(JN().ins.map(x => [x.item, x.unit, x.maker]))) if (item && !seen.has(item)) { seen.add(item); out.push([item, unit, maker || '']); }
+  return out.slice(0, 16);
+}
+function inRow() {   // 적은 칸 → {row} 또는 {why}. 같은 내용을 다시 보내면 같은 번호(두 번 안 들어감)
+  const day = GI.date || kstToday(), q = qtyOf(String(GI.qty).trim()), item = GI.item.trim();
+  if (day > kstToday() || day < addDay(kstToday(), -60)) return { why: '들어온 날은 오늘까지, 60일 안에서 골라 주세요.' };
+  if (!item && !String(GI.qty).trim()) return { why: '' }; if (!item) return { why: '들어온 것을 적어 주세요.' };
+  if (q == null || q > 1e7) return { why: '수량은 0보다 큰 숫자로 적어 주세요.' }; if (!GI_UNIT.includes(GI.unit)) return { why: '단위를 골라 주세요.' };
+  const row = { day, factory: GI.fac, item, maker: GI.maker.trim(), qty: q, unit: GI.unit, memo: GI.memo.trim() }, k = JSON.stringify(row); return { row: { id: GI.ids[k] = GI.ids[k] || newId(), ...row } };
+}
+const inText = x => `${Ship.md(x.day)} ${facName(x.factory)} · ${x.item} ${Number(x.qty).toLocaleString('ko-KR')}${x.unit}${x.maker ? ` · ${x.maker}` : ''}`;
+function inLineHtml() {
+  const { row, why } = inRow(); if (!row) return why ? `<div class="warn">${esc(why)}</div>` : '<div class="lb">공장에 들어온 원료나 지대를 하나씩 적어 주세요.</div>';
+  const same = JN().ins.some(x => x.day === row.day && x.factory === row.factory && x.item === row.item);
+  return `<div class="good" id="insum">${esc(inText(row))}</div>${same ? '<div class="warn">이날 이미 적은 줄이 아래에 있어요. 더 들어온 것이면 그대로 적으세요.</div>' : ''}${JN().since && row.day < JN().since ? `<div class="warn">${Ship.md(JN().since)} 전의 일지는 자동으로 고치지 않아요. 적어 두기만 해요.</div>` : ''}`;
+}
+function inForm() {
+  const facs = Object.keys(Ship.CFG.FACTORY || {}); if (!facs.includes(GI.fac)) GI.fac = facs[0] || '';
+  const f = (k, l, more) => `<div class="fm"><label for="in_i${k}">${l}</label><input id="in_i${k}" data-in="${k}" autocomplete="off" value="${esc(GI[k])}" ${more}></div>`;
+  return `<div class="fm"><label for="in_idate">들어온 날</label><input id="in_idate" data-in="date" type="date" max="${kstToday()}" value="${esc(GI.date || kstToday())}"></div>
+  <div class="chips" role="group" aria-label="들어온 공장">${facs.map(x => `<button class="fc ${GI.fac === x ? 'on' : ''}" data-a="infac" data-v="${esc(x)}" aria-pressed="${GI.fac === x}">${esc(facName(x))}</button>`).join('')}</div>
+  ${inKnown().length ? `<div class="chips" role="group" aria-label="들어온 것 고르기">${inKnown().map(([n], i) => `<button class="fc ${GI.item === n ? 'on' : ''}" data-a="inpick" data-v="${i}" aria-pressed="${GI.item === n}">${esc(n)}</button>`).join('')}</div>` : ''}
+  ${f('item', '들어온 것', 'maxlength="80"')}
+  <div class="fm"><label for="in_iqty">수량</label><div class="inq"><input id="in_iqty" data-in="qty" inputmode="decimal" autocomplete="off" class="mono" value="${esc(GI.qty)}"><select id="in_iunit" data-in="unit" aria-label="단위"><option value="">단위</option>${GI_UNIT.map(u => `<option ${GI.unit === u ? 'selected' : ''}>${u}</option>`).join('')}</select></div></div>
+  ${f('maker', '업체', 'maxlength="60" placeholder="모르면 비워 두세요"')}${f('memo', '비고', 'maxlength="100" placeholder="없으면 비워 두세요"')}
+  <div id="inline" role="status">${inLineHtml()}</div><button class="bt bp" id="insave" data-a="insave" ${inRow().row ? '' : 'disabled'}>입고 적기</button>`;
+}
+function setIn(e) { const t = e.target, k = t && t.dataset && t.dataset.in; if (!k) return; GI[k] = t.value; $('inline').innerHTML = inLineHtml(); $('insave').disabled = !inRow().row; }
+function inList() {
+  const xs = JN().ins, show = GI.more ? xs : xs.slice(0, 5); if (!xs.length) return '';
+  return `<div class="lb">최근에 적은 입고</div>${show.map(x => `<div class="dyi" data-in-id="${esc(x.id)}"><b>${esc(inText(x))}</b>${x.memo ? `<div class="lb">비고: ${esc(x.memo)}</div>` : ''}<div class="chips"><button class="bt sm ${GI.off === x.id ? 'br' : ''}" data-a="${GI.off === x.id ? 'indrop' : 'inask'}" data-d="${esc(x.id)}">${GI.off === x.id ? '정말 지우기' : '지우기'}</button></div></div>`).join('')}${xs.length > 5 ? `<button class="bt sm" data-a="inmore" aria-expanded="${GI.more}">${GI.more ? '접기' : `${xs.length}개 모두 보기`}</button>` : ''}`;
+}
+const jnTitle = x => `일일${x.file} ${x.sheet}`;
+function jnRow(x) {
+  const s = x.status, bad = ['확인 필요', '실패'].includes(s) || jnLate(x), why = (x.reasons || []).map(t => `<div>${esc(t)}</div>`).join('');
+  const t = jnLate(x) ? '하루가 지나도 못 적었어요. 노트북에서 그 엑셀이 열려 있는지 봐 주세요.' : s === '대기' ? '노트북이 5분마다 확인해서 적어요' : s === '교체중' ? '노트북이 적는 중' : s === '이미 있음' ? '이미 있는 시트라 그대로 뒀어요' : s === '사본만' ? '시험: 사본에만 적었어요' : s === '들어감' ? `일지에 적었어요 · ${tm(x.updated_at)}` : '일지는 그대로예요.';
+  const b = (x.view && ['들어감', '사본만'].includes(s) ? dayBtn(x, 'jnview', '미리보기 · 엑셀') : '') + (['확인 필요', '실패', '사본만'].includes(s) ? dayBtn(x, 'jnr', '다시 해 보기') : '');
+  return `<div class="dyi" data-jn="${esc(x.id)}"><div class="top"><b>${esc(jnTitle(x))}</b><span class="chip ${['들어감', '이미 있음'].includes(s) ? 'ok' : bad ? 'am' : ''}" style="margin-left:auto">${esc(s === '들어감' ? '적음' : s)}</span></div><div class="${bad ? 'warn' : 'lb'}">${bad ? why + t : t + why}</div>${b ? `<div class="chips">${b}</div>` : ''}</div>`;
+}
+function jnList() {
+  const xs = JN().rows, live = xs.filter(x => ['확인 필요', '실패', '교체중', '대기'].includes(x.status)), done = xs.filter(x => !live.includes(x)), show = GI.all ? done : done.slice(0, 2);
+  return `${JN().mode === '시험' ? '<div class="lb">시험 모드: 사본에만 적고 원본 일지는 그대로 둬요.</div>' : ''}${live.concat(show).map(jnRow).join('') || '<div class="lb">아직 자동으로 적은 일지가 없어요. 그날 저녁 7시가 지나면 적어요.</div>'}${done.length > 2 ? `<button class="bt sm" data-a="jnmore" aria-expanded="${GI.all}">${GI.all ? '접기' : `끝난 것 ${done.length}개 모두 보기`}</button>` : ''}`;
+}
+function jnCard() {
+  if (D.jnBad) return '<div class="cd" id="jncard"><b>오늘 입고 · 일지</b><div class="lb">일지 상태를 못 읽었어요. 잠시 뒤 다시 열어 주세요.</div></div>';
+  return !jnOn() ? '' : `<div class="cd" id="incard"><b>오늘 입고</b>${inForm()}<div id="inlist">${inList()}</div></div><div class="cd" id="jncard"><b>일일생산일지 · 일일업무일지</b><div id="jnlist">${jnList()}</div></div>`;
+}
+const jnHome = () => { const n = jnStuck().length; return n ? `<div class="cd" id="homejn"><div class="warn">일지에서 확인할 것 ${n}건</div><button class="bt sm" data-a="tab" data-v="input">확인하기</button></div>` : ''; };
+function drawJournals() { if ($('inlist')) $('inlist').innerHTML = inList(); if ($('jnlist')) $('jnlist').innerHTML = jnList(); }   // 적는 칸은 안 건드림
+async function jnClick(a, b) {
+  if (a === 'infac') { GI.fac = b.dataset.v; render(); return; }
+  if (a === 'inpick') { const [item, unit, maker] = inKnown()[+b.dataset.v]; Object.assign(GI, { item, unit: GI_UNIT.includes(unit) ? unit : '', maker }); render(); const q = $('in_iqty'); if (q) q.focus(); return; }
+  if (a === 'inmore') { GI.more = !GI.more; drawJournals(); return; } if (a === 'jnmore') { GI.all = !GI.all; drawJournals(); return; }
+  if (a === 'inask') { GI.off = b.dataset.d; drawJournals(); return; }
+  if (a === 'insave') {
+    const { row } = inRow(); if (!row) return; b.disabled = true; b.textContent = '적는 중…';
+    await act(async () => { await API.inAdd([row]); GI = { ...GI0(), fac: GI.fac, date: GI.date }; }); if (!msg) toast('입고를 적었어요. 일지에 저절로 들어가요.'); return;
+  }
+  if (a === 'indrop') { b.disabled = true; GI.off = null; await act(() => API.inDrop(b.dataset.d)); if (!msg) toast('지웠어요.'); return; }
+  const x = JN().rows.find(y => y.id === b.dataset.d); if (!x) { await refresh(); return; }
+  if (a === 'jnview') { await openPutView(null, x); return; }
+  b.disabled = true; await act(() => API.journalAsk(x.id)); if (!msg) toast('다시 걸었어요.');
+}
 // ---- 장부 미리보기·엑셀(설계 32): 노트북이 넣은 직후 엑셀 화면에서 읽어 올린 글자를 그대로 그림 ----
 let LV = null, LV_N = 0;
-const LV_NAME = { 월별: '월별 출고내역', 총출고: '총 출고내역', 현장: '현장 시트' };
+const LV_NAME = { 월별: '월별 출고내역', 총출고: '총 출고내역', 현장: '현장 시트', 생산일지: '일일생산일지', 업무일지: '일일업무일지' };
 function putTable(p) {   // {sheet, title, cols:[[열, 너비]], rows:[{r, new, t, bg}], merge:[[r1,c1,r2,c2]]}
   const cs = p.cols.map(c => c[0].charCodeAt(0) - 64), rs = p.rows.map(x => x.r), skip = new Set(), span = {};
   for (const [r1, c1, r2, c2] of p.merge || []) {   // 보이는 줄·열만 세어 합침
@@ -1291,7 +1371,7 @@ const lvFile = (name, at) => { const d = new Date(at), z = n => String(n).padSta
 function drawPutView(body) {
   const j = LV.j, d = LV.d, x = d || putOf(j) || {}, r = x.result || {};
   $('sh').innerHTML = `<h2 id="shT" style="margin:0;font-size:19px">장부 미리보기</h2>
-  <div class="lb">${esc(d ? dayTitle(d) : jobName(j))}${r.no && !d ? ` · ${esc(r.no)}` : ''} · ${x.status === '사본만' ? '시험: 사본에만 넣음' : d ? '생산일보에 적음' : '장부에 넣음'}</div>
+  <div class="lb">${esc(d ? d.file ? jnTitle(d) : dayTitle(d) : jobName(j))}${r.no && !d ? ` · ${esc(r.no)}` : ''} · ${x.status === '사본만' ? '시험: 사본에만 넣음' : d ? d.file ? '일지에 적음' : '생산일보에 적음' : '장부에 넣음'}</div>
   ${body}
   <div class="btns"><button class="bt" data-a="close">닫기</button></div><div class="lb" id="shMsg" role="status"></div>`;
   $('sheet').classList.add('on');
@@ -1300,11 +1380,11 @@ async function openPutView(j, d) {   // d: 생산일보 줄이면 그 줄
   const n = ++LV_N, x = d || putOf(j), who = d || j; cur = { putview: who }; LV = { n, j, d }; drawPutView('<div class="lb" id="lvwait">불러오는 중…</div>');
   const mine = () => LV && LV.n === n && cur && cur.putview === who;
   try {
-    const v = await (d ? API.dayView(d.id) : API.putView(j.id)); if (!mine()) return;
+    const v = await (d ? d.file ? API.journalView(d.id) : API.dayView(d.id) : API.putView(j.id)); if (!mine()) return;
     if (!v) { drawPutView('<div class="warn" id="lverr">노트북이 아직 올리는 중이에요. 5분쯤 뒤에 다시 눌러 주세요. 장부에는 이미 들어갔어요.</div>'); return; }
     if (!isPhone() && BK.st !== 'ok') { await loadBooks(); if (!mine()) return; }   // 원본 자리를 알아야 [장부 열기]가 나옴. 못 읽으면 사본만
     LV.files = v.files || []; const opens = LV.files.map(f => { const b = bookNamed(f.name); return b ? openBtn('book', b.rel_path, '장부 열기 · ' + f.name.replace(/\.xlsx$/, '')) : ''; }).join(''); LV.at = (x && x.updated_at) || v.at;
-    drawPutView(`<div class="lb">노란 줄이 이번에 넣은 줄이에요. 넣은 직후의 모습이라, 그 뒤에 장부를 고쳤으면 지금 장부와 다를 수 있어요. 표는 옆으로 밀어서 보세요.</div>
+    drawPutView(`<div class="lb">${d && d.file ? '이번에 적은 시트예요.' : '노란 줄이 이번에 넣은 줄이에요.'} 넣은 직후의 모습이라, 그 뒤에 장부를 고쳤으면 지금 장부와 다를 수 있어요. 표는 옆으로 밀어서 보세요.</div>
     ${Object.entries(v.view || {}).map(([k, p]) => `<div class="lvh"><b>${esc(LV_NAME[k] || k)}</b> <span class="lb">${esc(p.sheet)}${p.title && k === '현장' ? ` · ${esc(p.title)}` : ''}</span></div>${putTable(p)}`).join('')}
     ${opens ? `<div class="lvh"><b>장부를 고치려면</b></div><div class="lb">장부 폴더의 원본이 엑셀로 열려요. 고치고 저장한 뒤 닫으면 그대로 장부에 들어가요. ${OPEN_HERE}</div>${opens}` : isPhone() ? '' : '<div class="lb" id="lvnoopen">장부 자리를 못 읽어서 [장부 열기]를 못 보여요. 잠시 뒤 다시 열어 보거나, 설정의 [장부 지도 보기]에서 열어 주세요.</div>'}
     <div class="lvh"><b>사본</b></div><div class="lb">넣은 직후의 모습이에요. 사본은 고쳐도 장부에 안 들어가요.${isPhone() ? ' 장부는 노트북에서 고쳐 주세요.' : ''}</div>
@@ -1316,7 +1396,7 @@ async function getPutFile(b) {
   const me = LV, i = +b.dataset.v, say = t => { if (LV === me && $('shMsg')) $('shMsg').textContent = t; }; if (!me || !me.files || !me.files[i]) return;
   b.disabled = true; say('엑셀을 받는 중…');
   try {
-    const r = await (me.d ? API.dayFile(me.d.id, i) : API.putFile(me.j.id, i)); if (!r || !r.data) { say('앱 보관 기간이 지났어요. 노트북의 _장부입력\\보냄 폴더에 있어요.'); return; }
+    const r = await (me.d ? me.d.file ? API.journalFile(me.d.id, i) : API.dayFile(me.d.id, i) : API.putFile(me.j.id, i)); if (!r || !r.data) { say('앱 보관 기간이 지났어요. 노트북의 _장부입력\\보냄 폴더에 있어요.'); return; }
     const raw = unb64(r.data); if (r.sha && window.crypto && crypto.subtle && [...new Uint8Array(await crypto.subtle.digest('SHA-256', raw))].map(c => c.toString(16).padStart(2, '0')).join('') !== r.sha) { say('엑셀이 받는 중에 깨졌어요. 다시 눌러 주세요.'); return; }
     const name = lvFile(r.name, me.at); saveFile(new File([raw], name, { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })); say(`받았어요: ${name}`);
   } catch (e) { say('엑셀을 못 받았어요 · ' + ((e && e.message) || e)); } finally { b.disabled = false; }
@@ -1975,6 +2055,7 @@ document.addEventListener('click', async e => {
   if (a === 'lnoff' || a === 'lnon') { b.disabled = true; await act(() => API.learnSet(b.dataset.r, a === 'lnon')); if (!msg) toast(a === 'lnon' ? '다시 써요.' : '이제 안 써요. [꺼진 것]에서 되살릴 수 있어요.'); return; }
   if (a === 'lnmore') { LN_OFF = !LN_OFF; render(); return; }
   if (/^dy/.test(a)) { await dayClick(a, b); return; }
+  if (/^(jn|in(fac|pick|more|ask|save|drop)$)/.test(a)) { await jnClick(a, b); return; }
   if (a === 'lview') { const j = job(b.dataset.j); if (j) await openPutView(j); else await lost(); return; }
   if (a === 'lopen') { goLocal(b.dataset.u); shSay(b.dataset.k === 'slip' ? '엑셀을 여는 중이에요. 고친 것은 폴더에만 저장돼요. 카톡에는 고친 파일을 직접 보내 주세요.' : '엑셀을 여는 중이에요. 고치고 저장한 뒤 닫아 주세요. 열어 둔 동안은 새 건을 장부에 안 넣고 기다려요.'); return; }
   if (a === 'lvget') { await getPutFile(b); return; }
@@ -2077,7 +2158,7 @@ document.addEventListener('click', async e => {
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && sheetOpen()) outside(); if (e.key === 'Enter' && e.target && e.target.id === 'nalias') { e.preventDefault(); saveAlias(); } });
 document.addEventListener('change', e => { if (e.target && e.target.id === 'fmFile' && e.target.files[0]) { putForms(e.target.files[0]); e.target.value = ''; } });
 document.addEventListener('input', e => { if (e.target && e.target.id === 'nq' && !NM.saving) { NM.q = e.target.value; NM.adding = null; drawNames(); }
-  setInput(e); setDay(e);
+  setInput(e); setDay(e); setIn(e);
   if (e.target && e.target.id === 'pq' && PK) { PK.q = e.target.value; const el = $('plist'); if (el) el.innerHTML = pickList(); }
   if (e.target && e.target.id === 'lq' && LK) { LK.q = e.target.value; const el = $('llist'); if (el) el.innerHTML = linkList(); }
   if (e.target && e.target.id === 'bq') { BK.q = e.target.value; const el = $('brlist'); if (el) { const q = nkey(BK.q), hits = refs().filter(b => !q || nkey(b.rel_path).includes(q));
