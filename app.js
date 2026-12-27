@@ -5,7 +5,7 @@ const DEMO = /[?&]demo\b/.test(location.search) || !CFG.supabaseUrl || !CFG.anon
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const tm = iso => { const d = new Date(iso); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
-let D = { jobs: [], batches: {}, texts: [], stage: {}, slips: [], outs: [], outsErr: '', files: [], puts: [], devices: [], removed: [], learn: null, days: [], dayMode: '끔' };
+let D = { jobs: [], batches: {}, texts: [], stage: {}, slips: [], outs: [], outsErr: '', files: [], puts: [], devices: [], removed: [], learn: null, days: [], dayMode: '끔', fix: { mode: '끔', need: [], rows: [] } };
 const SLIP_COLS = 'id, job_id, item_id, item_key, status, reasons, rev, stale, mode, out_name, out_folder, cancel_requested, attempts, requested_at, updated_at, snapshot';
 const slipRow = x => ({ ...x, product: x.snapshot?.item?.product }), WAITING = ['요청됨', '처리중', '저장중'], APP_ONLY = '앱에서만 만드는 양식';
 const SLIP_TONE = { '만들어짐': 'ok', '실패': 'rd', '준 결정 필요': 'am', '빈 칸 있음': 'am', '다시 요청 필요': 'am', '취소': '', '요청됨': '', '처리중': '', '저장중': '' };
@@ -52,7 +52,7 @@ function freshJobs(list) {
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.22.0';
+const APP_VERSION = '0.23.0';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -127,7 +127,7 @@ const demoPutView = id => { const t = (r, a, n) => ({ r, new: n || 0, t: a }), H
 const demoPick = (x, ask, v) => { const r = (x && x.result) || {}; if (!x || x.status !== '확인 필요') throw new Error('고를 것이 없습니다'); if (r.ask_id !== ask) throw new Error('물음이 바뀌었어요. 화면을 새로 열고 다시 골라 주세요');
   if (!r.ask.every(a => a.options.includes(v[a.key]))) throw new Error('보기에서 모두 골라 주세요'); Object.assign(x, { status: '대기', picks: { ...(x.picks || {}), ...v }, reasons: [], look: [], result: null, updated_at: new Date().toISOString() }); };
 const DemoAPI = {
-  async load() { Ship.setConfig(S.settings || DEMO_CFG); demoLoad(); D.slips = (S.slips || []).map(x => ({ ...x })); D.devices = S.devices || []; await loadOuts(D.jobs.concat(D.removed).map(j => j.id)); await loadPuts(); await loadDays(); await loadJournals(); await loadFreights(); await loadLearn(); },
+  async load() { Ship.setConfig(S.settings || DEMO_CFG); demoLoad(); D.slips = (S.slips || []).map(x => ({ ...x })); D.devices = S.devices || []; await loadOuts(D.jobs.concat(D.removed).map(j => j.id)); await loadPuts(); await loadFixes(); await loadDays(); await loadJournals(); await loadFreights(); await loadLearn(); },
   async saveSettings(x) { S.settings = x; demoSave(); await DemoAPI.recheck(); },
   async freshSettings() {},
   async outsOfJobs(ids) { if (window.__demoOutsFail) throw new Error('시험: 기록 실패'); return (S.outs || []).filter(x => ids.includes(x.job_id)).map(x => ({ ...x })); },   // 시험용 손잡이: window.__demoOutsFail
@@ -170,6 +170,16 @@ const DemoAPI = {
   async daySet(id, st, o) { const x = (S.days || []).find(y => y.id === id); Object.assign(x, { status: st, reasons: [], look: [], result: null, updated_at: new Date().toISOString() }, o || {}); demoSave(); return st; },
   async dayCancel(id) { return this.daySet(id, '취소'); }, async dayMark(id) { return this.daySet(id, '이미 있음'); }, async dayAsk(id, same, asis) { return this.daySet(id, '대기', { same_ok: same, as_is: asis }); },
   async dayView(id) { return demoPutView(id); }, async dayFile(id, i) { return this.putFile(id, i); },
+  async putAlone(id, own) { const x = (S.puts || []).find(y => y.job_id === id); Object.assign(x, { status: '대기', reasons: [], look: [], result: null, skip_day: true, day_own: !!own }); demoSave(); return '대기'; },
+  // 서버 ledger_fix_* 와 같은 규칙을 줄인 것. 시험용 손잡이: window.__demoFixFail
+  async fixes() { if (window.__demoFixFail) throw new Error('시험: 고치기 없음'); return { mode: ((S.settings || {}).ledger || {}).fix || '끔', need: (S.fixNeed || []).map(x => ({ ...x })), rows: (S.fixes || []).filter(x => !['취소', '그대로 둠'].includes(x.status)).map(x => ({ ...x })) }; },
+  fixSet(find, o) { S.fixes = S.fixes || []; let x = S.fixes.find(find); if (!x) S.fixes.push(x = { id: newId() }); Object.assign(x, { reasons: [], look: [], result: null, updated_at: new Date().toISOString() }, o); demoSave(); return x.status; },
+  async fixAsk(id) { const n = (S.fixNeed || []).find(x => x.job_id === id); if (!n) throw new Error('장부와 달라진 것이 없습니다'); return this.fixSet(x => x.job_id === id, { job_id: id, act: n.need === '고치기' ? '고치기' : '빼기', status: '대기' }); },
+  async fixKeep(id) { S.fixNeed = (S.fixNeed || []).filter(x => x.job_id !== id); return this.fixSet(x => x.job_id === id, { job_id: id, status: '그대로 둠' }); },
+  async fixCancel(id) { return this.fixSet(x => x.id === id, { status: '취소' }); }, async fixRetry(id, ok) { return this.fixSet(x => x.id === id, { status: '대기', same_ok: ok }); },
+  async fixPick(id, ask, v) { demoPick((S.fixes || []).find(y => y.id === id), ask, v); demoSave(); return '대기'; },
+  async fixDay(id, row) { const x = (S.days || []).find(y => y.id === id); if (window.__demoFixFail) throw new Error('시험: 고치기 없음'); if (x.status !== '들어감') return this.daySet(id, row ? '대기' : '취소', row || {}); return this.fixSet(y => y.day_id === id, { day_id: id, act: row ? '고치기' : '빼기', new_row: row, status: '대기' }); },
+  async fixView(id) { return demoPutView(id); }, async fixFile(id, i) { return this.putFile(id, i); },
   async freights() { if (window.__demoFrFail) throw new Error('시험: 운반비 실패'); const g = (S.settings || {}).ledger || {}; return { mode: (g.freight_since && g.freight) || '끔', since: g.freight_since || null, rows: (S.freights || []).map(x => ({ ...x })) }; },   // 서버 ledger_freight_* 와 같은 규칙. 시험용 손잡이: window.__demoFrFail
   async freightCar(id, car) { if (window.__demoFrFail) throw new Error('시험: 차량 적기 실패'); const x = (S.freights || []).find(y => y.id === id); x.car = car.no || car.tons || car.sub ? car : null; demoSave(); return '대기'; },
   async freightAsk(id) { const x = (S.freights || []).find(y => y.id === id); Object.assign(x, { status: '대기', reasons: [] }); demoSave(); return '대기'; },
@@ -285,7 +295,7 @@ const CloudAPI = {
     D.batches = Object.fromEntries(batches.data.map(b => [b.id, b]));
     D.texts = texts.data.map(t => ({ ...t, target: t.job_id ? 'job:' + t.job_id : 'batch:' + t.batch_id }));
     D.stage = Object.fromEntries(stage.data.map(s => [s.id, s.stage]));
-    await Promise.all([loadOuts(D.jobs.concat(D.removed).map(j => j.id)), loadPuts(), loadDays(), loadJournals(), loadFreights(), loadLearn()]);
+    await Promise.all([loadOuts(D.jobs.concat(D.removed).map(j => j.id)), loadPuts(), loadFixes(), loadDays(), loadJournals(), loadFreights(), loadLearn()]);
   },
   async slipsOfJobs(ids) {
     const out = [];
@@ -322,6 +332,16 @@ const CloudAPI = {
   async dayAsk(id, same, asis) { return CloudAPI.rpc('ledger_day_retry', { p_id: id, p_same_ok: same || [], p_as_is: !!asis }); },
   async dayView(id) { return CloudAPI.rpc('ledger_day_view', { p_id: id }); },
   async dayFile(id, i) { return CloudAPI.rpc('ledger_day_file', { p_id: id, p_i: i }); },
+  async putAlone(id, own) { return CloudAPI.rpc('ledger_put_alone', { p_job: id, p_own: !!own }); },
+  async fixes() { return CloudAPI.rpc('ledger_fix_list', {}); },
+  async fixAsk(id) { return CloudAPI.rpc('ledger_fix_request', { p_job: id }); },
+  async fixKeep(id) { return CloudAPI.rpc('ledger_fix_keep', { p_job: id }); },
+  async fixCancel(id) { return CloudAPI.rpc('ledger_fix_cancel', { p_id: id }); },
+  async fixRetry(id, ok) { return CloudAPI.rpc('ledger_fix_retry', { p_id: id, p_ok: ok || [] }); },
+  async fixPick(id, ask, v) { return CloudAPI.rpc('ledger_fix_pick', { p_id: id, p_ask: ask, p_picks: v }); },
+  async fixDay(id, row) { return CloudAPI.rpc('ledger_fix_day', { p_id: id, p_row: row }); },
+  async fixView(id) { return CloudAPI.rpc('ledger_fix_view', { p_id: id }); },
+  async fixFile(id, i) { return CloudAPI.rpc('ledger_fix_file', { p_id: id, p_i: i }); },
   async freights() { return CloudAPI.rpc('ledger_freight_list', {}); },
   async freightCar(id, car) { return CloudAPI.rpc('ledger_freight_car', { p_job: id, p_car: car }); },
   async freightAsk(id) { return CloudAPI.rpc('ledger_freight_retry', { p_id: id }); },
@@ -583,6 +603,7 @@ function putFlow() {   // ③④는 장부 넣기 기록으로만 정함. 모르
   if (has('교체중')) return two('g', '완료', 'a', '넣는 중');
   if (has('처리중')) return two('a', '확인 중', '', no);
   if (has('대기')) return two('a', '기다림', '', no);
+  if (has('생산 대기')) return two('a', '생산 대기', '', no);
   if (test) return has('사본만') ? two('g', '완료', '', no) : two('', '없음', '', no);
   return has('들어감') ? two('g', '완료', 'g', '완료') : two('', '없음', '', '없음');
 }
@@ -607,7 +628,7 @@ function renderHome() {
   <div class="cd"><span class="lb">처리 대기</span><b class="mono">${P.length}건</b></div>
   <div class="cd"><span class="lb">출고증 만들어짐</span><b class="mono">${made}건</b></div>
   <div class="cd"><span class="lb">${DEMO ? '구조 경고' : '장부에 넣음'}</span>${DEMO ? `<b class="mono" style="color:${DEMO_SCHEMA ? 'var(--rd)' : 'inherit'}">${DEMO_SCHEMA ? 1 : 0}건</b>` : D.putsBad ? '<b style="font-size:16px">확인 불가</b>' : `<b class="mono" id="kpiput">${D.puts.filter(x => x.status === '들어감').length}건</b>`}</div></div>
-  ${dayHome()}${jnHome()}${frHome()}
+  ${fixHome()}${dayHome()}${jnHome()}${frHome()}
   ${treeCard()}
   ${first ? `<div class="cd"><div class="top"><b>먼저 처리할 출고</b><button class="bt sm" style="margin-left:auto" data-a="tab" data-v="pending">전체 보기 ▶</button></div>
   <div class="row"><span>회사</span><span>${esc(first.company || '회사 미정')}</span></div><div class="row"><span>도착</span><span class="mono">${first.arrive_date ? Ship.md(first.arrive_date) : '날짜 미정'} ${esc(first.arrive_time || '')}</span></div>
@@ -1087,18 +1108,18 @@ function learnCard() {
 }
 // ---- 장부에 넣기(설계 29): 노트북이 엑셀 장부 두 곳(월별·총 출고내역)에 적음 ----
 async function loadPuts() { try { D.puts = await API.puts(); D.putsBad = false; } catch (e) { D.putsBad = true; } }   // 못 읽어도(SQL 018 없음 포함) 나머지 화면은 그대로
-const putBusy = () => D.puts.some(x => ['대기', '처리중', '교체중'].includes(x.status));
+const putBusy = () => D.puts.some(x => ['대기', '처리중', '교체중', '생산 대기'].includes(x.status)) || fixBusy();
 async function pollPuts() {   // 기다리는 건이 있을 때만 상태만 다시 읽음. 창이 열려 있거나 다른 탭이면 안 읽음
   if (!putBusy() || TAB !== 'pending' || sheetOpen() || document.visibilityState === 'hidden') return;
-  const was = JSON.stringify(D.puts); await loadPuts(); if (JSON.stringify(D.puts) !== was && !sheetOpen()) render();
+  const was = JSON.stringify([D.puts, D.fix]); await loadPuts(); await loadFixes(); if (JSON.stringify([D.puts, D.fix]) !== was && !sheetOpen() && !picking()) render();
 }
 setInterval(pollPuts, 30e3);
 // ---- 노트북 엑셀 작업의 진행과 걸리는 시간(설계 37): 노트북이 5초마다 알린 것을 읽고, 초는 앱이 셈 ----
 let WK = { ok: false, off: 0, checks: [], works: [], next: 0, busy: false };
-const WK_PUT = '장부 넣기', WK_MAKE = '출고증 만들기', WK_SAVE = '출고증 저장', WK_DAY = '생산일보 적기', WK_JN = '일지 적기', WK_LOST = 45e3;
+const WK_PUT = '장부 넣기', WK_MAKE = '출고증 만들기', WK_SAVE = '출고증 저장', WK_DAY = '생산일보 적기', WK_JN = '일지 적기', WK_FIX = '장부 고치기', WK_LOST = 45e3;
 const wkNow = () => Date.now() + WK.off;   // 서버 시계(폰 시계가 틀려도 맞게)
 const wkRun = w => w.state === '하는 중', wkLive = w => wkRun(w) && wkNow() - Date.parse(w.updated_at) < WK_LOST;
-const wkLost = w => wkRun(w) && !wkLive(w) && wkNow() - Date.parse(w.updated_at) < 30 * 60e3 && !([WK_PUT, WK_DAY].includes(w.kind) && w.jobs.length && !(w.kind === WK_DAY ? D.days : D.puts).some(x => w.jobs.includes(w.kind === WK_DAY ? x.id : x.job_id) && ['처리중', '교체중'].includes(x.status)));   // 끝 소식만 못 온 것은 뺌(건 상태는 따로 확실히 옴)
+const wkLost = w => wkRun(w) && !wkLive(w) && wkNow() - Date.parse(w.updated_at) < 30 * 60e3 && !([WK_PUT, WK_DAY, WK_FIX].includes(w.kind) && w.jobs.length && !({ [WK_DAY]: D.days, [WK_FIX]: D.fix.rows }[w.kind] || D.puts).some(x => w.jobs.includes(w.kind === WK_DAY ? x.id : x.job_id || x.day_id) && ['처리중', '교체중'].includes(x.status)));   // 끝 소식만 못 온 것은 뺌(건 상태는 따로 확실히 옴)
 const wkSec = s => { s = Math.max(0, Math.round(s)); return s < 60 ? `${s}초` : `${Math.floor(s / 60)}분${s % 60 ? ` ${s % 60}초` : ''}`; };
 const wkMid = a => { a = a.slice().sort((x, y) => x - y); const n = a.length; return n ? (a[(n - 1) >> 1] + a[n >> 1]) / 2 : null; };
 const wkOld = kind => WK.works.filter(w => w.kind === kind && w.state === '끝').slice(0, 10);   // 최근 끝난 것(새것부터)
@@ -1109,7 +1130,7 @@ function wkNeed(kind, n) {   // n건을 넣는 데 걸릴 초. 기록이 없으�
   const last = wkOld(kind)[0]; if (!last) return null;
   return last.plan.reduce((a, p) => a + (wkUnit(kind, p.k) || 0) * (wkMany(kind).includes(p.k) ? n : 1), 0);
 }
-const wkMany = kind => ({ [WK_PUT]: ['put', 'pic'], [WK_DAY]: ['put', 'pic'], [WK_JN]: ['put', 'pic'], [WK_MAKE]: ['make'], [WK_SAVE]: ['save'] })[kind] || [];   // 건수만큼 늘어나는 단계
+const wkMany = kind => ({ [WK_PUT]: ['put', 'pic'], [WK_DAY]: ['put', 'pic'], [WK_JN]: ['put', 'pic'], [WK_FIX]: ['put', 'pic'], [WK_MAKE]: ['make'], [WK_SAVE]: ['save'] })[kind] || [];   // 건수만큼 늘어나는 단계
 function wkState(w) {   // {sec: 지난 초, left: 남은 초|null, pct, slow, t}
   const add = Math.max(0, (wkNow() - Date.parse(w.updated_at)) / 1000), step = Number(w.step_sec) + add, sec = Math.max(0, (wkNow() - Date.parse(w.started_at)) / 1000);
   const p = w.plan[w.at], n = Math.max(1, p.n), us = w.plan.map(x => wkUnit(w.kind, x.k)), t = p.n > 1 ? `${p.t} ${Math.min(w.i + 1, p.n)}/${p.n}` : p.t;
@@ -1125,7 +1146,7 @@ function wkRunHtml(w, name) {
   return `<div>${T}${esc(s.t)}</div><div class="wkb${s.pct == null ? ' un' : ''}" role="progressbar" aria-label="${esc(w.kind)} 진행" aria-valuemin="0" aria-valuemax="100"${s.pct == null ? '' : ` aria-valuenow="${s.pct}"`}><i style="width:${s.pct == null ? 100 : s.pct}%"></i></div><div class="lb">${left}</div>`;
 }
 function wkWaitHtml(kind, n, name) {   // 아직 시작 전. 모르면 ''(부르는 쪽이 원래 글을 보임)
-  const c = WK.checks.find(x => x.kind === ([WK_PUT, WK_DAY].includes(kind) ? WK_PUT : '출고증')), T = name ? `<b>${esc(kind)}</b> ${n}건 · ` : '';
+  const c = WK.checks.find(x => x.kind === ([WK_PUT, WK_DAY, WK_FIX].includes(kind) ? WK_PUT : '출고증')), T = name ? `<b>${esc(kind)}</b> ${n}건 · ` : '';
   if (!WK.ok || !c || !c.next_at) return '';
   const wait = (Date.parse(c.next_at) - wkNow()) / 1000, need = wkNeed(kind, n), job = need == null ? '' : ` · 작업 약 ${wkSec(Math.max(1, need))}`;
   const ahead = wait <= 0 && WK.works.find(wkLive); if (ahead) return `<div>${T}앞의 엑셀 작업(${esc(ahead.kind)})이 끝나면 시작해요</div>${job ? `<div class="lb">시작하면 약 ${wkSec(Math.max(1, need))}</div>` : ''}`;
@@ -1136,7 +1157,7 @@ function wkWaitHtml(kind, n, name) {   // 아직 시작 전. 모르면 ''(부르
 }
 const wkOf = (kind, id) => WK.works.find(w => w.kind === kind && w.jobs.includes(id));   // 이 건이 들어 있는 가장 새 작업
 const wkTook = (kind, id) => { const w = wkOf(kind, id); return w && w.state === '끝' ? `${wkSec((Date.parse(w.finished_at) - Date.parse(w.started_at)) / 1000)} 걸림${w.jobs.length > 1 ? `(${w.jobs.length}건 함께)` : ''}` : ''; };
-const wkWaits = () => [[WK_PUT, D.puts.filter(x => x.status === '대기').length], [WK_DAY, dayWait()], [WK_MAKE, D.slips.filter(x => x.status === '요청됨').length], [WK_SAVE, D.files.filter(x => x.status === '대기').length]].filter(x => x[1]);
+const wkWaits = () => [[WK_FIX, wkFixWait()], [WK_PUT, D.puts.filter(x => x.status === '대기').length], [WK_DAY, dayWait()], [WK_MAKE, D.slips.filter(x => x.status === '요청됨').length], [WK_SAVE, D.files.filter(x => x.status === '대기').length]].filter(x => x[1]);
 const wkBatch = (kind, n) => Math.min(n, kind === WK_SAVE ? 3 : kind === WK_DAY ? 10 : 5);   // 노트북이 한 번에 하는 건수
 function wkCard(id) {   // 대기 탭 카드의 장부 칸. 모르면 ''
   const w = wkOf(WK_PUT, id), x = D.puts.find(y => y.job_id === id); if (!x) return '';
@@ -1163,6 +1184,7 @@ function wkDraw() {
   const el = $('work'), h = wkStrip(); if (el.innerHTML !== h) el.innerHTML = h; el.hidden = !h;
   document.querySelectorAll('[data-wk]').forEach(e => { const t = wkCard(e.dataset.wk); if (t) e.innerHTML = t; });
   document.querySelectorAll('[data-wkd]').forEach(e => { const t = wkDay(e.dataset.wkd); if (t) e.innerHTML = t; });
+  document.querySelectorAll('[data-wkf]').forEach(e => { const t = wkFix(e.dataset.wkf); if (t) e.innerHTML = t; });
   document.querySelectorAll('[data-wks]').forEach(e => { const t = wkSlip(e.dataset.wks); if (e.innerHTML !== t) e.innerHTML = t; });
 }
 async function loadWorks() {
@@ -1176,9 +1198,9 @@ async function loadWorks() {
   wkDraw();
 }
 async function wkChanged() {   // 작업이 시작되거나 끝났으면 건 상태도 새로. 창이 열려 있거나 입력 중이면 화면은 안 바꿈
-  const was = JSON.stringify([D.puts, D.files]); await loadPuts(); await loadFiles(D.jobs.map(j => j.id));
+  const was = JSON.stringify([D.puts, D.files, D.fix]); await loadPuts(); await loadFixes(); await loadFiles(D.jobs.map(j => j.id));
   await Promise.all([loadDays(), loadJournals(), loadFreights()]); if (TAB === 'input' && !sheetOpen()) { drawDays(); drawJournals(); drawFreights(); }
-  if (JSON.stringify([D.puts, D.files]) !== was && !sheetOpen() && !picking() && ['home', 'pending', 'history'].includes(TAB)) render();
+  if (JSON.stringify([D.puts, D.files, D.fix]) !== was && !sheetOpen() && !picking() && ['home', 'pending', 'history'].includes(TAB)) render();
 }
 setInterval(() => { if (document.visibilityState === 'hidden' || (!DEMO && !uid)) return; if (Date.now() >= WK.next) loadWorks(); else wkDraw(); }, 1000);
 const putOf = j => D.puts.find(x => x.job_id === j.id);
@@ -1202,31 +1224,108 @@ function askHtml(id, r, at) {
   <button class="bt bp" data-a="pickgo" ${at} data-p="${esc(id)}" ${pickDone(id, r) ? '' : 'disabled'}>이대로 넣기</button></div>`;
 }
 function setPick(id, i, val) {   // 고른 것만 바꿔 그림(스크롤·다른 칸은 그대로)
-  const d = D.days.find(y => y.id === id), x = d || D.puts.find(y => y.job_id === id), q = asks(x) && x.result.ask[i]; if (!q) return;
+  const d = D.days.find(y => y.id === id), f = D.fix.rows.find(y => y.id === id), x = d || f || D.puts.find(y => y.job_id === id), q = asks(x) && x.result.ask[i]; if (!q) return;
   const v = { ...pickOf(id, x.result) }; if (val) v[q.key] = val; else delete v[q.key]; PICK[id] = { ask: x.result.ask_id, v };
   const at = () => [...document.querySelectorAll('[data-ask]')].find(y => y.dataset.ask === id), e = at(), was = document.activeElement, key = was && e && e.contains(was) ? [was.dataset.a, was.dataset.q, was.dataset.v, was.id] : null; if (!e) return;
-  e.outerHTML = askHtml(id, x.result, d ? `data-d="${esc(id)}"` : `data-j="${esc(id)}"`);
+  e.outerHTML = askHtml(id, x.result, d ? `data-d="${esc(id)}"` : f ? `data-f="${esc(id)}"` : `data-j="${esc(id)}"`);
   if (key) { const n = [...at().querySelectorAll('button, select')].find(y => key[3] ? y.id === key[3] : y.dataset.a === key[0] && y.dataset.q === key[1] && y.dataset.v === key[2]); if (n) n.focus(); }
 }
 async function goPick(b) {
-  const id = b.dataset.p, d = D.days.find(y => y.id === id), x = d || D.puts.find(y => y.job_id === id); if (!asks(x) || !pickDone(id, x.result)) { await refresh(); toast('그 사이 물음이 바뀌었어요. 다시 골라 주세요.'); return; }
+  const id = b.dataset.p, d = D.days.find(y => y.id === id), f = D.fix.rows.find(y => y.id === id), x = d || f || D.puts.find(y => y.job_id === id); if (!asks(x) || !pickDone(id, x.result)) { await refresh(); toast('그 사이 물음이 바뀌었어요. 다시 골라 주세요.'); return; }
   b.disabled = true; const r = x.result, v = { ...pickOf(id, r) };
-  await act(() => d ? API.dayPick(id, r.ask_id, v) : API.putPick(id, r.ask_id, v)); if (!msg) { delete PICK[id]; toast('고른 대로 다시 걸었어요.'); }
+  await act(() => d ? API.dayPick(id, r.ask_id, v) : f ? API.fixPick(id, r.ask_id, v) : API.putPick(id, r.ask_id, v)); if (!msg) { delete PICK[id]; toast('고른 대로 다시 걸었어요.'); }
 }
 function putBox(j) {
-  const x = putOf(j), s = x && x.status; if (!(j.items || []).length || (!putOn(j) && !['들어감', '이미 있음'].includes(s))) return '';
+  const x = putOf(j), s = x && x.status; if (!(j.items || []).length || (!putOn(j) && !['들어감', '이미 있음'].includes(s) && !fixBox(j.id))) return '';
   const test = putMode(j) === '시험', on = putOn(j), wrap = h => `<div class="fmv putb">${h}</div>`, why = ((x && x.reasons) || []).map(t => `<div class="warn">${esc(t)}</div>`).join('');
-  const hint = test ? '시험 모드: 사본에만 넣고 원본 장부는 그대로 둬요' : in2(j) ? '월별·업체별 출고내역에 넣어요' : '월별·총 출고내역에 넣어요';
-  if (!x || s === '취소') return wrap(putBtn(j, 'lput', '장부에 넣기') + `<div class="bs">${hint}</div>`);
+  const join = !D.fixBad && dyMode({ book: in2(j) ? book2().name : '' }) === putMode(j), books = `${join ? '생산일보와 ' : ''}월별·${in2(j) ? '업체별' : '총'} 출고내역`, hint = test ? '시험 모드: 사본에만 넣고 원본 장부는 그대로 둬요' : `${books}에 넣어요`;
+  if (!x || s === '취소') return wrap((fixRow(j.id) ? fixBox(j.id) : '') + putBtn(j, 'lput', '장부에 넣기') + `<div class="bs">${hint}</div>`);
   if (s === '대기') return wrap(`<div class="lb">장부에 넣기 기다리는 중</div><div class="wk" data-wk="${esc(j.id)}">${wkCard(j.id) || `<div class="lb">${laptop() === 'off' ? '노트북이 켜지면 넣어요' : '노트북이 5분마다 확인해서 넣어요'}</div>`}</div>${(x.reasons || []).map(t => `<div class="lb">${esc(t)}</div>`).join('')}` + putBtn(j, 'lputx', '넣기 취소', 'sm br'));
   if (s === '처리중' || s === '교체중') return wrap(`<div class="lb">${x.cancel_requested ? '취소하는 중' : '노트북이 장부에 넣는 중'}</div><div class="wk" data-wk="${esc(j.id)}">${wkCard(j.id)}</div>` + (s === '처리중' && !x.cancel_requested ? putBtn(j, 'lputx', '넣기 취소', 'sm br') : ''));
   if (s === '들어감') { const r = x.result || {}, w = Object.values(r.rows || {}).map(v => `${v[0]} ${v[1]}행`).join(', ');
-    return wrap(`<div class="lb putok">장부에 넣음${r.no ? ` · ${esc(r.no)}` : ''} · ${tm(x.updated_at)}${wkTook(WK_PUT, j.id) ? ` · ${wkTook(WK_PUT, j.id)}` : ''}</div>${w ? `<div class="lb">${esc(w)}</div>` : ''}${x.changed ? '<div class="warn putch">장부에 넣은 뒤 이 건의 내용이 바뀌었어요. 장부는 저절로 안 바뀌니 직접 고쳐 주세요.</div>' : ''}${dayOfJob(j)}` + viewBtn(j, x)); }
+    return wrap(`<div class="lb putok">장부에 넣음${r.no ? ` · ${esc(r.no)}` : ''} · ${tm(x.updated_at)}${wkTook(WK_PUT, j.id) ? ` · ${wkTook(WK_PUT, j.id)}` : ''}</div>${w ? `<div class="lb">${esc(w)}</div>` : ''}${fixOn() ? '' : x.changed ? '<div class="warn putch">장부에 넣은 뒤 이 건의 내용이 바뀌었어요. 장부는 저절로 안 바뀌니 직접 고쳐 주세요.</div>' : ''}${dayOfJob(j)}` + viewBtn(j, x) + fixBox(j.id)); }
+  if (s === '생산 대기') return wrap(`<div class="warn putwait">생산이 안 적혀서 기다려요. 장부에는 아직 안 넣었어요.${(x.reasons || []).map(t => `<div>${esc(t)}</div>`).join('')}<div>생산을 적으면 저절로 이어서 넣어요.</div></div><div class="btns"><button class="bt" data-a="tab" data-v="input">오늘 생산 적기</button>${putBtn(j, 'lputa', '출고내역 먼저 넣기')}</div>` + putBtn(j, 'lputx', '넣기 취소', 'sm br'));
   if (s === '이미 있음') return wrap('<div class="lb putok">장부에 이미 적혀 있음(준 확인)</div>' + (on ? putBtn(j, 'lput', '그래도 넣기', 'sm') : ''));
   if (s === '사본만') return wrap(`<div class="lb putok">시험: 사본에만 넣었어요(원본 장부는 그대로)${x.result && x.result.no ? ` · ${esc(x.result.no)}` : ''}</div>` + viewBtn(j, x) + putBtn(j, 'lput', test ? '다시 시험' : '장부에 넣기', test ? 'sm' : ''));
   if (s === '확인 필요' && asks(x)) return wrap(`<div class="lb">골라 주면 이어서 넣어요 · 장부는 그대로예요</div>${why}${askHtml(j.id, x.result, `data-j="${esc(j.id)}"`)}` + putBtn(j, 'lputx', '넣기 취소', 'sm br'));
+  if (s === '확인 필요' && (x.look || []).length && (x.result || {}).in === '생산일보') return wrap(`<div class="warn putlook">생산일보에 비슷한 줄이 이미 있어서 멈췄어요. 장부는 그대로예요.${x.look.map(t => `<div>· ${esc(t)}</div>`).join('')}</div><div class="btns">${putBtn(j, 'lputy', '그 줄이 맞아요, 출고내역만 넣기')}${putBtn(j, 'lputo', '다른 건이에요, 모두 넣기')}</div>` + putBtn(j, 'lputx', '넣기 취소', 'sm br'));
   if (s === '확인 필요' && (x.look || []).length) return wrap(`<div class="warn putlook">장부에 비슷한 줄이 이미 있어서 멈췄어요.${x.look.map(t => `<div>· ${esc(t)}</div>`).join('')}</div>` + `<div class="btns">${putBtn(j, 'lputm', '이미 적은 줄이에요')}${putBtn(j, 'lputo', '다른 건이에요, 넣기')}</div>`);
   return wrap(`<div class="lb">${s === '실패' ? '장부에 못 넣었어요' : '넣기 전에 확인이 필요해요'} · 장부는 그대로예요</div>${why}` + putBtn(j, 'lput', '다시 넣기'));
+}
+// ---- 장부에 넣은 건 고치기·빼기(설계 42): 앱에서 고치거나 취소한 건을, 준이 누를 때만 장부에도 반영 ----
+const FX0 = () => ({ mode: '끔', need: [], rows: [] }), FX_WAIT = ['대기', '처리중', '교체중'], FX_ASK = ['확인 필요', '실패', '생산 대기', '사본만'];
+async function loadFixes() { try { const r = await API.fixes(); D.fix = { mode: r.mode, need: r.need || [], rows: r.rows || [] }; D.fixBad = false; } catch (e) { D.fix = FX0(); D.fixBad = true; } }   // SQL 027 없음 포함: 전처럼 '직접 고쳐 주세요'
+const fixOn = () => !D.fixBad && D.fix.mode !== '끔', fixNeed = id => D.fix.need.find(x => x.job_id === id), fixRow = id => D.fix.rows.find(x => x.job_id === id || x.day_id === id);
+const fixBusy = () => D.fix.rows.some(x => FX_WAIT.includes(x.status) || x.status === '생산 대기');
+const fixItems = s => ((s && s.items) || []).map(i => `${i.product} ${Number(i.qty).toLocaleString('ko-KR')}${i.unit}`).join(', ') || '품목 없음';
+const FX_F = [['company', '회사'], ['site_name', '현장'], ['factory', '공장'], ['ship_type', '구분'], ['load_date', '상차일'], ['arrive_date', '도착일'], ['dest_addr', '하차지'], ['receiver', '받는 사람'], ['phone', '전화'], ['invoice_note', '송장 표기']];
+function fixDiff(a, b) {   // 바뀐 것만 [[이름, 전, 뒤]]
+  const v = (s, k) => { const t = s && s[k]; return t == null || t === '' ? '(빈칸)' : /_date$/.test(k) ? Ship.md(t) : k === 'factory' ? facName(t) : String(t); };
+  const out = FX_F.map(([k, n]) => [n, v(a, k), v(b, k)]).filter(x => x[1] !== x[2]), i = [fixItems(a), fixItems(b)]; if (i[0] !== i[1]) out.unshift(['품목', ...i]); return out;
+}
+const fixDiffHtml = n => { const xs = fixDiff(n.old, n.new); return xs.length ? `<div class="fxd">${xs.map(([k, a, b]) => `<div><span class="lb">${esc(k)}</span> <s>${esc(a)}</s> → <b>${esc(b)}</b></div>`).join('')}</div>` : '<div class="lb">품목 줄 차례나 띄어쓰기만 달라졌어요.</div>'; };
+const fxBtn = (at, a, t, c = '') => `<button class="bt ${c}" data-a="${a}" ${at}>${t}</button>`;
+function fixState(x, at) {   // 요청한 뒤의 모습. 새 요청 단추는 부르는 쪽이 붙임
+  const s = x.status, r = x.result || {}, cut = x.act === '빼기', why = (x.reasons || []).map(t => `<div>${esc(t)}</div>`).join(''), id = esc(x.job_id || x.day_id), drop = fxBtn(at, 'fxx', '요청 취소', 'sm br'), view = r.view ? fxBtn(at, 'fxview', '장부 미리보기 · 엑셀', 'sm') : '';
+  const said = (r.did || []).map(t => `<div>· ${esc(t)}</div>`).join(''), kept = (r.kept || []).map(t => `<div>· ${esc(t)}</div>`).join(''), note = (said ? `<div class="lb">${said}</div>` : '') + (kept ? `<div class="warn fxkept">${kept}</div>` : '');
+  if (s === '대기') return `<div class="lb">장부${cut ? '에서 빼기' : ' 고치기'} 기다리는 중</div><div class="wk" data-wkf="${id}">${wkFix(id) || `<div class="lb">${laptop() === 'off' ? '노트북이 켜지면 해요' : '노트북이 5분마다 확인해서 해요'}</div>`}</div>${why ? `<div class="lb">${why}</div>` : ''}${drop}`;
+  if (s === '처리중' || s === '교체중') return `<div class="lb">${x.cancel_requested ? '취소하는 중' : `노트북이 장부${cut ? '에서 빼는' : '를 고치는'} 중`}</div><div class="wk" data-wkf="${id}">${wkFix(id)}</div>${s === '처리중' && !x.cancel_requested ? drop : ''}`;
+  if (s === '들어감') return `<div class="lb putok">${cut ? '장부에서 뺐어요' : '장부도 고쳤어요'}${r.no ? ` · ${esc(r.no)}` : ''} · ${tm(x.updated_at)}</div>${note}${view}`;
+  if (s === '사본만') return `<div class="lb putok">시험: 사본에서만 ${cut ? '빼' : '고쳐'} 봤어요(원본 장부는 그대로)</div>${note}${view}${fxBtn(at, 'fxr', '다시 시험', 'sm')}`;
+  if (s === '생산 대기') return `<div class="warn">${why}<div>생산을 적으면 저절로 이어서 고쳐요. 장부는 아직 그대로예요.</div></div>${drop}`;
+  if (s === '확인 필요' && asks(x)) return `<div class="lb">골라 주면 이어서 고쳐요 · 장부는 그대로예요</div>${askHtml(x.id, r, `data-f="${esc(x.id)}"`)}${drop}`;
+  if (s === '확인 필요' && (x.look || []).length) return `<div class="warn putlook">${why || '<div>확인할 칸이 있어요</div>'}${x.look.map(t => `<div>· ${esc(t)}</div>`).join('')}<div>장부는 그대로예요.</div></div><div class="btns">${fxBtn(at, 'fxo', cut ? '그래도 빼기' : '그래도 고치기')}${drop}</div>`;
+  return `<div class="warn">${why || '<div>못 했어요</div>'}<div>장부는 그대로예요.</div></div><div class="btns">${fxBtn(at, 'fxr', '다시 해 보기')}${drop}</div>`;
+}
+function fixBox(id) {   // 장부에 넣은 건이 바뀌었거나 취소됐을 때. 할 것이 없으면 ''
+  if (!fixOn()) return '';
+  const n = fixNeed(id), x = fixRow(id), at = `data-j="${esc(id)}"`; if (x && FX_WAIT.includes(x.status)) return fixState(x, at);
+  if (x && n && FX_ASK.includes(x.status)) return (n.need === '빼기' ? '' : fixDiffHtml(n)) + fixState(x, at) + (x.status === '생산 대기' ? '' : fxBtn(at, 'fxkeep', '장부 그대로 두기', 'sm'));
+  if (!n) return x && x.status === '들어감' ? fixState(x, at) : '';
+  const cut = n.need === '빼기', gone = cut && !D.jobs.some(j => j.id === id), test = D.fix.mode === '시험' ? '<div class="bs">시험 모드: 사본에서만 해 보고 원본 장부는 그대로 둬요</div>' : '';
+  return `<div class="warn putch">${gone ? `${n.why === '준 삭제' ? '앱에서 삭제한' : '취소된'} 건인데 장부에는 남아 있어요.` : cut ? '회사가 바뀌었어요. 새 회사는 장부에 넣는 회사가 아니라서 지금 장부에서 빼기만 해요.' : n.need === '옮기기' ? '회사가 바뀌었어요. 지금 장부에서 빼고 새 회사 장부에 이어서 넣어요.' : '장부에 넣은 뒤 이 건의 내용이 바뀌었어요.'}</div>${gone ? '' : fixDiffHtml(n)}
+  <div class="btns">${fxBtn(at, 'fxgo', cut ? '장부에서 빼기' : n.need === '옮기기' ? '새 회사 장부로 옮기기' : '장부에도 고치기', 'bp')}${fxBtn(at, 'fxkeep', '장부 그대로 두기')}</div>${test}`;
+}
+function fixHome() {   // 목록에서 빠져 카드가 없는 건은 홈에서만 볼 수 있음
+  if (!fixOn()) return ''; const live = new Set(D.jobs.map(j => j.id)), gone = [...new Set(D.fix.need.map(x => x.job_id).concat(D.fix.rows.filter(x => x.job_id && x.status !== '들어감').map(x => x.job_id)))].filter(id => !live.has(id) && fixBox(id));
+  const more = D.fix.need.filter(x => live.has(x.job_id)).length, days = D.fix.rows.filter(x => x.day_id && ['확인 필요', '실패'].includes(x.status)).length;
+  const name = id => { const n = fixNeed(id), j = D.removed.find(y => y.id === id), s = n && n.old; return s ? `<b>${esc(n.no || s.site_name || s.company || '')}</b> <span class="lb">도착 ${s.arrive_date ? Ship.md(s.arrive_date) : '미정'} · ${esc(fixItems(s))}</span>` : `<b>${esc(j ? jobName(j) : '목록에서 빠진 건')}</b>`; };
+  return !gone.length && !more && !days ? '' : `<div class="cd" id="homefix">${gone.length ? `<b>장부에서 뺄 건 ${gone.length}건</b>${gone.map(id => `<div class="dyi" data-fx="${esc(id)}"><div>${name(id)}</div>${fixBox(id)}</div>`).join('')}` : ''}
+  ${more ? `<div class="warn">장부에 넣은 뒤 바뀐 건 ${more}건</div><button class="bt sm" data-a="gojob" data-j="${esc(D.fix.need.find(x => live.has(x.job_id)).job_id)}">확인하기</button>` : ''}${days ? `<div class="warn">생산 줄을 고치다 멈춘 것 ${days}개</div><button class="bt sm" data-a="tab" data-v="input">확인하기</button>` : ''}</div>`;
+}
+const wkFixWait = () => D.fix.rows.filter(x => x.status === '대기').length;
+function wkFix(id) {
+  const x = fixRow(id), w = wkOf(WK_FIX, id); if (!x) return ''; if (x.status === '대기') return wkWaitHtml(WK_FIX, wkBatch(WK_FIX, wkFixWait()));
+  return w && ['처리중', '교체중'].includes(x.status) && (wkLive(w) || wkLost(w)) ? wkRunHtml(w) : '';
+}
+async function fixClick(a, b) {
+  const d = b.dataset.d, id = b.dataset.j || d, x = fixRow(id), n = fixNeed(id); if (a === 'fxview') { if (x) await openPutView(null, { ...x, fx: true }); return; }
+  if (!x && ['fxx', 'fxr', 'fxo'].includes(a)) { await refresh(); return; }
+  b.disabled = true;
+  await act(() => a === 'fxgo' ? API.fixAsk(id) : a === 'fxkeep' ? API.fixKeep(id) : a === 'fxx' ? API.fixCancel(x.id) : API.fixRetry(x.id, a === 'fxo' ? x.look : []));
+  if (!msg) toast(a === 'fxx' ? '요청을 취소했어요. 장부는 그대로예요.' : a === 'fxkeep' ? '장부는 그대로 뒀어요. 이 내용으로는 다시 안 물어요.' : a === 'fxgo' ? (n && n.need === '빼기' ? '장부에서 빼기로 걸었어요.' : '장부도 고치기로 걸었어요.') : '다시 걸었어요.');
+}
+const fixTitle = x => { const d = x.day_id && D.days.find(y => y.id === x.day_id), n = x.job_id && fixNeed(x.job_id), j = x.job_id && (D.jobs.find(y => y.id === x.job_id) || D.removed.find(y => y.id === x.job_id)); return d ? dayTitle(d) : j ? jobName(j) : n ? fixItems(n.old) : '생산 줄'; };
+// 오늘 생산 줄 고치기: 줄 자리에서 바로 적음. 이미 장부에 들어간 줄이면 노트북이 장부를 고침
+let DE = null;
+const deItems = x => Object.keys(Ship.CFG.FACTORY || {}).flatMap(f => dayItems(f, dyIn2(x) ? book2().name : '').map(([p, u]) => ({ f, p, u })));
+function deCheck() {
+  const it = DE && DE.items[DE.at], q = qtyOf(String(DE.qty).trim()); if (!it) return { why: '제품을 골라 주세요.' };
+  if (!DE.day || DE.day > kstToday() || DE.day < addDay(kstToday(), -400)) return { why: '생산한 날은 오늘까지로 골라 주세요.' }; if (q == null || q * DAY_KG[it.u] > 500000) return { why: '수량은 0보다 큰 숫자로 적어 주세요.' };
+  const x = DE.x, row = { day: DE.day, factory: it.f, product: it.p, qty: q, unit: it.u, memo: DE.memo.trim() };
+  return row.day === x.day && row.factory === x.factory && row.product === x.product && row.qty === Number(x.qty) && row.unit === x.unit && row.memo === (x.memo || '') ? { why: '바꾼 것이 없어요.' } : { row };
+}
+function openDayFix(x) { const items = deItems(x); let at = items.findIndex(i => i.f === x.factory && i.p === x.product && i.u === x.unit); if (at < 0) { items.unshift({ f: x.factory, p: x.product, u: x.unit }); at = 0; } DE = { id: x.id, x, items, at, day: x.day, qty: String(Number(x.qty)), memo: x.memo || '' }; }
+function dayFixForm() {
+  const r = deCheck();
+  return `<div class="fm" id="deform"><label for="de_day">생산한 날</label><input id="de_day" type="date" max="${kstToday()}" value="${esc(DE.day)}"><label for="de_item">제품</label><select id="de_item">${DE.items.map((i, k) => `<option value="${k}" ${k === DE.at ? 'selected' : ''}>${esc(facName(i.f))} · ${esc(i.p)}</option>`).join('')}</select>
+  <label for="de_qty">수량(<span id="de_unit">${esc(DE.items[DE.at].u)}</span>)</label><input id="de_qty" inputmode="decimal" autocomplete="off" class="mono" value="${esc(DE.qty)}"><label for="de_memo">비고</label><input id="de_memo" maxlength="100" value="${esc(DE.memo)}"></div>
+  <div class="lb" id="de_msg" role="status">${r.why || ''}</div><div class="btns"><button class="bt" data-a="dyfoff" data-d="${esc(DE.id)}">그만두기</button><button class="bt bp" id="de_ok" data-a="dyfok" data-d="${esc(DE.id)}" ${r.row ? '' : 'disabled'}>${DE.x.status === '들어감' ? '장부에도 고치기' : '고치기'}</button></div>`;
+}
+function setDayFix(t) {
+  if (!DE || !/^de_/.test(t.id || '')) return false;
+  if (t.id === 'de_day') DE.day = t.value; else if (t.id === 'de_qty') DE.qty = t.value; else if (t.id === 'de_memo') DE.memo = t.value; else DE.at = +t.value;
+  const r = deCheck(); $('de_unit').textContent = DE.items[DE.at].u; $('de_msg').textContent = r.why || ''; $('de_ok').disabled = !r.row; return true;
 }
 // ---- 생산일보(설계 38): 오늘 생산 적기 + 노트북이 적는 출고·생산 줄의 상태 ----
 const DY0 = () => ({ date: '', book: '', all: false, fac: '', q: {}, m: {}, ids: {}, more: false, off: null });
@@ -1275,14 +1374,15 @@ function dayForm() {
 }
 const dayCan = () => { const r = dayRows(); return !!r.rows.length && !r.bad.length && !r.late; };
 function setDay(e) {   // 적는 대로 기억하고 아래 줄·버튼만 바꿈
-  const t = e.target; if (!t || !t.dataset) return;
+  const t = e.target; if (!t || !t.dataset || setDayFix(t)) return;
   if (t.id === 'in_ddate') DY.date = t.value; else if (t.dataset.dq) { DY.q[dyKey(t.dataset.dq)] = t.value; const m = t.parentNode.querySelector('.dym'); if (m) m.hidden = !t.value.trim(); } else if (t.dataset.dm) DY.m[dyKey(t.dataset.dm)] = t.value; else return;
   $('dyline').innerHTML = dayLineHtml(); $('dysave').disabled = !dayCan();
 }
 const dayTitle = x => x.kind === '생산' ? `${Ship.md(x.day)} 생산 · ${facName(x.factory)} ${x.product} ${Number(x.qty).toLocaleString('ko-KR')}${x.unit}` : `${Ship.md(x.day)} 출고 · ${x.no || '번호 없음'} · ${(x.items || []).map(i => `${i.product} ${Number(i.qty)}${i.unit}`).join(', ')}`;
 const dayBtn = (x, a, t, c = 'sm') => `<button class="bt ${c}" data-a="${a}" data-d="${esc(x.id)}">${t}</button>`;
 function dayWhat(x) {   // [글, 색, 버튼]
-  const s = x.status, r = x.result || {}, why = (x.reasons || []).map(t => `<div>${esc(t)}</div>`).join(''), made = x.kind === '생산', off = DY.off === x.id ? dayBtn(x, 'dyx', made ? '정말 지우기' : '정말 빼기', 'sm br') : dayBtn(x, 'dyask', made ? '지우기' : '빼기');
+  const s = x.status, r = x.result || {}, why = (x.reasons || []).map(t => `<div>${esc(t)}</div>`).join(''), made = x.kind === '생산', edit = made && !D.fixBad && !['처리중', '교체중'].includes(s) ? dayBtn(x, 'dyfix', '고치기') : '', off = edit + (DY.off === x.id ? dayBtn(x, 'dyx', made ? '정말 지우기' : '정말 빼기', 'sm br') : dayBtn(x, 'dyask', made ? '지우기' : '빼기'));
+  if (DE && DE.id === x.id) return [dayFixForm(), '', ''];
   if (s === '대기') { const w = dyMode(x) === '끔' ? '꺼져 있어서 기다려요' : dayReady(x) ? '노트북이 5분마다 확인해서 적어요' : `상차일(${Ship.md(new Date(Date.parse(x.ready_at) + 9 * 3600e3).toISOString().slice(0, 10))}) 저녁 6시가 지나면 적어요`; return [`<div class="wk" data-wkd="${esc(x.id)}">${wkDay(x.id) || w}</div>${why}`, '', off]; }
   if (s === '처리중' || s === '교체중') return [`<div class="wk" data-wkd="${esc(x.id)}">${wkDay(x.id) || (x.cancel_requested ? '빼는 중' : '노트북이 적는 중')}</div>`, '', s === '처리중' && !x.cancel_requested ? off : ''];
   if (s === '생산 대기') { const sh = dyIn2(x) ? [] : Object.entries(r.short || {}); return [(sh.length ? sh.map(([k, v]) => `<div>${esc(k)}: 재고가 <b>${kgText(v)}</b> 모자라요</div>`).join('') : why) + '<div>생산을 적으면 저절로 이어서 적어요.</div>' + (dayLate(x) ? '<div>이틀 넘게 기다리고 있어요.</div>' : ''), dayLate(x) ? 'warn' : '', off]; }
@@ -1293,11 +1393,16 @@ function dayWhat(x) {   // [글, 색, 버튼]
   if (s === '취소') return ['뺐어요. 생산일보에는 안 적혀요.', '', dayBtn(x, 'dyr', '다시 넣기')];
   if (s === '이미 있음') return ['생산일보에 이미 적혀 있어요', '', ''];
   const at = (r.lines || []).map(l => `${esc(l.sheet)} ${l.row}행${l.stock == null ? '' : ` · 재고 ${l.unit && l.unit !== 'kg' ? `${Number(l.stock).toLocaleString('ko-KR')}${esc(l.unit)}` : kgText(l.stock)}`}`).join('<br>');
-  return [`${s === '사본만' ? '시험: 사본에만 적음' : '생산일보에 적음'}${at ? `<br>${at}` : ''}`, '', (r.view ? dayBtn(x, 'dyview', '미리보기 · 엑셀') : '') + (s === '사본만' ? dayBtn(x, 'dyr', '다시 적기') : '')];
+  return [`${s === '사본만' ? '시험: 사본에만 적음' : '생산일보에 적음'}${at ? `<br>${at}` : ''}`, '', (r.view ? dayBtn(x, 'dyview', '미리보기 · 엑셀') : '') + (s === '사본만' ? dayBtn(x, 'dyr', '다시 적기') + (made ? off : '') : '') + (s === '들어감' && made && fixOn() && !fxLive(x.id) ? off : '')];
+}
+const fxLive = id => { const f = fixRow(id); return !!f && FX_WAIT.concat(FX_ASK).includes(f.status); };
+function dayFixHtml(x) {   // 장부에 들어간 생산 줄을 고치는 중이면 그 상태
+  const f = x.kind === '생산' && x.status === '들어감' && fixRow(x.id); if (!f) return ''; const r = f.new_row;
+  return `<div class="fxday">${f.status !== '들어감' && r ? `<div class="lb">고칠 내용: <b>${esc(dayTitle({ ...r, kind: '생산' }))}</b>${r.memo ? ` · ${esc(r.memo)}` : ''}</div>` : ''}${fixState(f, `data-d="${esc(x.id)}"`)}</div>`;
 }
 function dayRow(x) {
   const [t, c, b] = dayWhat(x), ok = ['들어감', '이미 있음'].includes(x.status), am = ['확인 필요', '실패', '생산 대기'].includes(x.status);
-  return `<div class="dyi" data-day="${esc(x.id)}"><div class="top"><b>${esc(dayTitle(x))}</b><span class="chip ${ok ? 'ok' : am ? 'am' : ''}" style="margin-left:auto">${esc(x.status === '들어감' ? '적음' : x.status)}</span></div>${x.memo ? `<div class="lb">비고: ${esc(x.memo)}</div>` : ''}<div class="${c || 'lb'}">${t}</div>${b ? `<div class="chips">${b}</div>` : ''}</div>`;
+  return `<div class="dyi" data-day="${esc(x.id)}"><div class="top"><b>${esc(dayTitle(x))}</b><span class="chip ${ok ? 'ok' : am ? 'am' : ''}" style="margin-left:auto">${esc(x.status === '들어감' ? '적음' : x.status)}</span></div>${x.memo ? `<div class="lb">비고: ${esc(x.memo)}</div>` : ''}<div class="${c || 'lb'}">${t}</div>${b ? `<div class="chips">${b}</div>` : ''}${dayFixHtml(x)}</div>`;
 }
 function dayList() {
   const live = D.days.filter(x => DAY_ST.includes(x.status)).sort((a, b) => DAY_ST.indexOf(a.status) - DAY_ST.indexOf(b.status) || a.day.localeCompare(b.day)), done = D.days.filter(x => !DAY_ST.includes(x.status)).sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)));
@@ -1311,8 +1416,8 @@ function dayCard() {
 }
 const dayHome = () => { const n = dayShort().length, k = dayStuck().length; return !n && !k ? '' : `<div class="cd" id="homeday">${k ? `<div class="warn">생산일보에 적기 전에 확인할 줄 ${k}건</div>` : ''}${n ? `<div class="${dayShort().some(dayLate) ? 'warn' : 'lb'}">생산이 안 적혀서 기다리는 출고 ${n}건</div>` : ''}<button class="bt sm" data-a="tab" data-v="input">${n ? '오늘 생산 적기' : '확인하기'}</button></div>`; };
 const dayOfJob = j => { const x = D.daysBad ? null : D.days.find(y => y.job_id === j.id); return x && dyMode(x) !== '끔' ? `<div class="lb dyj">생산일보: ${x.status === '들어감' ? '적음' : x.status === '대기' && !dayReady(x) ? '상차일 저녁 6시 뒤에 적음' : esc(x.status)}</div>` : ''; };
-function drawDays() { const e = $('daylist'); if (e) e.innerHTML = dayList(); }
-async function pollDays() { if (TAB !== 'input' || !(dayBusy() || dayShort().length) || sheetOpen() || document.visibilityState === 'hidden') return; await loadDays(); if (!picking()) drawDays(); }   // 적는 칸은 안 건드림
+function drawDays(force) { const e = $('daylist'); if (e && (force || !DE)) e.innerHTML = dayList(); }   // 줄을 고치는 중이면 안 건드림
+async function pollDays() { if (TAB !== 'input' || !(dayBusy() || dayShort().length || fixBusy()) || sheetOpen() || document.visibilityState === 'hidden') return; await loadDays(); await loadFixes(); if (!picking()) drawDays(); }   // 적는 칸은 안 건드림
 setInterval(pollDays, 30e3);
 function wkDay(id) {   // 생산일보 줄 하나의 진행. 모르면 ''
   const x = D.days.find(y => y.id === id), w = wkOf(WK_DAY, id); if (!x || dyMode(x) === '끔') return '';
@@ -1333,9 +1438,12 @@ async function dayClick(a, b) {
   }
   const x = D.days.find(y => y.id === b.dataset.d); if (!x) { await refresh(); return; }
   if (a === 'dyview') { await openPutView(null, x); return; }
+  if (a === 'dyfix') { openDayFix(x); drawDays(true); const q = $('de_qty'); if (q) q.focus(); return; }
+  if (a === 'dyfoff') { DE = null; drawDays(true); return; }
+  if (a === 'dyfok') { const r = deCheck(); if (!r.row) return; b.disabled = true; const was = DE; DE = null; await act(() => API.fixDay(x.id, r.row)); if (msg) { DE = was; drawDays(true); } else toast(x.status === '들어감' ? '노트북이 생산일보도 고쳐요.' : '고쳤어요.'); return; }
   b.disabled = true; DY.off = null;
-  await act(() => a === 'dyx' ? API.dayCancel(x.id) : a === 'dym' ? API.dayMark(x.id) : API.dayAsk(x.id, a === 'dyo' ? x.look : [], a === 'dyi'));
-  if (!msg) toast(a === 'dyx' ? '뺐어요.' : a === 'dym' ? '이미 적은 것으로 표시했어요.' : '다시 걸었어요.');
+  await act(() => a === 'dyx' ? (x.status === '들어감' ? API.fixDay(x.id, null) : API.dayCancel(x.id)) : a === 'dym' ? API.dayMark(x.id) : API.dayAsk(x.id, a === 'dyo' ? x.look : [], a === 'dyi'));
+  if (!msg) toast(a === 'dyx' ? (x.status === '들어감' ? '노트북이 생산일보에서 지워요.' : '뺐어요.') : a === 'dym' ? '이미 적은 것으로 표시했어요.' : '다시 걸었어요.');
 }
 // ---- 일일생산일지·일일업무일지(설계 39): 오늘 입고 적기 + 노트북이 적은 날짜별 일지의 상태 ----
 const GI_UNIT = ['톤', '장', '말', '세트', '포', 'kg', '톤백', 'box'], JN = () => D.jn || { mode: '끔', ins: [], rows: [] }, GI0 = () => ({ date: '', fac: '', item: '', qty: '', unit: '', maker: '', memo: '', ids: {}, off: null, more: false, all: false });
@@ -1472,7 +1580,7 @@ const lvFile = (name, at) => { const d = new Date(at), z = n => String(n).padSta
 function drawPutView(body) {
   const j = LV.j, d = LV.d, x = d || putOf(j) || {}, r = x.result || {};
   $('sh').innerHTML = `<h2 id="shT" style="margin:0;font-size:19px">장부 미리보기</h2>
-  <div class="lb">${esc(d ? d.fr ? frTitle(d) : d.file ? jnTitle(d) : dayTitle(d) : jobName(j))}${r.no && !d ? ` · ${esc(r.no)}` : ''} · ${x.status === '사본만' ? '시험: 사본에만 넣음' : d ? d.fr ? '운반비 장부에 적음' : d.file ? '일지에 적음' : '생산일보에 적음' : '장부에 넣음'}</div>
+  <div class="lb">${esc(d ? d.fx ? fixTitle(d) : d.fr ? frTitle(d) : d.file ? jnTitle(d) : dayTitle(d) : jobName(j))}${r.no && !d ? ` · ${esc(r.no)}` : ''} · ${x.status === '사본만' ? '시험: 사본에만 해 봄' : d ? d.fx ? d.act === '빼기' ? '장부에서 뺌' : '장부를 고침' : d.fr ? '운반비 장부에 적음' : d.file ? '일지에 적음' : '생산일보에 적음' : '장부에 넣음'}</div>
   ${body}
   <div class="btns"><button class="bt" data-a="close">닫기</button></div><div class="lb" id="shMsg" role="status"></div>`;
   $('sheet').classList.add('on');
@@ -1481,11 +1589,11 @@ async function openPutView(j, d) {   // d: 생산일보 줄이면 그 줄
   const n = ++LV_N, x = d || putOf(j), who = d || j; cur = { putview: who }; LV = { n, j, d }; drawPutView('<div class="lb" id="lvwait">불러오는 중…</div>');
   const mine = () => LV && LV.n === n && cur && cur.putview === who;
   try {
-    const v = await (d ? d.fr ? API.freightView(d.id) : d.file ? API.journalView(d.id) : API.dayView(d.id) : API.putView(j.id)); if (!mine()) return;
+    const v = await (d ? d.fx ? API.fixView(d.id) : d.fr ? API.freightView(d.id) : d.file ? API.journalView(d.id) : API.dayView(d.id) : API.putView(j.id)); if (!mine()) return;
     if (!v) { drawPutView('<div class="warn" id="lverr">노트북이 아직 올리는 중이에요. 5분쯤 뒤에 다시 눌러 주세요. 장부에는 이미 들어갔어요.</div>'); return; }
     if (!isPhone() && BK.st !== 'ok') { await loadBooks(); if (!mine()) return; }   // 원본 자리를 알아야 [장부 열기]가 나옴. 못 읽으면 사본만
     LV.files = v.files || []; const opens = LV.files.map(f => { const b = bookNamed(f.name); return b ? openBtn('book', b.rel_path, '장부 열기 · ' + f.name.replace(/\.xlsx$/, '')) : ''; }).join(''); LV.at = (x && x.updated_at) || v.at;
-    drawPutView(`<div class="lb">${d && d.file ? '이번에 적은 시트예요.' : '노란 줄이 이번에 넣은 줄이에요.'} 넣은 직후의 모습이라, 그 뒤에 장부를 고쳤으면 지금 장부와 다를 수 있어요. 표는 옆으로 밀어서 보세요.</div>
+    drawPutView(`<div class="lb">${d && d.fx ? d.act === '빼기' ? '줄을 뺀 자리의 모습이에요.' : '노란 줄이 고친 줄이에요.' : d && d.file ? '이번에 적은 시트예요.' : '노란 줄이 이번에 넣은 줄이에요.'} 넣은 직후의 모습이라, 그 뒤에 장부를 고쳤으면 지금 장부와 다를 수 있어요. 표는 옆으로 밀어서 보세요.</div>
     ${Object.entries(v.view || {}).map(([k, p]) => `<div class="lvh"><b>${esc(LV_NAME[k] || k)}</b> <span class="lb">${esc(p.sheet)}${p.title && k === '현장' ? ` · ${esc(p.title)}` : ''}</span></div>${putTable(p)}`).join('')}
     ${opens ? `<div class="lvh"><b>장부를 고치려면</b></div><div class="lb">장부 폴더의 원본이 엑셀로 열려요. 고치고 저장한 뒤 닫으면 그대로 장부에 들어가요. ${OPEN_HERE}</div>${opens}` : isPhone() ? '' : '<div class="lb" id="lvnoopen">장부 자리를 못 읽어서 [장부 열기]를 못 보여요. 잠시 뒤 다시 열어 보거나, 설정의 [장부 지도 보기]에서 열어 주세요.</div>'}
     <div class="lvh"><b>사본</b></div><div class="lb">넣은 직후의 모습이에요. 사본은 고쳐도 장부에 안 들어가요.${isPhone() ? ' 장부는 노트북에서 고쳐 주세요.' : ''}</div>
@@ -1497,7 +1605,7 @@ async function getPutFile(b) {
   const me = LV, i = +b.dataset.v, say = t => { if (LV === me && $('shMsg')) $('shMsg').textContent = t; }; if (!me || !me.files || !me.files[i]) return;
   b.disabled = true; say('엑셀을 받는 중…');
   try {
-    const r = await (me.d ? me.d.fr ? API.freightFile(me.d.id, i) : me.d.file ? API.journalFile(me.d.id, i) : API.dayFile(me.d.id, i) : API.putFile(me.j.id, i)); if (!r || !r.data) { say('앱 보관 기간이 지났어요. 노트북의 _장부입력\\보냄 폴더에 있어요.'); return; }
+    const r = await (me.d ? me.d.fx ? API.fixFile(me.d.id, i) : me.d.fr ? API.freightFile(me.d.id, i) : me.d.file ? API.journalFile(me.d.id, i) : API.dayFile(me.d.id, i) : API.putFile(me.j.id, i)); if (!r || !r.data) { say('앱 보관 기간이 지났어요. 노트북의 _장부입력\\보냄 폴더에 있어요.'); return; }
     const raw = unb64(r.data); if (r.sha && window.crypto && crypto.subtle && [...new Uint8Array(await crypto.subtle.digest('SHA-256', raw))].map(c => c.toString(16).padStart(2, '0')).join('') !== r.sha) { say('엑셀이 받는 중에 깨졌어요. 다시 눌러 주세요.'); return; }
     const name = lvFile(r.name, me.at); saveFile(new File([raw], name, { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })); say(`받았어요: ${name}`);
   } catch (e) { say('엑셀을 못 받았어요 · ' + ((e && e.message) || e)); } finally { b.disabled = false; }
@@ -1513,7 +1621,7 @@ function openRemove(j) {
   ${outsOf(j).length ? `<div class="warn" id="rmout">이미 ${outWord(outsOf(j).at(-1))} 출고증이 있어요(${tm(outsOf(j).at(-1).created_at)}). 받은 분께는 따로 알려 주세요.</div>` : ''}
   ${sav ? `<div class="warn">지금 저장 중인 출고증 ${sav}개는 파일이 만들어질 수 있어요.</div>` : ''}
   ${wait ? `<div class="lb">아직 안 만든 출고증 요청 ${wait}개는 취소돼요.</div>` : ''}${fileWait(j) ? '<div class="lb" id="rmfile">노트북 폴더에 아직 안 들어간 엑셀은 안 넣어요(되살리면 넣어요).</div>' : ''}
-  ${putOf(j) && ['들어감', '교체중'].includes(putOf(j).status) ? '<div class="warn" id="rmput">엑셀 장부에 적힌 줄은 그대로 남아요. 필요하면 장부에서 직접 지워 주세요.</div>' : ''}
+  ${putOf(j) && ['들어감', '교체중'].includes(putOf(j).status) ? '<div class="warn" id="rmput">엑셀 장부에 적힌 줄은 그대로 남아요. ' + (fixOn() ? '장부에서도 빼려면 삭제한 뒤 홈의 [장부에서 빼기]를 누르세요.' : '필요하면 장부에서 직접 지워 주세요.') + '</div>' : ''}
   <div class="lb">장부앱 대기에서만 빠져요. 업무비서의 업무는 그대로이고, 새 건을 가져와도 다시 들어오지 않아요. 기록 탭에서 되살릴 수 있어요.</div>
   <div class="btns"><button class="bt" data-a="close">취소</button><button class="bt" style="background:#B91C1C;border-color:#B91C1C" data-a="jdelok">삭제</button></div>`;
   $('sheet').classList.add('on');
@@ -2034,7 +2142,8 @@ function openSettings() {
   <h3 style="margin:14px 0 4px;font-size:16px">엑셀 장부</h3>
   <div class="fm">${SEL('ledger.mode', '장부에 넣기', x.ledger.mode, ['끔', '시험', '실제'])}
   <label for="s_ledger.companies">장부에 넣을 회사 (한 줄에 하나)</label><textarea id="s_ledger.companies" data-s="ledger.companies" rows="2">${esc(x.ledger.companies.join('\n'))}</textarea></div>
-  <div class="lb">시험 = 사본에만 넣음, 실제 = 원본 장부에 넣음. 지금은 월별·총 출고내역만 돼요.</div>
+  <div class="lb">시험 = 사본에만 넣음, 실제 = 원본 장부에 넣음. 생산일보도 같은 상태로 켜면 함께 넣어요.</div>
+  ${D.fixBad ? '' : `<div class="fm">${SEL('ledger.fix', '넣은 건 고치기·빼기', x.ledger.fix || '끔', ['끔', '시험', '실제'])}</div><div class="lb">앱에서 고치거나 취소한 건을 [장부에도 고치기]·[장부에서 빼기]로 반영해요.</div>`}
   ${x.ledger.book2 && x.ledger.book2.name ? `<div class="fm">${SEL('ledger.book2.mode', `${esc(x.ledger.book2.name)} 장부에 넣기`, x.ledger.book2.mode || '끔', ['끔', '시험', '실제'])}</div><div class="lb">월별·업체별 출고내역과 생산일보를 함께 켜고 꺼요.</div>` : ''}
   ${D.learn ? `<h3 style="margin:14px 0 4px;font-size:16px">고친 것 기억</h3>
   <div class="fm">${SEL('learn.mode', '기억하기', x.learn.mode, ['끔', '기록만', '씀'])}</div>
@@ -2165,11 +2274,12 @@ document.addEventListener('click', async e => {
   if (a === 'lview') { const j = job(b.dataset.j); if (j) await openPutView(j); else await lost(); return; }
   if (a === 'lopen') { goLocal(b.dataset.u); shSay(b.dataset.k === 'slip' ? '엑셀을 여는 중이에요. 고친 것은 폴더에만 저장돼요. 카톡에는 고친 파일을 직접 보내 주세요.' : '엑셀을 여는 중이에요. 고치고 저장한 뒤 닫아 주세요. 열어 둔 동안은 새 건을 장부에 안 넣고 기다려요.'); return; }
   if (a === 'lvget') { await getPutFile(b); return; }
-  if (['lput', 'lputx', 'lputm', 'lputo'].includes(a)) {
+  if (a.startsWith('fx')) { await fixClick(a, b); return; }
+  if (['lput', 'lputx', 'lputm', 'lputo', 'lputa', 'lputy'].includes(a)) {
     const j = job(b.dataset.j); if (!j) { await lost(); return; }
     const x = putOf(j); b.disabled = true;
-    await act(() => a === 'lputx' ? API.putCancel(j.id) : a === 'lputm' ? API.putMark(j.id) : API.putAsk(j.id, a === 'lputo' && x ? x.look : []));
-    if (!msg) toast(a === 'lputx' ? '장부에 넣기를 취소했어요.' : a === 'lputm' ? '이미 적은 것으로 표시했어요.' : '장부에 넣기로 걸었어요.');
+    await act(() => a === 'lputx' ? API.putCancel(j.id) : a === 'lputm' ? API.putMark(j.id) : a === 'lputa' || a === 'lputy' ? API.putAlone(j.id, a === 'lputy') : API.putAsk(j.id, a === 'lputo' && x ? x.look : []));
+    if (!msg) toast(a === 'lputx' ? '장부에 넣기를 취소했어요.' : a === 'lputm' ? '이미 적은 것으로 표시했어요.' : a === 'lputa' ? '출고내역부터 넣기로 걸었어요. 생산일보는 생산을 적으면 넣어요.' : '장부에 넣기로 걸었어요.');
     return;
   }
   if (a === 'jdel') { const j = job(b.dataset.j); if (j) openRemove(j); else await lost(); return; }
