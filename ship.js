@@ -11,7 +11,9 @@
     const f = x.factories || {};
     Object.keys(CFG.FACTORY).forEach(k => { const n = f[k] && f[k].name; if (typeof n === 'string' && n.trim()) CFG.FACTORY[k].name = n.trim(); });
     CFG.SLIP = x.slip && typeof x.slip === 'object' ? x.slip : {};
-    CFG.LEDGER = x.ledger && typeof x.ledger === 'object' ? { mode: x.ledger.mode, companies: Array.isArray(x.ledger.companies) ? x.ledger.companies : [], in_items: (Array.isArray(x.ledger.in_items) ? x.ledger.in_items : []).filter(i => Array.isArray(i) && i[0]).map(i => i.slice(0, 3).map(v => String(v || ''))), day_items: Object.fromEntries(Object.entries(x.ledger.day_items || {}).map(([f, l]) => [f, (Array.isArray(l) ? l : []).filter(e => Array.isArray(e) && e[0] && ['톤', '말', '세트', '포'].includes(e[1]))])) } : {};
+    const units = o => Object.fromEntries(Object.entries(o || {}).map(([f, l]) => [f, (Array.isArray(l) ? l : []).filter(e => Array.isArray(e) && e[0] && ['톤', '말', '세트', '포'].includes(e[1]))])), g = x.ledger && typeof x.ledger === 'object' ? x.ledger : null, b2 = g && g.book2;
+    CFG.LEDGER = g ? { mode: g.mode, companies: Array.isArray(g.companies) ? g.companies : [], in_items: (Array.isArray(g.in_items) ? g.in_items : []).filter(i => Array.isArray(i) && i[0]).map(i => i.slice(0, 3).map(v => String(v || ''))), day_items: units(g.day_items),
+      book2: b2 && String(b2.name || '').trim() ? { name: String(b2.name).trim(), mode: ['시험', '실제'].includes(b2.mode) ? b2.mode : '끔', items: units(b2.items) } : null } : {};   // 둘째 장부 묶음(설계 40): 회사 이름이 name 으로 시작하는 건. items 셋째 값 = 더 보기
   }
   const DOW = ['일', '월', '화', '수', '목', '금', '토'];
   function d(s) { const [y, m, dd] = String(s).split('-').map(Number); return new Date(Date.UTC(y, m - 1, dd)); }
