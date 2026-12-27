@@ -53,7 +53,7 @@ function freshJobs(list) {
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.23.1';
+const APP_VERSION = '0.25.1';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -456,6 +456,7 @@ function pvCal() {
 function slipChip(j) {   // 접은 줄의 출고증 한마디. 자세한 상태는 펼친 카드(slipSummary)
   const L = ownSlips(j).map(x => slipState(j, x).st), fs = filesOf(j).map(f => f.status), has = (...k) => L.some(x => k.includes(x)), o = outsOf(j).at(-1);
   if (needRemake(j)) return ['am', '출고증 내용 바뀜'];
+  if (faxOpen(j)) return ['am', '팩스 확인 필요'];
   if (has('실패') || fs.includes('실패')) return ['rd', '출고증 실패'];
   if (o) return ['ok', `출고증 ${outWord(o) === '보낸' ? '보냄' : '받아 둠'}`];
   if (has('만들어짐') || fs.includes('저장됨')) return ['ok', '출고증 만들어짐'];
@@ -1831,8 +1832,63 @@ function outLines(j) {
   return xs.map(x => {
     const it = xs.length > 1 && (x.out.content.items || [])[0], nm = it ? `${it.name} ${it.qty}${it.unit} · ` : '';
     return x.diff.length && !old ? `<div class="warn outch">${esc(nm)}${outWord(x.out)} 출고증(${tm(x.out.created_at)})과 달라요: ${x.diff.map(esc).join(' · ')}<br>고친 출고증을 다시 보내 주세요.</div>`
-      : `<div class="lb outok">${esc(nm)}${outWord(x.out)} 출고증 ${tm(x.out.created_at)} (${esc(x.out.how)}${x.out.rev > 1 ? ' · 변경본' : ''})</div>`;
+      : `<div class="lb outok">${esc(nm)}${outWord(x.out)} 출고증 ${tm(x.out.created_at)} (${esc(/^팩스/.test(x.out.how) ? '팩스' : x.out.how)}${x.out.rev > 1 ? ' · 변경본' : ''})</div>${old ? '' : faxLine(j, x.key, x.out.rev, nm)}`;
   }).join('');
+}
+// ---- 공장에 팩스로 보내기(설계 43): 모바일팩스 앱으로 넘기기만 함. 들어갔는지는 준이 보고 답함. 가장 나중 기록이 지금 상태 ----
+const faxNo = j => String((Ship.CFG.FACTORY[j.factory] || {}).fax || '');
+const faxLast = (j, key, rev) => outsOf(j).filter(x => x.item_key === key && x.rev === rev && /^팩스/.test(x.how)).at(-1);
+const faxAsk = (j, key, rev) => `<div class="btns">${['들어감', '안 들어감'].map(v => `<button class="bt" data-a="faxans" data-j="${esc(j.id)}" data-k="${esc(key)}" data-r="${rev}" data-v="${v}">${v === '들어감' ? '들어갔음' : v}</button>`).join('')}</div>`;
+function faxLine(j, key, rev, nm) {   // 카드·출고증 창에 붙는 한 줄
+  const x = faxLast(j, key, rev); if (!x) return '';
+  if (x.how === '팩스 들어감') return `<div class="lb faxs">${esc(nm)}팩스 들어감 확인 ${tm(x.created_at)}</div>`;
+  if (x.how === '팩스 안 들어감') return `<div class="warn faxs">${esc(nm)}팩스가 안 들어갔어요(${tm(x.created_at)}). 미리보기에서 다시 보내거나 공장에 전화해 주세요.</div>`;
+  return `<div class="warn faxs">${esc(nm)}팩스 확인 안 됨 · ${tm(x.created_at)}에 모바일팩스로 넘겼어요. 공장에 들어갔나요?${faxAsk(j, key, rev)}</div>`;
+}
+const faxOpen = j => !arrived(j) && outStates(j).some(x => { const f = !x.diff.length && faxLast(j, x.key, x.out.rev); return f && f.how !== '팩스 들어감'; });
+function faxBox() {   // 미리보기 창의 팩스 칸. 번호가 있는 공장 건에만
+  const v = SV, no = v && v.pdf ? faxNo(v.j) : ''; if (!v || !v.pdf) return '';
+  if (!no) return Object.values(Ship.CFG.FACTORY).some(f => f.fax) ? '' : '<div class="lb">팩스로 보내려면 [설정]에 공장 팩스 번호를 먼저 적어 주세요.</div>';
+  const x = faxLast(v.j, v.key, v.rev), phone = isPhone(), ask = v.faxAgain === v.rev;
+  const st = !x ? '' : `<div class="${x.how === '팩스 들어감' ? 'lb' : 'warn'}" id="svfaxst">${x.how === '팩스 들어감' ? `팩스 들어감 확인 ${tm(x.created_at)}. 잘못 눌렀으면 다시 골라 주세요.` : x.how === '팩스 안 들어감' ? `팩스가 안 들어갔어요(${tm(x.created_at)}). 다시 보내거나 공장에 전화해 주세요.` : `${tm(x.created_at)}에 모바일팩스로 넘겼어요. 모바일팩스에서 결과를 보고 골라 주세요.`}${faxAsk(v.j, v.key, v.rev)}</div>`;
+  const send = !phone ? '<div class="lb">팩스는 폰에서 보내요. 폰 앱에서 이 건의 미리보기를 열면 [팩스로 보내기]가 있어요.</div>'
+    : !canSend(v.pdf) && !canSend(v.png) ? '<div class="lb">이 폰은 바로 넘기기가 안 돼요. [다운로드 PDF] 뒤 모바일팩스에서 문서로 붙여 주세요.</div>'
+    : `${ask ? `<div class="warn" id="svfaxre">이 출고증은 이미 팩스로 넘겼어요${x ? `(${tm(x.created_at)})` : ''}. 공장에 두 장 갈 수 있어요. 맞으면 한 번 더 눌러 주세요.</div>` : ''}${canSend(v.pdf) ? `<button class="bt bp" data-a="svfax" data-v="pdf">${ask ? '그래도 팩스로 보내기' : '팩스로 보내기'} (PDF)</button>` : ''}${canSend(v.png) ? `<button class="bt" data-a="svfax" data-v="png">${ask ? '그래도 팩스로 보내기' : '팩스로 보내기'} (그림)</button>` : ''}
+    <div class="lb">누르면 앱 고르는 창이 떠요. 모바일팩스 → 받는 번호에 붙여넣기 → 보내기. 모바일팩스가 안 보이면 (그림)으로 하거나 [다운로드 PDF] 뒤 모바일팩스에서 붙여 주세요.</div>`;
+  return `<h3 style="margin:14px 0 4px;font-size:16px">${esc((Ship.CFG.FACTORY[v.j.factory] || {}).name || '공장')} 팩스</h3>
+  <div class="row"><b id="svfaxno" style="font-size:20px">${esc(no)}</b><button class="bt sm" data-a="faxcopy">번호 복사</button></div>${v.faxLost ? '<div class="warn" id="svfaxlost">모바일팩스로 넘겼는데 기록을 못 남겼어요. 다시 보내지 말고 기록만 다시 남겨 주세요.<button class="bt sm" data-a="faxnote" style="margin-top:8px">기록만 다시 남기기</button></div>' : ''}${st}${send}`;
+}
+const drawFax = () => { if ($('svfax')) $('svfax').innerHTML = faxBox(); };
+async function faxCopy() {
+  const no = SV && faxNo(SV.j); if (!no) return;
+  try { await navigator.clipboard.writeText(no); $('shMsg').textContent = '팩스 번호를 복사했어요.'; } catch (e) { $('shMsg').textContent = '번호를 복사하지 못했어요. 위 번호를 보고 적어 주세요.'; }
+}
+async function faxSend(kind) {   // 넘기기까지만. 받는 번호 확인과 보내기는 모바일팩스에서 준이 직접
+  const v = SV, f = v && v[kind]; if (!f || v.faxing || !faxNo(v.j)) return;
+  const x = faxLast(v.j, v.key, v.rev);
+  if ((v.faxLost || (x && x.how !== '팩스 안 들어감')) && v.faxAgain !== v.rev) { v.faxAgain = v.rev; drawFax(); return; }
+  v.faxing = true;
+  try { const p = navigator.clipboard.writeText(faxNo(v.j)); if (p && p.catch) p.catch(() => {}); } catch (e) {}   // 기다리지 않음: 기다리면 폰이 넘기기 창을 막을 수 있음
+  try { await navigator.share({ files: [f] }); }
+  catch (e) { v.faxing = false; if (e && e.name !== 'AbortError' && SV === v && $('shMsg')) $('shMsg').textContent = '넘기는 창을 못 열었어요. [다운로드 PDF] 뒤 모바일팩스에서 붙여 주세요.'; return; }
+  v.faxAgain = 0; if (v.outs) v.outs.delete('팩스 넘김');
+  await faxNote(v, f);
+}
+async function faxNote(v, f) {   // 넘긴 것을 적음. 못 적었으면 다시 보내지 말고 적기만 다시(두 장 가지 않게)
+  v.faxing = true; const done = await svRecord('팩스 넘김', f, v); v.faxing = false; v.faxLost = done === false ? f : null;
+  if (SV === v) drawFax(); else if (v.faxLost) toast('팩스로 넘긴 기록을 못 남겼어요. 다시 보내기 전에 모바일팩스에서 보낸 내역을 확인해 주세요.');
+}
+let FAX_BUSY = false;
+async function faxAnswer(j, key, rev, ans) {   // 앞에 넘긴 기록과 같은 내용으로 한 줄 더. 고치거나 지우지 않음
+  if (FAX_BUSY) return; FAX_BUSY = true;
+  try {
+    const xs = (await API.outsOfJobs([j.id])).sort(byTime), top = Math.max(...xs.filter(x => x.item_key === key).map(x => x.rev)), x = xs.filter(y => y.item_key === key && y.rev === rev && /^팩스/.test(y.how)).at(-1);
+    if (!x || top !== rev) { await loadOuts([j.id]); toast('그 사이 고친 출고증이 나갔어요. 화면을 다시 확인해 주세요.'); }
+    else { if (x.how !== '팩스 ' + ans) await API.outAdd({ job_id: j.id, item_key: key, rev, how: '팩스 ' + ans, file_name: x.file_name, content: x.content }); await loadOuts([j.id]); toast(ans === '들어감' ? '팩스 들어감으로 적었어요.' : '팩스가 안 들어간 것으로 적었어요.'); }
+  } catch (e) { toast('적지 못했어요. 다시 눌러 주세요: ' + ((e && e.message) || e)); }
+  FAX_BUSY = false;
+  if (SV && String(SV.j.id) === String(j.id)) drawFax(); else if (cur && cur.slips && String(cur.slips.id) === String(j.id)) openSlips(j, cur.note);
+  if (TAB === 'pending') render();
 }
 const viewWord = (j, key) => !arrived(j) && outStates(j).some(x => x.diff.length && (x.key === key || !paperKeys(j).includes(x.key))) ? '고친 출고증 보기 · 카톡 · 다운로드' : '미리보기 · 카톡 · 다운로드';
 const needRemake = j => !arrived(j) && (outStates(j).some(x => x.diff.length) || (!wholeJob(j) && ownSlips(j).some(x => x.status === '만들어짐' && x.stale)));
@@ -1842,15 +1898,15 @@ function outRev(j, key, con) {   // 이 내용의 차례. 같은 내용이면 �
   const last = prior[prior.length - 1], diff = SlipMake.diffPaper(last.content, con);
   return diff.length ? { rev: Math.max(...prior.map(x => x.rev)) + 1, con, diff, last } : { rev: last.rev, con: own.length ? last.content : con, diff, last };
 }
-async function svRecord(how, f) {   // 내보낸 뒤 한 줄 남김. 실패해도 보내기는 이미 끝났으므로 알리기만
-  const v = SV; if (!v || !v.con || (v.outs = v.outs || new Set()).has(how)) return;
+async function svRecord(how, f, v = SV) {   // 내보낸 뒤 한 줄 남김. 실패해도 보내기는 이미 끝났으므로 알리기만
+  if (!v || !v.con || (v.outs = v.outs || new Set()).has(how)) return;
   v.outs.add(how); const say = t => { const e = $('shMsg'); if (SV === v && e) e.textContent = `${e.textContent} ${t}`.trim(); else toast(t); };
   try {
     const r = Number(await API.outAdd({ job_id: v.j.id, item_key: v.key, rev: v.rev, how, file_name: f.name, content: v.con }));
     if (r > v.rev) { v.rev = r; say('다른 기기에서 먼저 보낸, 내용이 다른 출고증이 있어요. 어느 것이 맞는지 확인해 주세요.'); }
     await loadOuts([v.j.id]);
-  } catch (e) { v.outs.delete(how); say('보낸 기록은 못 남겼어요. 나중에 내용을 고쳐도 다시 보내라는 표시가 안 나와요. 노트북 폴더에도 안 들어가요. 다시 누르면 또 해 봐요.'); return; }   // 차례를 모르면 폴더에도 안 넣음(앞 파일과 뒤바뀌지 않게)
-  await svFile(v, say); if (TAB === 'pending') render();
+  } catch (e) { v.outs.delete(how); if (/^팩스/.test(how)) return false; say('보낸 기록은 못 남겼어요. 나중에 내용을 고쳐도 다시 보내라는 표시가 안 나와요. 노트북 폴더에도 안 들어가요. 다시 누르면 또 해 봐요.'); return; }   // 차례를 모르면 폴더에도 안 넣음(앞 파일과 뒤바뀌지 않게)
+  await svFile(v, say); if (TAB === 'pending') render(); return true;
 }
 const b64 = u => { let t = ''; for (let i = 0; i < u.length; i += 0x8000) t += String.fromCharCode(...u.subarray(i, i + 0x8000)); return btoa(t); };
 async function svFile(v, say) {   // 내보낸 엑셀을 노트북 폴더 저장으로 걸기(설계 23). 한 장에 한 번. 실패해도 보내기는 이미 끝남
@@ -1996,6 +2052,7 @@ async function openSlipView(j, key, from, okNo, picks, form) {   // key '*' = �
     <img id="svimg" src="${SV.url}" alt="출고증 미리보기" style="width:100%;background:#fff;border-radius:8px">
     ${phone ? `<button class="bt bp" data-a="svkakao" data-v="pdf">카톡으로 보내기 (PDF)</button>${canSend(r.png) ? '<button class="bt" data-a="svkakao" data-v="png">카톡으로 보내기 (그림)</button>' : ''}<div class="lb">누르면 앱 고르는 창이 떠요. 카카오톡 → 받는 사람을 고르면 보내져요.</div>`
       : '<button class="bt bp" data-a="svcopy">카톡으로 보내기 (그림 복사)</button><div class="lb">누른 뒤 카톡 대화창에서 Ctrl+V 하면 출고증 그림이 들어가요.</div>'}
+    <div id="svfax" style="display:flex;flex-direction:column;gap:10px">${faxBox()}</div>
     <div class="btns"><button class="bt" data-a="svdown" data-v="pdf">다운로드 PDF</button><button class="bt" data-a="svdown" data-v="xlsx">다운로드 엑셀</button></div>
     ${phone ? '<div class="lb">엑셀은 폰이 바로 보내기를 막아요. [다운로드 엑셀] 뒤 폰의 파일 앱에서 카톡으로 공유하세요.</div>' : ''}`);
   } catch (e) {
@@ -2163,7 +2220,7 @@ function openSettings() {
   const F = (k, label, v, extra = '') => `<label for="s_${k}">${label}</label><input id="s_${k}" data-s="${k}" value="${esc(v ?? '')}" ${extra}>`;
   $('sh').innerHTML = `<h2 id="shT" style="margin:0;font-size:19px">설정</h2>
   <div class="lb">서버에 내 계정으로만 저장돼요.</div>
-  <div class="fm fst">${Object.keys(x.factories).map(k => F(k + '.name', k + ' 공장 이름', x.factories[k].name)).join('')}</div>
+  <div class="fm fst">${Object.keys(x.factories).map(k => F(k + '.name', k + ' 공장 이름', x.factories[k].name) + F(k + '.fax', k + ' 공장 팩스', x.factories[k].fax, 'inputmode="tel" placeholder="적으면 출고증을 팩스로 보낼 수 있어요"')).join('')}</div>
   <h3 style="margin:14px 0 4px;font-size:16px">출고증</h3>
   <div class="fm fst">${SEL('slip.enabled', '출고증 만들기', x.slip.enabled ? '켜기' : '끄기', ['끄기', '켜기'])}
   ${SEL('slip.mode', '저장하는 곳 (시험 = 시험 폴더, 실제 = 회사·제품 폴더)', x.slip.mode, ['시험', '실제'])}</div>
@@ -2193,6 +2250,7 @@ function openSettings() {
   <div class="sbar"><div class="lb" id="shMsg" role="status"></div><div class="btns"><button class="bt" data-a="close">닫기</button><button class="bt bp" data-a="ssave">저장</button></div></div>`;
   $('sheet').classList.add('on'); cur.snap = formNow();
 }
+const faxClean = t => String(t || '').replace(/[^\d-]/g, '').replace(/^-+|-+$/g, ''), faxOdd = t => { const n = faxClean(t).replace(/-/g, ''); return !!String(t || '').trim() && !/^0\d{7,11}$/.test(n); };
 const touched = e => e.tagName === 'SELECT' ? ![...e.options].some(o => o.defaultSelected && o.selected) : e.value !== e.defaultValue;
 function readSettings() {   // 준이 바꾼 칸만 얹음(나머지는 서버 값 그대로)
   const x = curSettings();
@@ -2207,7 +2265,7 @@ function readSettings() {   // 준이 바꾼 칸만 얹음(나머지는 서버 �
     else if (k === 'ledger.book2.mode') x.ledger.book2 = { ...x.ledger.book2, mode: v };
     else if (k === 'learn.mode') { if (x.learn.mode === '끔') x.learn.since = new Date().toISOString(); x.learn.mode = v; }   // since: 기록을 시작한 때(그 전에 고친 칸은 자동값을 모름)
     else if (k.startsWith('slip.')) x.slip[k.slice(5)] = v;
-    else if (k.includes('.')) { const [f, p] = k.split('.'); x.factories[f][p] = v; }
+    else if (k.includes('.')) { const [f, p] = k.split('.'); x.factories[f][p] = p === 'fax' ? faxClean(v) : v; }
   });
   return x;
 }
@@ -2360,6 +2418,8 @@ document.addEventListener('click', async e => {
   if (a === 'ssave') {
     const x = readSettings();
     if (x.slip.mode === '실제' && (Ship.CFG.SLIP || {}).mode !== '실제' && b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = '실제 모드로 저장'; $('shMsg').textContent = '실제 모드면 회사·제품 폴더에 새 출고증이 생겨요. 맞으면 한 번 더 눌러 주세요.'; return; }
+    const odd = [...$('sh').querySelectorAll('[data-s$=".fax"]')].filter(e => touched(e) && faxOdd(e.value)).map(e => e.value.trim()).join(', ');
+    if (odd && b.dataset.fax !== odd) { b.dataset.fax = odd; $('shMsg').textContent = `팩스 번호가 '${odd}' 맞나요? 0으로 시작하는 8~12자리가 보통이에요. 맞으면 [저장]을 한 번 더 눌러 주세요.`; return; }
     await saveSheet(async () => { await API.freshSettings(); await API.saveSettings(readSettings()); }); return; }
   if (a === 'slips') { const j = job(b.dataset.j); if (j) openSlips(j); else await lost(); return; }
   if (a === 'sview') { const j = job(b.dataset.j); if (j) await openSlipView(j, b.dataset.i, cur && cur.slips ? 'slips' : 'card'); else await lost(); return; }
@@ -2386,6 +2446,10 @@ document.addEventListener('click', async e => {
     await openSlipView(j2, key, from, okNo, picks); return;
   }
   if (a === 'svkakao') { await svSend(b.dataset.v); return; }
+  if (a === 'svfax') { await faxSend(b.dataset.v); return; }
+  if (a === 'faxnote') { if (SV && SV.faxLost && !SV.faxing) await faxNote(SV, SV.faxLost); return; }
+  if (a === 'faxcopy') { await faxCopy(); return; }
+  if (a === 'faxans') { const j = job(b.dataset.j); if (j) await faxAnswer(j, b.dataset.k, Number(b.dataset.r), b.dataset.v); else await lost(); return; }
   if (a === 'svcopy') { await svCopy(); return; }
   if (a === 'svdown') { await svDown(b.dataset.v); return; }
   if (a === 'sreq' || a === 'sre' || a === 'scancel') {

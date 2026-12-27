@@ -9,7 +9,7 @@
   function setConfig(x) {
     if (!x || typeof x !== 'object') return;
     const f = x.factories || {};
-    Object.keys(CFG.FACTORY).forEach(k => { const n = f[k] && f[k].name; if (typeof n === 'string' && n.trim()) CFG.FACTORY[k].name = n.trim(); });
+    Object.keys(CFG.FACTORY).forEach(k => { const n = f[k] && f[k].name; if (typeof n === 'string' && n.trim()) CFG.FACTORY[k].name = n.trim(); CFG.FACTORY[k].fax = String((f[k] && f[k].fax) || '').trim(); });   // fax: 공장 팩스 번호(설계 43). 코드에는 안 적음
     CFG.SLIP = x.slip && typeof x.slip === 'object' ? x.slip : {};
     const units = o => Object.fromEntries(Object.entries(o || {}).map(([f, l]) => [f, (Array.isArray(l) ? l : []).filter(e => Array.isArray(e) && e[0] && ['톤', '말', '세트', '포'].includes(e[1]))])), g = x.ledger && typeof x.ledger === 'object' ? x.ledger : null, b2 = g && g.book2;
     CFG.LEDGER = g ? { mode: g.mode, companies: Array.isArray(g.companies) ? g.companies : [], in_items: (Array.isArray(g.in_items) ? g.in_items : []).filter(i => Array.isArray(i) && i[0]).map(i => i.slice(0, 3).map(v => String(v || ''))), day_items: units(g.day_items),
