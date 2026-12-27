@@ -53,7 +53,7 @@ function freshJobs(list) {
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.26.1';
+const APP_VERSION = '0.27.0';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -1887,15 +1887,32 @@ function faxLine(j, key, rev, nm) {   // 카드·출고증 창에 붙는 한 줄
   return `<div class="warn faxs">${esc(nm)}팩스 확인 안 됨 · ${tm(x.created_at)}에 모바일팩스로 넘겼어요. 공장에 들어갔나요?${faxAsk(j, key, rev)}</div>`;
 }
 const faxOpen = j => !arrived(j) && outStates(j).some(x => { const f = !x.diff.length && faxLast(j, x.key, x.out.rev); return f && f.how !== '팩스 들어감'; });
+// 모바일팩스 바로 열기(설계 46): 폰에 깐 [팩스 연결] 앱에 파일을 링크로 실어 보냄. 큰 파일은 링크에 못 실어 고르는 창으로
+const FAX_MAX = 200 * 1024, FAX_NONE = '#nofaxlink';
+let FAX_MISS = false, FAX_STOP = () => {};   // MISS 바로 열기가 안 됐음(창을 새로 고칠 때까지) · STOP 열리는지 지켜보기를 끝냄
+const faxNear = v => /Android/i.test(navigator.userAgent) ? ['pdf', 'png'].find(k => v[k] && v[k].size > 0 && v[k].size <= FAX_MAX) : undefined;
+const faxUrl = (f, kind, no, d) => `intent://send#Intent;scheme=ledgerfax;package=app.ledger.faxlink;S.t=${kind};S.n=${encodeURIComponent(no)};S.f=${encodeURIComponent(f.name)};S.browser_fallback_url=${encodeURIComponent(location.href.split('#')[0] + FAX_NONE)};S.d=${d};end`;
+const readBytes = f => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(new Uint8Array(r.result)); r.onerror = () => no(r.error); r.readAsArrayBuffer(f); });
+async function faxLink(v) {   // 화면이 가려지면 열린 것으로 봄. 4초 안에 안 가려지면 다른 길을 보이고, 늦게 열릴 수 있어 15초까지는 지켜봄
+  const kind = faxNear(v), f = v[kind], no = faxNo(v.j); FAX_STOP(); v.faxing = true;
+  let d; try { d = b64(await readBytes(f)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); } catch (e) { v.faxing = false; if (SV === v && $('shMsg')) $('shMsg').textContent = '출고증을 못 읽었어요. 미리보기를 닫고 다시 열어 주세요.'; return; }
+  const miss = () => { v.faxing = false; FAX_MISS = true; if (SV === v) drawFax(); }, on = () => { if (document.visibilityState !== 'hidden') return; FAX_STOP(); FAX_MISS = false; faxDone(v, f); };
+  const t = setTimeout(miss, 4000), t2 = setTimeout(() => FAX_STOP(), 15000);
+  FAX_STOP = bad => { clearTimeout(t); clearTimeout(t2); document.removeEventListener('visibilitychange', on); FAX_STOP = () => {}; if (bad) miss(); };
+  document.addEventListener('visibilitychange', on); goLocal(faxUrl(f, kind, no, d));
+}
+async function faxDone(v, f) { v.faxAgain = 0; if (v.outs) v.outs.delete('팩스 넘김'); await faxNote(v, f); }
 function faxBox() {   // 미리보기 창의 팩스 칸. 번호가 있는 공장 건에만
   const v = SV, no = v && v.pdf ? faxNo(v.j) : ''; if (!v || !v.pdf) return '';
   if (!no) return Object.values(Ship.CFG.FACTORY).some(f => f.fax) ? '' : '<div class="lb">팩스로 보내려면 [설정]에 공장 팩스 번호를 먼저 적어 주세요.</div>';
   const x = faxLast(v.j, v.key, v.rev), phone = isPhone(), ask = v.faxAgain === v.rev;
   const st = !x ? '' : `<div class="${x.how === '팩스 들어감' ? 'lb' : 'warn'}" id="svfaxst">${x.how === '팩스 들어감' ? `팩스 들어감 확인 ${tm(x.created_at)}. 잘못 눌렀으면 다시 골라 주세요.` : x.how === '팩스 안 들어감' ? `팩스가 안 들어갔어요(${tm(x.created_at)}). 다시 보내거나 공장에 전화해 주세요.` : `${tm(x.created_at)}에 모바일팩스로 넘겼어요. 모바일팩스에서 결과를 보고 골라 주세요.`}${faxAsk(v.j, v.key, v.rev)}</div>`;
+  const go = ask ? '그래도 팩스로 보내기' : '팩스로 보내기', near = faxNear(v), kinds = ['pdf', 'png'].filter(k => canSend(v[k])), many = !near || FAX_MISS, KN = { pdf: 'PDF', png: '그림' };
+  const share = (many ? kinds : kinds.slice(0, 1)).map(k => `<button class="bt ${!near && k === 'pdf' ? 'bp' : ''}" data-a="svfax" data-v="${k}">${near ? '고르는 창으로 보내기' : go}${many ? ` (${KN[k]})` : ''}</button>`).join('');
   const send = !phone ? '<div class="lb">팩스는 폰에서 보내요. 폰 앱에서 이 건의 미리보기를 열면 [팩스로 보내기]가 있어요.</div>'
-    : !canSend(v.pdf) && !canSend(v.png) ? '<div class="lb">이 폰은 바로 넘기기가 안 돼요. [다운로드 PDF] 뒤 모바일팩스에서 문서로 붙여 주세요.</div>'
-    : `${ask ? `<div class="warn" id="svfaxre">이 출고증은 이미 팩스로 넘겼어요${x ? `(${tm(x.created_at)})` : ''}. 공장에 두 장 갈 수 있어요. 맞으면 한 번 더 눌러 주세요.</div>` : ''}${canSend(v.pdf) ? `<button class="bt bp" data-a="svfax" data-v="pdf">${ask ? '그래도 팩스로 보내기' : '팩스로 보내기'} (PDF)</button>` : ''}${canSend(v.png) ? `<button class="bt" data-a="svfax" data-v="png">${ask ? '그래도 팩스로 보내기' : '팩스로 보내기'} (그림)</button>` : ''}
-    <div class="lb">누르면 앱 고르는 창이 떠요. 모바일팩스 → 받는 번호에 붙여넣기 → 보내기. 모바일팩스가 안 보이면 (그림)으로 하거나 [다운로드 PDF] 뒤 모바일팩스에서 붙여 주세요.</div>`;
+    : !near && !kinds.length ? '<div class="lb">이 폰은 바로 넘기기가 안 돼요. [다운로드 PDF] 뒤 모바일팩스에서 문서로 붙여 주세요.</div>'
+    : `${ask ? `<div class="warn" id="svfaxre">이 출고증은 이미 팩스로 넘겼어요${x ? `(${tm(x.created_at)})` : ''}. 공장에 두 장 갈 수 있어요. 맞으면 한 번 더 눌러 주세요.</div>` : ''}${near ? `<button class="bt bp" data-a="svfax" data-v="link">${go}</button><div class="lb">모바일팩스가 출고증이 붙은 채 바로 열려요. 받는 번호 칸을 길게 눌러 붙여넣고 [팩스 발송]을 누르세요.</div>${FAX_MISS ? '<div class="warn" id="svfaxno2">모바일팩스가 바로 안 열렸어요. 이 폰에 [팩스 연결] 앱이 있는지 봐 주세요. 없으면 아래 단추로 보내세요.</div>' : ''}` : ''}${share}
+    ${near && !many ? '' : '<div class="lb">누르면 앱 고르는 창이 떠요. 모바일팩스 → 받는 번호에 붙여넣기 → 보내기. 모바일팩스가 안 보이면 (그림)으로 하거나 [다운로드 PDF] 뒤 모바일팩스에서 붙여 주세요.</div>'}`;
   return `<h3 style="margin:14px 0 4px;font-size:16px">${esc((Ship.CFG.FACTORY[v.j.factory] || {}).name || '공장')} 팩스</h3>
   <div class="row"><b id="svfaxno" style="font-size:20px">${esc(no)}</b><button class="bt sm" data-a="faxcopy">번호 복사</button></div>${v.faxLost ? '<div class="warn" id="svfaxlost">모바일팩스로 넘겼는데 기록을 못 남겼어요. 다시 보내지 말고 기록만 다시 남겨 주세요.<button class="bt sm" data-a="faxnote" style="margin-top:8px">기록만 다시 남기기</button></div>' : ''}${st}${send}`;
 }
@@ -1905,15 +1922,15 @@ async function faxCopy() {
   try { await navigator.clipboard.writeText(no); $('shMsg').textContent = '팩스 번호를 복사했어요.'; } catch (e) { $('shMsg').textContent = '번호를 복사하지 못했어요. 위 번호를 보고 적어 주세요.'; }
 }
 async function faxSend(kind) {   // 넘기기까지만. 받는 번호 확인과 보내기는 모바일팩스에서 준이 직접
-  const v = SV, f = v && v[kind]; if (!f || v.faxing || !faxNo(v.j)) return;
+  const v = SV, f = v && v[kind === 'link' ? faxNear(v) : kind]; if (!f || v.faxing || !faxNo(v.j)) return;
   const x = faxLast(v.j, v.key, v.rev);
   if ((v.faxLost || (x && x.how !== '팩스 안 들어감')) && v.faxAgain !== v.rev) { v.faxAgain = v.rev; drawFax(); return; }
-  v.faxing = true;
+  if (kind !== 'link') { FAX_STOP(); v.faxing = true; }
   try { const p = navigator.clipboard.writeText(faxNo(v.j)); if (p && p.catch) p.catch(() => {}); } catch (e) {}   // 기다리지 않음: 기다리면 폰이 넘기기 창을 막을 수 있음
+  if (kind === 'link') { await faxLink(v); return; }
   try { await navigator.share({ files: [f] }); }
   catch (e) { v.faxing = false; if (e && e.name !== 'AbortError' && SV === v && $('shMsg')) $('shMsg').textContent = '넘기는 창을 못 열었어요. [다운로드 PDF] 뒤 모바일팩스에서 붙여 주세요.'; return; }
-  v.faxAgain = 0; if (v.outs) v.outs.delete('팩스 넘김');
-  await faxNote(v, f);
+  await faxDone(v, f);
 }
 async function faxNote(v, f) {   // 넘긴 것을 적음. 못 적었으면 다시 보내지 말고 적기만 다시(두 장 가지 않게)
   v.faxing = true; const done = await svRecord('팩스 넘김', f, v); v.faxing = false; v.faxLost = done === false ? f : null;
@@ -2352,7 +2369,11 @@ function stepBack() {   // 화면의 [뒤로]·[취소]·[← 목록]·[닫기]�
   else closeSheet();
 }
 const saving = () => !!$('sh').querySelector('[data-a=esave]:disabled,[data-a=ssave]:disabled');
+let FAX_BACK = false;
+if (location.hash === FAX_NONE) { FAX_MISS = true; try { history.replaceState(history.state, '', '#' + TAB); } catch (e) {} }
 window.addEventListener('popstate', () => {
+  if (location.hash === FAX_NONE) { FAX_BACK = true; history.back(); FAX_STOP(true); return; }   // [팩스 연결] 앱이 없어 크롬이 되돌려 보낸 것. 열린 창은 그대로 둠
+  if (FAX_BACK) { FAX_BACK = false; return; }
   if (HW) { clearTimeout(HW); HW = 0; histSync(); return; }
   if (histNow() >= sheetDepth()) { histSync(); return; }   // 앞으로 가기로 빈 칸에 들어옴
   if (!writing()) { stepBack(); histSync(); return; }
