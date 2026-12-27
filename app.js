@@ -53,7 +53,7 @@ function freshJobs(list) {
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.25.1';
+const APP_VERSION = '0.26.1';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -128,7 +128,7 @@ const demoPutView = id => { const t = (r, a, n) => ({ r, new: n || 0, t: a }), H
 const demoPick = (x, ask, v) => { const r = (x && x.result) || {}; if (!x || x.status !== '확인 필요') throw new Error('고를 것이 없습니다'); if (r.ask_id !== ask) throw new Error('물음이 바뀌었어요. 화면을 새로 열고 다시 골라 주세요');
   if (!r.ask.every(a => a.options.includes(v[a.key]))) throw new Error('보기에서 모두 골라 주세요'); Object.assign(x, { status: '대기', picks: { ...(x.picks || {}), ...v }, reasons: [], look: [], result: null, updated_at: new Date().toISOString() }); };
 const DemoAPI = {
-  async load() { Ship.setConfig(S.settings || DEMO_CFG); demoLoad(); D.slips = (S.slips || []).map(x => ({ ...x })); D.devices = S.devices || []; await loadOuts(D.jobs.concat(D.removed).map(j => j.id)); await loadPuts(); await loadFixes(); await loadDays(); await loadJournals(); await loadFreights(); await loadLearn(); },
+  async load() { Ship.setConfig(S.settings || DEMO_CFG); demoLoad(); D.slips = (S.slips || []).map(x => ({ ...x })); D.devices = S.devices || []; await loadOuts(D.jobs.concat(D.removed).map(j => j.id)); await loadPuts(); await loadFixes(); await loadDays(); await loadJournals(); await loadFreights(), loadPlants(); await loadLearn(); },
   async saveSettings(x) { S.settings = x; demoSave(); await DemoAPI.recheck(); },
   async freshSettings() {},
   async outsOfJobs(ids) { if (window.__demoOutsFail) throw new Error('시험: 기록 실패'); return (S.outs || []).filter(x => ids.includes(x.job_id)).map(x => ({ ...x })); },   // 시험용 손잡이: window.__demoOutsFail
@@ -185,6 +185,10 @@ const DemoAPI = {
   async freightCar(id, car) { if (window.__demoFrFail) throw new Error('시험: 차량 적기 실패'); const x = (S.freights || []).find(y => y.id === id); x.car = car.no || car.tons || car.sub ? car : null; demoSave(); return '대기'; },
   async freightAsk(id) { const x = (S.freights || []).find(y => y.id === id); Object.assign(x, { status: '대기', reasons: [] }); demoSave(); return '대기'; },
   async freightView(id) { return demoPutView(id); }, async freightFile(id, i) { return this.putFile(id, i); },
+  async plants() { if (window.__demoPlFail) throw new Error('시험: 공장 장부 실패'); const g = (S.settings || {}).ledger || {}; return { mode: (g.plant_since && g.plant) || '끔', since: g.plant_since || null, rows: (S.plants || []).map(x => ({ ...x })) }; },   // 서버 ledger_plant_* 와 같은 규칙. 시험용 손잡이: window.__demoPlFail
+  async plantSet(id, o) { if (window.__demoPlFail) throw new Error('시험: 공장 장부 실패'); Object.assign((S.plants || []).find(y => y.id === id), { reasons: [], look: [], ...o }); demoSave(); return o.status; },
+  async plantAsk(id) { return this.plantSet(id, { status: '대기' }); }, async plantOk(id, ok) { return this.plantSet(id, { status: '대기', ok }); }, async plantMark(id) { return this.plantSet(id, { status: '이미 있음', own: false }); },
+  async plantView(id) { return demoPutView(id); }, async plantFile(id, i) { return this.putFile(id, i); },
   async journals() { if (window.__demoJnFail) throw new Error('시험: 일지 실패'); const g = (S.settings || {}).ledger || {}; return { mode: (g.journal_since && g.journal) || '끔', since: g.journal_since || null, ins: (S.ins || []).filter(x => !x.gone).map(x => ({ ...x })), rows: (S.journals || []).map(x => ({ ...x })) }; },   // 서버 ledger_journal_* 와 같은 규칙. 시험용 손잡이: window.__demoJnFail
   async inAdd(rows) { if (window.__demoJnFail) throw new Error('시험: 입고 적기 실패'); S.ins = S.ins || []; let n = 0; rows.forEach(r => { if (S.ins.some(x => x.id === r.id)) return; n++; S.ins.unshift({ ...r }); }); demoSave(); if (window.__demoInCut) { window.__demoInCut = false; throw new Error('시험: 답이 끊김'); } return n; },
   async inDrop(id) { const x = (S.ins || []).find(y => y.id === id); if (x) x.gone = true; demoSave(); return !!x; },
@@ -296,7 +300,7 @@ const CloudAPI = {
     D.batches = Object.fromEntries(batches.data.map(b => [b.id, b]));
     D.texts = texts.data.map(t => ({ ...t, target: t.job_id ? 'job:' + t.job_id : 'batch:' + t.batch_id }));
     D.stage = Object.fromEntries(stage.data.map(s => [s.id, s.stage]));
-    await Promise.all([loadOuts(D.jobs.concat(D.removed).map(j => j.id)), loadPuts(), loadFixes(), loadDays(), loadJournals(), loadFreights(), loadLearn()]);
+    await Promise.all([loadOuts(D.jobs.concat(D.removed).map(j => j.id)), loadPuts(), loadFixes(), loadDays(), loadJournals(), loadFreights(), loadPlants(), loadLearn()]);
   },
   async slipsOfJobs(ids) {
     const out = [];
@@ -348,6 +352,12 @@ const CloudAPI = {
   async freightAsk(id) { return CloudAPI.rpc('ledger_freight_retry', { p_id: id }); },
   async freightView(id) { return CloudAPI.rpc('ledger_freight_view', { p_id: id }); },
   async freightFile(id, i) { return CloudAPI.rpc('ledger_freight_file', { p_id: id, p_i: i }); },
+  async plants() { return CloudAPI.rpc('ledger_plant_list', {}); },
+  async plantAsk(id) { return CloudAPI.rpc('ledger_plant_retry', { p_id: id }); },
+  async plantOk(id, ok) { return CloudAPI.rpc('ledger_plant_ok', { p_id: id, p_ok: ok }); },
+  async plantMark(id) { return CloudAPI.rpc('ledger_plant_mark', { p_id: id }); },
+  async plantView(id) { return CloudAPI.rpc('ledger_plant_view', { p_id: id }); },
+  async plantFile(id, i) { return CloudAPI.rpc('ledger_plant_file', { p_id: id, p_i: i }); },
   async journals() { return CloudAPI.rpc('ledger_journal_list', {}); },
   async inAdd(rows) { return CloudAPI.rpc('ledger_in_add', { p_rows: rows }); },
   async inDrop(id) { return CloudAPI.rpc('ledger_in_drop', { p_id: id }); },
@@ -615,7 +625,7 @@ function pendHome() {
   return !m && !p && !s.length ? '' : `<div id="homepend">${s.length ? tdl(`data-a="gojob" data-j="${esc(s[0].job_id)}"`, `장부에 넣다가 멈춘 출고 ${s.length}건`) : ''}${m ? tdl('data-a="chkgo" data-v="miss"', `빈 칸이 있는 출고 ${m}건`) : ''}${p ? tdl('data-a="chkgo" data-v="pick"', `공장·종류를 안 고른 출고 ${p}건`) : ''}</div>`;
 }
 function todoCard() {   // 흩어져 있던 알림을 하나로(설계 45). 없으면 안 보임
-  const h = fixHome() + pendHome() + dayHome() + jnHome() + frHome();
+  const h = fixHome() + pendHome() + dayHome() + jnHome() + frHome() + plHome();
   return h ? `<div class="cd todo" id="todo"><b>확인할 것</b>${h}</div>` : '';
 }
 function renderHome() {
@@ -665,6 +675,7 @@ const IN_TABS = [
   ['make', '생산', () => D.daysBad || dayMode() !== '끔', () => dayCard(), () => dayStuck().length + dayShort().length + fixDays().length],
   ['in', '입고', () => D.jnBad || jnOn(), () => inCard(), () => 0],
   ['fr', '운반비', () => D.frBad || frOn(), () => frCard(), () => frStuck().length],
+  ['pl', () => facName(PL_FAC), () => D.plBad || plOn(), () => plCard(), () => plStuck().length],
   ['jn', '일지', () => D.jnBad || jnOn(), () => jnCard(), () => jnStuck().length],
   ['free', '직접 입력', () => true, () => freeCard(), () => 0]];
 let INT = '';   // 누른 단추(이 화면에서만 기억). 안 눌렀으면 첫 단추
@@ -673,7 +684,7 @@ function renderInput() {
   const on = IN_TABS.filter(x => x[2]()), me = inNow(on);
   return (on.length < 2 ? '' : `<div class="chips intabs" id="intabs" role="group" aria-label="적을 것 고르기">${inBar()}</div>`) + me[3]();
 }
-const inBar = () => IN_TABS.filter(x => x[2]()).map(([k, n, , , c], i, on) => { const m = c(), cur = inNow(on)[0]; return `<button class="fc ${k === cur ? 'on' : ''}" data-a="ingo" data-v="${k}" aria-pressed="${k === cur}">${n}${m ? ` <span class="nb nbw" aria-label="확인할 것 ${m}">${m}</span>` : ''}</button>`; }).join('');
+const inBar = () => IN_TABS.filter(x => x[2]()).map(([k, n, , , c], i, on) => { const m = c(), cur = inNow(on)[0]; return `<button class="fc ${k === cur ? 'on' : ''}" data-a="ingo" data-v="${k}" aria-pressed="${k === cur}">${typeof n === 'function' ? esc(n()) : n}${m ? ` <span class="nb nbw" aria-label="확인할 것 ${m}">${m}</span>` : ''}</button>`; }).join('');
 function drawBar() {   // 새로 읽은 뒤 단추의 확인할 것 수만 바꿈. 누른 자리(키보드)는 그대로
   const e = $('intabs'), h = inBar(); if (!e || e._h === h) return;
   const f = e.contains(document.activeElement) ? document.activeElement.dataset.v : null; e._h = h; e.innerHTML = h; if (f) { const b = e.querySelector(`[data-v=${f}]`); if (b) b.focus({ preventScroll: true }); }
@@ -732,7 +743,7 @@ function putLog() {
 }
 function autoCard() {   // 엑셀에 저절로 넣는 것들의 지금 상태. 보기만(켜고 끄는 단추 없음)
   const co = (putCfg().companies || []).join(', '), b2 = book2(), W = { 시험: ['am', '시험 · 사본에만'], 실제: ['ok', '실제 · 원본에 넣음'] };
-  const L = [[`출고내역${co ? ` (${co})` : ''}`, putCfg().mode, D.putsBad], b2 && [`출고내역·생산일보 (${b2.name})`, b2.mode], [`생산일보${co ? ` (${co})` : ''}`, D.dayMode, D.daysBad], ['넣은 건 고치기·빼기', D.fix.mode, D.fixBad], ['운반비', FR().mode, D.frBad], ['일일생산일지·업무일지', JN().mode, D.jnBad]].filter(Boolean);
+  const L = [[`출고내역${co ? ` (${co})` : ''}`, putCfg().mode, D.putsBad], b2 && [`출고내역·생산일보 (${b2.name})`, b2.mode], [`생산일보${co ? ` (${co})` : ''}`, D.dayMode, D.daysBad], ['넣은 건 고치기·빼기', D.fix.mode, D.fixBad], ['운반비', FR().mode, D.frBad], [plName(), PL().mode, D.plBad], ['일일생산일지·업무일지', JN().mode, D.jnBad]].filter(Boolean);
   return `<div class="cd" id="autocard"><b>엑셀 자동 입력 상태</b>${L.map(([n, m, bad]) => { const [c, w] = bad ? ['', '못 읽음'] : W[m] || ['', '꺼짐']; return `<div class="hl"><span style="flex:1;min-width:0">${esc(n)}</span><span class="chip ${c}">${w}</span></div>`; }).join('')}</div>`;
 }
 function renderSettingsTab() {
@@ -1234,7 +1245,7 @@ async function loadWorks() {
 }
 async function wkChanged() {   // 작업이 시작되거나 끝났으면 건 상태도 새로. 창이 열려 있거나 입력 중이면 화면은 안 바꿈
   const was = JSON.stringify([D.puts, D.files, D.fix]); await loadPuts(); await loadFixes(); await loadFiles(D.jobs.map(j => j.id));
-  await Promise.all([loadDays(), loadJournals(), loadFreights()]); if (TAB === 'input' && !sheetOpen()) { drawDays(); drawJournals(); drawFreights(); }
+  await Promise.all([loadDays(), loadJournals(), loadFreights(), loadPlants()]); if (TAB === 'input' && !sheetOpen()) { drawDays(); drawJournals(); drawFreights(); drawPlants(); }
   if (JSON.stringify([D.puts, D.files, D.fix]) !== was && !sheetOpen() && !picking() && ['home', 'pending', 'history'].includes(TAB)) render();
 }
 setInterval(() => { if (document.visibilityState === 'hidden' || (!DEMO && !uid)) return; if (Date.now() >= WK.next) loadWorks(); else wkDraw(); }, 1000);
@@ -1603,6 +1614,36 @@ async function frClick(a, b) {
   }
   b.disabled = true; await act(() => API.freightAsk(x.id)); if (!msg) toast('다시 걸었어요.');
 }
+// ---- 공장 출고내역(설계 44): 회사 출고내역에 들어간 그 공장 출고를 노트북이 공장 장부에 이어서 적음. 고치기·빼기도 따라감 ----
+const PL = () => D.pl || { mode: '끔', rows: [] }, PL_FAC = '공주', PL_BAD = ['확인 필요', '실패'], PL_END = ['들어감', '이미 있음', '뺌', '사본만'];
+let PL_ALL = false;
+async function loadPlants() { try { const r = await API.plants(); D.pl = { mode: r.mode, since: r.since, rows: r.rows || [] }; D.plBad = false; } catch (e) { D.plBad = true; } }   // SQL 028 없음 포함: 나머지 화면은 그대로
+const plOn = () => !D.plBad && PL().mode !== '끔', plStuck = () => plOn() ? PL().rows.filter(x => PL_BAD.includes(x.status)) : [];
+const plName = () => `${facName(PL_FAC)} 출고내역`, plTitle = frTitle, plDid = x => x.act === 'cut' ? '장부에서 뺐' : x.act === 'fix' ? '장부를 고쳤' : '장부에 적었';
+function plRow(x) {
+  const s = x.status || '대기', bad = PL_BAD.includes(s), look = x.look || [], own = !!x.own, why = (x.reasons || []).map(t => `<div>${esc(t)}</div>`).join('');
+  const t = s === '대기' ? '노트북이 5분마다 확인해서 적어요' : s === '교체중' ? '노트북이 적는 중' : s === '이미 있음' ? '장부에 직접 적은 줄이 있어서 그대로 뒀어요' : s === '사본만' ? `시험: 사본에만 해 봤어요` : `${plDid(x)}어요 · ${tm(x.updated_at)}`;
+  const b = (x.view && ['들어감', '사본만', '뺌'].includes(s) ? dayBtn(x, 'plview', '미리보기 · 엑셀') : '') + (s === '확인 필요' && look.length ? dayBtn(x, 'plok', own ? '그래도 고치기' : '다른 건이니 넣기') : '')
+    + (bad ? dayBtn(x, 'plmark', own ? '장부에서 직접 고쳤어요' : look.length ? '그 줄이 맞아요' : '직접 처리했어요') : '') + (bad || s === '사본만' ? dayBtn(x, 'plr', '다시 해 보기') : '');
+  return `<div class="dyi" data-plid="${esc(x.id)}"><div class="top"><b>${esc(plTitle(x))}</b><span class="chip ${['들어감', '이미 있음', '뺌'].includes(s) ? 'ok' : bad ? 'am' : ''}" style="margin-left:auto">${esc(s === '들어감' ? '적음' : s === '대기' ? '적을 차례' : stWord(s))}</span></div>
+  <div class="lb">${esc(jobItems(x))}${x.arrive_date ? ` · 도착 ${Ship.md(x.arrive_date)}` : ''}</div><div class="${bad ? 'warn' : 'lb'}">${bad ? '' : t}${why}${look.map(l => `<div>· ${esc(l)}</div>`).join('')}</div>${b ? `<div class="chips">${b}</div>` : ''}</div>`;
+}
+function plList() {
+  const xs = PL().rows, live = xs.filter(x => !PL_END.includes(x.status)).sort((a, b) => PL_BAD.includes(b.status) - PL_BAD.includes(a.status)), done = xs.filter(x => !live.includes(x)), show = PL_ALL ? done : done.slice(0, 3);
+  return `${PL().mode === '시험' ? '<div class="lb">시험 모드: 사본에만 적고 원본 장부는 그대로 둬요.</div>' : ''}<div class="lb">회사 출고내역에 들어간 건을 저절로 이어서 적어요. 장부에서 고치거나 빼면 여기도 따라가요.</div>${live.concat(show).map(plRow).join('') || '<div class="lb">아직 적을 건이 없어요.</div>'}${done.length > 3 ? `<button class="bt sm" data-a="plmore" aria-expanded="${PL_ALL}">${PL_ALL ? '접기' : `끝난 것 ${done.length}개 모두 보기`}</button>` : ''}`;
+}
+function plCard() {
+  if (D.plBad) return `<div class="cd" id="plcard"><b>${esc(plName())}</b><div class="lb">상태를 못 읽었어요. 잠시 뒤 다시 열어 주세요.</div></div>`;
+  return !plOn() ? '' : `<div class="cd" id="plcard"><b>${esc(plName())}</b><div id="pllist">${plList()}</div></div>`;
+}
+const plHome = () => { const n = plStuck().length; return n ? `<div id="homepl">${tdl('data-a="ingo" data-v="pl"', `${esc(plName())}에서 확인할 것 ${n}건`)}</div>` : ''; };
+function drawPlants() { if ($('pllist')) $('pllist').innerHTML = plList(); drawBar(); }
+async function plClick(a, b) {
+  if (a === 'plmore') { PL_ALL = !PL_ALL; drawPlants(); return; }
+  const x = PL().rows.find(y => y.id === b.dataset.d); if (!x) { await refresh(); return; }
+  if (a === 'plview') { await openPutView(null, { ...x, pl: true }); return; }
+  b.disabled = true; await act(() => a === 'plok' ? API.plantOk(x.id, x.look) : a === 'plmark' ? API.plantMark(x.id) : API.plantAsk(x.id)); if (!msg) toast(a === 'plmark' ? '장부의 줄을 그대로 둬요.' : '다시 걸었어요. 노트북이 이어서 해요.');
+}
 // ---- 장부 미리보기·엑셀(설계 32): 노트북이 넣은 직후 엑셀 화면에서 읽어 올린 글자를 그대로 그림 ----
 let LV = null, LV_N = 0;
 const LV_NAME = { 월별: '월별 출고내역', 총출고: '총 출고내역', 현장: '현장 시트', 업체별: '업체별 출고내역', 생산일지: '일일생산일지', 업무일지: '일일업무일지' };
@@ -1620,7 +1661,7 @@ const lvFile = (name, at) => { const d = new Date(at), z = n => String(n).padSta
 function drawPutView(body) {
   const j = LV.j, d = LV.d, x = d || putOf(j) || {}, r = x.result || {};
   $('sh').innerHTML = `<h2 id="shT" style="margin:0;font-size:19px">장부 미리보기</h2>
-  <div class="lb">${esc(d ? d.fx ? fixTitle(d) : d.fr ? frTitle(d) : d.file ? jnTitle(d) : dayTitle(d) : jobName(j))}${r.no && !d ? ` · ${esc(r.no)}` : ''} · ${x.status === '사본만' ? '시험: 사본에만 해 봄' : d ? d.fx ? d.act === '빼기' ? '장부에서 뺌' : '장부를 고침' : d.fr ? '운반비 장부에 적음' : d.file ? '일지에 적음' : '생산일보에 적음' : '장부에 넣음'}</div>
+  <div class="lb">${esc(d ? d.fx ? fixTitle(d) : d.fr ? frTitle(d) : d.pl ? plTitle(d) : d.file ? jnTitle(d) : dayTitle(d) : jobName(j))}${r.no && !d ? ` · ${esc(r.no)}` : ''} · ${x.status === '사본만' ? '시험: 사본에만 해 봄' : d ? d.fx ? d.act === '빼기' ? '장부에서 뺌' : '장부를 고침' : d.fr ? '운반비 장부에 적음' : d.pl ? `${plDid(d)}음` : d.file ? '일지에 적음' : '생산일보에 적음' : '장부에 넣음'}</div>
   ${body}
   <div class="btns"><button class="bt" data-a="close">닫기</button></div><div class="lb" id="shMsg" role="status"></div>`;
   $('sheet').classList.add('on');
@@ -1629,11 +1670,11 @@ async function openPutView(j, d) {   // d: 생산일보 줄이면 그 줄
   const n = ++LV_N, x = d || putOf(j), who = d || j; cur = { putview: who }; LV = { n, j, d }; drawPutView('<div class="lb" id="lvwait">불러오는 중…</div>');
   const mine = () => LV && LV.n === n && cur && cur.putview === who;
   try {
-    const v = await (d ? d.fx ? API.fixView(d.id) : d.fr ? API.freightView(d.id) : d.file ? API.journalView(d.id) : API.dayView(d.id) : API.putView(j.id)); if (!mine()) return;
+    const v = await (d ? d.fx ? API.fixView(d.id) : d.fr ? API.freightView(d.id) : d.pl ? API.plantView(d.id) : d.file ? API.journalView(d.id) : API.dayView(d.id) : API.putView(j.id)); if (!mine()) return;
     if (!v) { drawPutView('<div class="warn" id="lverr">노트북이 아직 올리는 중이에요. 5분쯤 뒤에 다시 눌러 주세요. 장부에는 이미 들어갔어요.</div>'); return; }
     if (!isPhone() && BK.st !== 'ok') { await loadBooks(); if (!mine()) return; }   // 원본 자리를 알아야 [장부 열기]가 나옴. 못 읽으면 사본만
     LV.files = v.files || []; const opens = LV.files.map(f => { const b = bookNamed(f.name); return b ? openBtn('book', b.rel_path, '장부 열기 · ' + f.name.replace(/\.xlsx$/, '')) : ''; }).join(''); LV.at = (x && x.updated_at) || v.at;
-    drawPutView(`<div class="lb">${d && d.fx ? d.act === '빼기' ? '줄을 뺀 자리의 모습이에요.' : '노란 줄이 고친 줄이에요.' : d && d.file ? '이번에 적은 시트예요.' : '노란 줄이 이번에 넣은 줄이에요.'} 넣은 직후의 모습이라, 그 뒤에 장부를 고쳤으면 지금 장부와 다를 수 있어요. 표는 옆으로 밀어서 보세요.</div>
+    drawPutView(`<div class="lb">${d && (d.fx && d.act === '빼기' || d.pl && d.act === 'cut') ? '줄을 뺀 자리의 모습이에요.' : d && (d.fx || d.pl && d.act === 'fix') ? '노란 줄이 고친 줄이에요.' : d && d.file ? '이번에 적은 시트예요.' : '노란 줄이 이번에 넣은 줄이에요.'} 넣은 직후의 모습이라, 그 뒤에 장부를 고쳤으면 지금 장부와 다를 수 있어요. 표는 옆으로 밀어서 보세요.</div>
     ${Object.entries(v.view || {}).map(([k, p]) => `<div class="lvh"><b>${esc(LV_NAME[k] || k)}</b> <span class="lb">${esc(p.sheet)}${p.title && k === '현장' ? ` · ${esc(p.title)}` : ''}</span></div>${putTable(p)}`).join('')}
     ${opens ? `<div class="lvh"><b>장부를 고치려면</b></div><div class="lb">장부 폴더의 원본이 엑셀로 열려요. 고치고 저장한 뒤 닫으면 그대로 장부에 들어가요. ${OPEN_HERE}</div>${opens}` : isPhone() ? '' : '<div class="lb" id="lvnoopen">장부 자리를 못 읽어서 [장부 열기]를 못 보여요. 잠시 뒤 다시 열어 보거나, 설정의 [장부 지도 보기]에서 열어 주세요.</div>'}
     <div class="lvh"><b>사본</b></div><div class="lb">넣은 직후의 모습이에요. 사본은 고쳐도 장부에 안 들어가요.${isPhone() ? ' 장부는 노트북에서 고쳐 주세요.' : ''}</div>
@@ -1645,7 +1686,7 @@ async function getPutFile(b) {
   const me = LV, i = +b.dataset.v, say = t => { if (LV === me && $('shMsg')) $('shMsg').textContent = t; }; if (!me || !me.files || !me.files[i]) return;
   b.disabled = true; say('엑셀을 받는 중…');
   try {
-    const r = await (me.d ? me.d.fx ? API.fixFile(me.d.id, i) : me.d.fr ? API.freightFile(me.d.id, i) : me.d.file ? API.journalFile(me.d.id, i) : API.dayFile(me.d.id, i) : API.putFile(me.j.id, i)); if (!r || !r.data) { say('앱 보관 기간이 지났어요. 노트북의 _장부입력\\보냄 폴더에 있어요.'); return; }
+    const r = await (me.d ? me.d.fx ? API.fixFile(me.d.id, i) : me.d.fr ? API.freightFile(me.d.id, i) : me.d.pl ? API.plantFile(me.d.id, i) : me.d.file ? API.journalFile(me.d.id, i) : API.dayFile(me.d.id, i) : API.putFile(me.j.id, i)); if (!r || !r.data) { say('앱 보관 기간이 지났어요. 노트북의 _장부입력\\보냄 폴더에 있어요.'); return; }
     const raw = unb64(r.data); if (r.sha && window.crypto && crypto.subtle && [...new Uint8Array(await crypto.subtle.digest('SHA-256', raw))].map(c => c.toString(16).padStart(2, '0')).join('') !== r.sha) { say('엑셀이 받는 중에 깨졌어요. 다시 눌러 주세요.'); return; }
     const name = lvFile(r.name, me.at); saveFile(new File([raw], name, { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })); say(`받았어요: ${name}`);
   } catch (e) { say('엑셀을 못 받았어요 · ' + ((e && e.message) || e)); } finally { b.disabled = false; }
@@ -2369,6 +2410,7 @@ document.addEventListener('click', async e => {
   if (a === 'pickgo') { await goPick(b); return; }
   if (/^(jn|in(fac|pick|more|ask|save|drop)$)/.test(a)) { await jnClick(a, b); return; }
   if (/^fr/.test(a)) { await frClick(a, b); return; }
+  if (/^pl/.test(a)) { await plClick(a, b); return; }
   if (a === 'lview') { const j = job(b.dataset.j); if (j) await openPutView(j); else await lost(); return; }
   if (a === 'lopen') { goLocal(b.dataset.u); shSay(b.dataset.k === 'slip' ? '엑셀을 여는 중이에요. 고친 것은 폴더에만 저장돼요. 카톡에는 고친 파일을 직접 보내 주세요.' : '엑셀을 여는 중이에요. 고치고 저장한 뒤 닫아 주세요. 열어 둔 동안은 새 건을 장부에 안 넣고 기다려요.'); return; }
   if (a === 'lvget') { await getPutFile(b); return; }
