@@ -23,17 +23,44 @@
         (/^강서구(?=\s|$)/.test(a) && new RegExp(`(?<![가-힣])(${GANGSEO_DONG})\\d*동(?![가-힣])`).test(str(raw || a)))) return '서울 ' + a;
     return a;
   }
-  function cleanAddr(addr, site) {
-    const key = x => str(x).replace(/[\s()]/g, '');
-    const src = str(addr), want = key(site);
-    let out = src;
+  /** 현장명과 같은 괄호 묶음·쉼표 조각을 뺀 주소 */
+  function stripSite(addr, site) {
+    const key = x => str(x).replace(/[\s()]/g, ''), want = key(site); let out = str(addr);
     if (want) {
       out = out.replace(/\s*\(([^()]*)\)/g, (m, g) => key(g) === want ? '' : m);
       const b = out.split(',');
       out = [b[0]].concat(b.slice(1).filter(x => key(x) !== want)).join(',');
     }
+    return out;
+  }
+  function cleanAddr(addr, site) {
+    const src = str(addr); let out = stripSite(src, site);
     out = out.replace(new RegExp('\\s*' + DONG.source, 'g'), '').trim();
     return fillSido(out || src, src);
+  }
+  // ---- 덜 적힌 하차지(설계 48). 알리기만 하고 만드는 값은 안 바꿈 ----
+  const SPAN = '(?![\\d-]|\\s*(?:간|가|번?길|로|~|∼|주변|일대|외\\s*\\d))';   // '○○로40간'·'○○로 15~'는 공사 구간이지 번지가 아님
+  const ROAD = new RegExp(`(?<![~∼]\\s*|[가-힣A-Za-z0-9.·])([가-힣A-Za-z0-9.·]*[가-힣]\\d*(?:길|로))\\s*(?:지하\\s*)?(\\d+(?:-\\d+)?)${SPAN}`), LOT = new RegExp(`(?<![가-힣0-9])([가-힣]+\\d*(?:동|리|가)|[가-힣]+\\d가)\\s*(산\\s*)?(\\d+(?:-\\d+)?)${SPAN}(?!\\s*(?:층|호|동|차|단지|주민))`);
+  /** 주소에서 '도로명+번호'(없으면 '동+번지')만. 괄호 밖만 봄. 없으면 '' */
+  function addrSpot(addr, site) {
+    const a = stripSite(addr, site).replace(/\([^()]*\)?/g, ' '), m = ROAD.exec(a), l = m ? null : LOT.exec(a);
+    return m ? m[1] + m[2] : l ? l[1] + (l[2] ? '산' : '') + l[3] : '';
+  }
+  /** 출고증에 찍을 하차지에서 빠진 것: ['시·도', '도로명 주소나 번지'] 가운데 */
+  function thinAddr(addr, site) {
+    if (!str(addr).trim()) return [];
+    return [...(hasSido(cleanAddr(addr, site)) ? [] : ['시·도']), ...(addrSpot(addr, site) ? [] : ['도로명 주소나 번지'])];
+  }
+  /** 덜 적힌 건에 권할 지난 주소(최근 것부터 3개까지). 회사·전화가 같고 구가 다르지 않은 온전한 주소만. 저절로 바꾸지 않음 */
+  function pastAddrs(job, jobs) {
+    const co = x => str(x).replace(/\s/g, ''), tel = x => str(x).replace(/\D/g, ''), gu = x => regionName(fillSido(x, x)), t = tel(job.phone), g = gu(job.dest_addr), out = [], seen = new Set();
+    if (t.length < 9 || !co(job.company)) return [];
+    for (const x of [...jobs].sort((a, b) => str(b.arrive_date).localeCompare(str(a.arrive_date)))) {
+      if (String(x.id) === String(job.id) || co(x.company) !== co(job.company) || tel(x.phone) !== t || !str(x.dest_addr).trim() || thinAddr(x.dest_addr, x.site_name).length) continue;
+      const h = gu(x.dest_addr), k = h + '|' + addrSpot(x.dest_addr, x.site_name); if ((g && h && g !== h) || seen.has(k)) continue;
+      seen.add(k); out.push({ id: x.id, addr: fillSido(stripSite(x.dest_addr, x.site_name).trim(), x.dest_addr), site: str(x.site_name).trim(), date: str(x.arrive_date) }); if (out.length === 3) break;
+    }
+    return out;
   }
   function regionName(addr) {
     const a = str(addr).replace(ZIPCODE, '').trim(), m = METRO_RE.exec(a);
@@ -462,6 +489,6 @@
     }
   }
 
-  const api = { SlipStop, hasSido, fillSido, cleanAddr, regionName, sheetName, breakAddr, longDate, shortDate, values, refineValues, refineFileName, splitTime, whoText, siteNoOk, nextNo, fileName, guessShort, setPrintNames, printName, shipNo, paperContent, diffPaper, revTail, extraRow, invoiceTon, noteTon, rowGrid, place, unzip, zip, setCell, makeXlsx, makePdf, drawPreview, NOTE };
+  const api = { SlipStop, hasSido, fillSido, cleanAddr, stripSite, addrSpot, thinAddr, pastAddrs, regionName, sheetName, breakAddr, longDate, shortDate, values, refineValues, refineFileName, splitTime, whoText, siteNoOk, nextNo, fileName, guessShort, setPrintNames, printName, shipNo, paperContent, diffPaper, revTail, extraRow, invoiceTon, noteTon, rowGrid, place, unzip, zip, setCell, makeXlsx, makePdf, drawPreview, NOTE };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.SlipMake = api;
 })(typeof window !== 'undefined' ? window : globalThis);

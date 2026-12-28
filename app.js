@@ -53,7 +53,7 @@ function freshJobs(list) {
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.27.0';
+const APP_VERSION = '0.28.0';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -128,7 +128,7 @@ const demoPutView = id => { const t = (r, a, n) => ({ r, new: n || 0, t: a }), H
 const demoPick = (x, ask, v) => { const r = (x && x.result) || {}; if (!x || x.status !== '확인 필요') throw new Error('고를 것이 없습니다'); if (r.ask_id !== ask) throw new Error('물음이 바뀌었어요. 화면을 새로 열고 다시 골라 주세요');
   if (!r.ask.every(a => a.options.includes(v[a.key]))) throw new Error('보기에서 모두 골라 주세요'); Object.assign(x, { status: '대기', picks: { ...(x.picks || {}), ...v }, reasons: [], look: [], result: null, updated_at: new Date().toISOString() }); };
 const DemoAPI = {
-  async load() { Ship.setConfig(S.settings || DEMO_CFG); demoLoad(); D.slips = (S.slips || []).map(x => ({ ...x })); D.devices = S.devices || []; await loadOuts(D.jobs.concat(D.removed).map(j => j.id)); await loadPuts(); await loadFixes(); await loadDays(); await loadJournals(); await loadFreights(), loadPlants(); await loadLearn(); },
+  async load() { Ship.setConfig(S.settings || DEMO_CFG); demoLoad(); D.slips = (S.slips || []).map(x => ({ ...x })); D.devices = S.devices || []; await loadOuts(D.jobs.concat(D.removed).map(j => j.id)); await loadPuts(); await loadFixes(); await loadDays(); await loadJournals(); await loadFreights(), loadPlants(); await loadLearn(); await loadPast(); },
   async saveSettings(x) { S.settings = x; demoSave(); await DemoAPI.recheck(); },
   async freshSettings() {},
   async outsOfJobs(ids) { if (window.__demoOutsFail) throw new Error('시험: 기록 실패'); return (S.outs || []).filter(x => ids.includes(x.job_id)).map(x => ({ ...x })); },   // 시험용 손잡이: window.__demoOutsFail
@@ -203,6 +203,7 @@ const DemoAPI = {
   async learnSet(id, on) { const x = S.learn.rules.find(y => y.id === id); if (!x) throw new Error('그 기억이 없습니다'); x.status = on ? '씀' : '끔'; x.off_reason = on ? null : '준이 지움'; demoSave(); },
   async learnUndo(id) { const L = S.learn, u = L.uses.find(x => x.id === id), j = u && S.jobs.find(x => x.id === u.job_id); if (!u) return; const o = u.ref === j.id ? j : j.items.find(x => x.id === u.ref); o[u.field] = u.before || null;
     L.uses = L.uses.filter(x => x !== u); const x = L.rules.find(y => y.id === u.rule_id); if (x) { x.status = '끔'; x.off_reason = '준이 되돌림'; } demoSave(); },
+  async pastJobs() { return S.jobs.filter(x => !x.removed).map(x => ({ ...x })); },
   async slipsOfJobs(ids) { return (S.slips || []).filter(x => ids.includes(x.job_id)).map(x => ({ ...x })); },
   async saveJob(job, patch, items) {
     const j = S.jobs.find(x => x.id === job.id);
@@ -300,7 +301,11 @@ const CloudAPI = {
     D.batches = Object.fromEntries(batches.data.map(b => [b.id, b]));
     D.texts = texts.data.map(t => ({ ...t, target: t.job_id ? 'job:' + t.job_id : 'batch:' + t.batch_id }));
     D.stage = Object.fromEntries(stage.data.map(s => [s.id, s.stage]));
-    await Promise.all([loadOuts(D.jobs.concat(D.removed).map(j => j.id)), loadPuts(), loadFixes(), loadDays(), loadJournals(), loadFreights(), loadPlants(), loadLearn()]);
+    await Promise.all([loadOuts(D.jobs.concat(D.removed).map(j => j.id)), loadPuts(), loadFixes(), loadDays(), loadJournals(), loadFreights(), loadPlants(), loadLearn(), loadPast()]);
+  },
+  async pastJobs() {   // 같은 현장의 지난 주소 찾기(설계 48). 숨긴 건은 빼고 최근 120일
+    const { data, error } = await sb.from('ship_jobs').select('id, company, site_name, dest_addr, phone, arrive_date').is('hidden_at', null).not('dest_addr', 'is', null).gte('arrive_date', new Date(Date.now() - 120 * 864e5).toISOString().slice(0, 10)).order('arrive_date', { ascending: false }).limit(500);
+    if (error) throw error; return data || [];
   },
   async slipsOfJobs(ids) {
     const out = [];
@@ -1117,6 +1122,7 @@ function card(j, fresh) {
   <div class="row"><span>도착</span><span>${j.arrive_date ? Ship.md(j.arrive_date) : '날짜 미정'} ${esc(j.arrive_time || (j.ship_type === '당착' ? '당착' : ''))}</span></div>
   <div class="row"><span>하차지</span><span>${esc(j.dest_addr || '미정')}${noDong ? ` <button class="bt sm" data-a="dong" data-j="${esc(j.id)}">동 찾기</button>` : ''}</span></div>
   ${j.receiver ? `<div class="row"><span>인수자</span><span>${esc(j.receiver)} ${esc(j.phone || '')}</span></div>` : ''}
+  ${thinBox(j)}
   ${j.note ? `<div class="row"><span>참조</span><span>${esc(j.note)}</span></div>` : ''}
   <div class="items">${it}</div>
   ${sure.length ? `<div class="lb autof">자동으로 채움: ${sure.map(esc).join(', ')}</div>` : ''}
@@ -1130,6 +1136,31 @@ function card(j, fresh) {
   ${putb ? `<div class="stp"><b class="sth">엑셀 장부</b>${putb}</div>` : ''}
   ${DEMO && DEMO_REJECT ? rejectBox(j) : ''}
   </section>`;
+}
+// ---- 하차지가 덜 적힌 건(설계 48): 알리고, 같은 회사·같은 전화의 지난 건 주소를 권함. 저절로 바꾸지 않음 ----
+let PAST = [];
+const thinOf = j => arrived(j) || !window.SlipMake ? [] : SlipMake.thinAddr(j.dest_addr, j.site_name);
+async function loadPast() { try { PAST = D.jobs.some(j => thinOf(j).length) ? await API.pastJobs() : []; } catch (e) { PAST = []; } }   // 못 읽으면 알림만 보이고 권하는 주소는 안 보임
+const pastOf = j => SlipMake.pastAddrs(j, [...new Map(PAST.concat(D.jobs).map(x => [String(x.id), x])).values()]);
+function thinBox(j, view) {   // view: 미리보기 창에서 누르면 바꾼 뒤 다시 만들어 보여 줌
+  const miss = thinOf(j); if (!miss.length) return '';
+  const xs = pastOf(j), b = (x, site, t) => `<button class="bt sm" data-a="adfix" data-j="${esc(j.id)}" data-p="${esc(x.id)}" data-addr="${esc(j.dest_addr)}" data-was="${esc(j.site_name || '')}" data-to="${esc(x.addr)}" ${site ? `data-site="${esc(x.site)}"` : ''} ${view ? 'data-view="1"' : ''}>${t}</button>`;
+  return `<div class="warn thin"><b>하차지가 덜 적혀 있어요(빠진 것: ${miss.map(esc).join(', ')}).</b> 이대로 만들면 출고증에도 적힌 만큼만 나와요.
+  ${xs.length ? `<div style="margin-top:6px">같은 회사·같은 전화의 지난 주소예요. 맞는 것이 있으면 눌러 주세요.</div>${xs.map(x => `<div class="thinp" style="margin-top:8px"><b>${esc(x.addr)}</b><div>${x.date ? Ship.md(x.date) + ' 도착 건' : ''}${x.site && x.site !== String(j.site_name || '').trim() ? ` · 현장명 ${esc(x.site)}` : ''}</div><div class="btns" style="margin-top:4px">${x.site && x.site !== String(j.site_name || '').trim() ? b(x, true, '주소·현장명 바꾸기') + b(x, false, '주소만 바꾸기') : b(x, false, '이 주소로 바꾸기')}</div></div>`).join('')}` : '[수정]에서 하차지를 마저 적어 주세요.'}</div>`;
+}
+async function thinFix(b) {   // 누른 뒤 목록을 새로 읽어, 그 사이 바뀌었으면 저장하지 않음
+  const id = b.dataset.j, view = b.dataset.view && SV && String(SV.j.id) === String(id) ? { key: SV.key, from: SV.from, okNo: SV.okNo, picks: SV.picks, form: SV.form } : null, me = cur;
+  const say = t => { if (view && SV && $('shMsg')) shSay(t); else toast(t); }, back = t => { b.disabled = false; say(t); };
+  b.disabled = true; if (view) shSay('저장 중…');
+  const patch = { dest_addr: b.dataset.to, ...(b.dataset.site !== undefined ? { site_name: b.dataset.site } : {}) };
+  try { await API.load(); } catch (e) { back('목록을 새로 못 읽어서 바꾸지 않았어요. 다시 눌러 주세요.'); return; }
+  const j = D.jobs.find(x => String(x.id) === String(id)); if (!j) { await lost(); return; }
+  if (String(j.dest_addr || '') !== b.dataset.addr || String(j.site_name || '') !== b.dataset.was) { if (cur === me && view) closeSheet(); render(); toast('그 사이 이 건의 내용이 바뀌었어요. 바꾸지 않았어요. 다시 봐 주세요.'); return; }
+  await act(() => API.saveJob(j, patch));
+  const n = D.jobs.find(x => String(x.id) === String(id));
+  if (msg || !n || n.dest_addr !== patch.dest_addr) { back(msg || '저장을 확인하지 못했어요. 다시 눌러 주세요.'); return; }
+  if (view && cur === me) await openSlipView(n, view.key, view.from, view.okNo, view.picks, view.form);
+  toast(patch.site_name === undefined ? '하차지를 바꿨어요. 출고증을 다시 확인해 주세요.' : '하차지와 현장명을 바꿨어요. 출고증을 다시 확인해 주세요.');
 }
 // ---- 고친 것 기억(설계 33): 판단은 서버(SQL 021)가 하고 화면은 보여 주기·답·끄기만 ----
 async function loadLearn() { try { D.learn = await API.learnView(); } catch (e) { D.learn = null; } }   // SQL 021 이 없거나 못 읽으면 이 기능만 안 보임
@@ -1805,12 +1836,12 @@ function openSlips(j, note) {
     if (mix && !(x && (WAITING.includes(x.status) || x.out_name))) return `<div class="cd" style="margin:8px 0"><b>${esc(it.product)} ${esc(it.qty)}${esc(it.unit)}</b>${add}${formBtn(j, it, i)}</div>`;   // 노트북이 만든 것도 기다리는 것도 없으면 노트북 상태를 안 보임
     return `<div class="cd" style="margin:8px 0"><div class="top"><b>${esc(it.product)} ${esc(it.qty)}${esc(it.unit)}</b>
       <span class="chip ${SLIP_TONE[s.st] || ''}" style="margin-left:auto">${esc(mix && x.status === '만들어짐' ? '노트북 파일 있음' : s.st)}</span>${x && x.mode === '시험' && x.out_name ? '<span class="chip">시험</span>' : ''}${!mix && x && x.status === '만들어짐' && x.stale ? '<span class="chip am">내용 바뀜 · 다시 만들기</span>' : ''}</div>
-      ${x ? `<div class="lb">${esc(slipLine(x, s))}</div>${x.status === '만들어짐' ? slipOpen(x) : ''}` : ''}${!mix && x && x.status === '만들어짐' && x.stale ? '<div class="lb remk">[다시 만들기]를 누르면 노트북이 같은 번호로 새 파일(이름 끝 _변경)을 만들고, 옛 파일은 그 폴더 안 _옛출고증 폴더로 옮겨요. 현장명을 바꿨으면 번호는 새로 매겨요.</div>' : ''}${old ? '<div class="warn">1시간 넘게 저장중이에요. 노트북을 켜서 프로그램을 한 번 돌리면 정리돼요.</div>' : ''}
+      ${x ? `<div class="lb">${esc(slipLine(x, s))}</div>${x.status === '만들어짐' ? slipOpen(x) + (x.reasons || []).map(t => `<div class="warn nbw">${esc(t)}</div>`).join('') : ''}` : ''}${!mix && x && x.status === '만들어짐' && x.stale ? '<div class="lb remk">[다시 만들기]를 누르면 노트북이 같은 번호로 새 파일(이름 끝 _변경)을 만들고, 옛 파일은 그 폴더 안 _옛출고증 폴더로 옮겨요. 현장명을 바꿨으면 번호는 새로 매겨요.</div>' : ''}${old ? '<div class="warn">1시간 넘게 저장중이에요. 노트북을 켜서 프로그램을 한 번 돌리면 정리돼요.</div>' : ''}
       ${add}${formBtn(j, it, i)}
       <div class="btns">${btn}${cancel}</div></div>`;
   }).join('') || '<div class="lb">품목이 없어요.</div>';
   $('sh').innerHTML = `<h2 id="shT" style="margin:0;font-size:19px">출고증 · ${esc(j.company || '')} ${esc(j.site_name || '')}</h2>
-  ${note ? `<div class="good" id="slnote" role="status">${esc(note)}</div>` : ''}${outLines(j)}${fileLines(j)}${lapWarn(j)}
+  ${note ? `<div class="good" id="slnote" role="status">${esc(note)}</div>` : ''}${outLines(j)}${fileLines(j)}${lapWarn(j)}${thinOf(j).length ? `<div class="warn thin">하차지가 덜 적혀 있어요(빠진 것: ${thinOf(j).map(esc).join(', ')}). 만들기 전에 [내용 수정]이나 대기 카드에서 주소를 채워 주세요.</div>` : ''}
   <div class="lb">${mixed(j) ? '이 건은 품목을 한 장에 모아 앱에서 만들어요. [미리보기]에서 카톡으로 보내거나 다운로드하면 그 엑셀이 노트북 폴더에도 저장돼요.' : whole ? '이 건은 품목을 한 장에 모아 앱에서 바로 만들어요. 카톡으로 보내거나 다운로드하면 그 엑셀이 노트북 폴더에도 저장돼요.' : '[미리보기]에서 카톡으로 보내거나 다운로드하면 그 엑셀이 노트북 폴더에도 저장돼요. 보내지 않고 폴더에만 넣으려면 [만들기 요청]을 누르세요(기존 파일은 덮어쓰지 않음).'}</div>
   ${whole ? wetJob(j) ? wetBtn(j) : jobBtn(j) : `<div class="row"><span>지금 모드</span><span>${esc(mode)}</span></div>`}
   <div class="wk" data-wks="${esc(j.id)}">${wkSlip(j.id)}</div>
@@ -1888,18 +1919,23 @@ function faxLine(j, key, rev, nm) {   // 카드·출고증 창에 붙는 한 줄
 }
 const faxOpen = j => !arrived(j) && outStates(j).some(x => { const f = !x.diff.length && faxLast(j, x.key, x.out.rev); return f && f.how !== '팩스 들어감'; });
 // 모바일팩스 바로 열기(설계 46): 폰에 깐 [팩스 연결] 앱에 파일을 링크로 실어 보냄. 큰 파일은 링크에 못 실어 고르는 창으로
-const FAX_MAX = 200 * 1024, FAX_NONE = '#nofaxlink';
+const FAX_MAX = 200 * 1024, FAX_NONE = '#nofaxlink', XL_NONE = '#noxllink';
 let FAX_MISS = false, FAX_STOP = () => {};   // MISS 바로 열기가 안 됐음(창을 새로 고칠 때까지) · STOP 열리는지 지켜보기를 끝냄
 const faxNear = v => /Android/i.test(navigator.userAgent) ? ['pdf', 'png'].find(k => v[k] && v[k].size > 0 && v[k].size <= FAX_MAX) : undefined;
 const faxUrl = (f, kind, no, d) => `intent://send#Intent;scheme=ledgerfax;package=app.ledger.faxlink;S.t=${kind};S.n=${encodeURIComponent(no)};S.f=${encodeURIComponent(f.name)};S.browser_fallback_url=${encodeURIComponent(location.href.split('#')[0] + FAX_NONE)};S.d=${d};end`;
 const readBytes = f => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(new Uint8Array(r.result)); r.onerror = () => no(r.error); r.readAsArrayBuffer(f); });
-async function faxLink(v) {   // 화면이 가려지면 열린 것으로 봄. 4초 안에 안 가려지면 다른 길을 보이고, 늦게 열릴 수 있어 15초까지는 지켜봄
-  const kind = faxNear(v), f = v[kind], no = faxNo(v.j); FAX_STOP(); v.faxing = true;
+const xlUrl = (f, d) => `intent://talk#Intent;scheme=ledgerfax;package=app.ledger.faxlink;S.t=xlsx;S.f=${encodeURIComponent(f.name)};S.browser_fallback_url=${encodeURIComponent(location.href.split('#')[0] + XL_NONE)};S.d=${d};end`;
+async function faxLink(v) {
+  const kind = faxNear(v), f = v[kind], no = faxNo(v.j);
+  await linkOut(v, f, d => faxUrl(f, kind, no, d), () => { FAX_MISS = true; if (SV === v) drawFax(); }, () => { FAX_MISS = false; faxDone(v, f); });
+}
+async function linkOut(v, f, url, lost, went) {   // 연결 앱으로 넘김. 화면이 가려지면 열린 것으로 봄. 4초 안에 안 가려지면 다른 길을 보이고, 늦게 열릴 수 있어 15초까지는 지켜봄
+  FAX_STOP(); v.faxing = true;
   let d; try { d = b64(await readBytes(f)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); } catch (e) { v.faxing = false; if (SV === v && $('shMsg')) $('shMsg').textContent = '출고증을 못 읽었어요. 미리보기를 닫고 다시 열어 주세요.'; return; }
-  const miss = () => { v.faxing = false; FAX_MISS = true; if (SV === v) drawFax(); }, on = () => { if (document.visibilityState !== 'hidden') return; FAX_STOP(); FAX_MISS = false; faxDone(v, f); };
+  const miss = () => { v.faxing = false; lost(); }, on = () => { if (document.visibilityState !== 'hidden') return; FAX_STOP(); went(); };
   const t = setTimeout(miss, 4000), t2 = setTimeout(() => FAX_STOP(), 15000);
   FAX_STOP = bad => { clearTimeout(t); clearTimeout(t2); document.removeEventListener('visibilitychange', on); FAX_STOP = () => {}; if (bad) miss(); };
-  document.addEventListener('visibilitychange', on); goLocal(faxUrl(f, kind, no, d));
+  document.addEventListener('visibilitychange', on); goLocal(url(d));
 }
 async function faxDone(v, f) { v.faxAgain = 0; if (v.outs) v.outs.delete('팩스 넘김'); await faxNote(v, f); }
 function faxBox() {   // 미리보기 창의 팩스 칸. 번호가 있는 공장 건에만
@@ -1911,7 +1947,7 @@ function faxBox() {   // 미리보기 창의 팩스 칸. 번호가 있는 공장
   const share = (many ? kinds : kinds.slice(0, 1)).map(k => `<button class="bt ${!near && k === 'pdf' ? 'bp' : ''}" data-a="svfax" data-v="${k}">${near ? '고르는 창으로 보내기' : go}${many ? ` (${KN[k]})` : ''}</button>`).join('');
   const send = !phone ? '<div class="lb">팩스는 폰에서 보내요. 폰 앱에서 이 건의 미리보기를 열면 [팩스로 보내기]가 있어요.</div>'
     : !near && !kinds.length ? '<div class="lb">이 폰은 바로 넘기기가 안 돼요. [다운로드 PDF] 뒤 모바일팩스에서 문서로 붙여 주세요.</div>'
-    : `${ask ? `<div class="warn" id="svfaxre">이 출고증은 이미 팩스로 넘겼어요${x ? `(${tm(x.created_at)})` : ''}. 공장에 두 장 갈 수 있어요. 맞으면 한 번 더 눌러 주세요.</div>` : ''}${near ? `<button class="bt bp" data-a="svfax" data-v="link">${go}</button><div class="lb">모바일팩스가 출고증이 붙은 채 바로 열려요. 받는 번호 칸을 길게 눌러 붙여넣고 [팩스 발송]을 누르세요.</div>${FAX_MISS ? '<div class="warn" id="svfaxno2">모바일팩스가 바로 안 열렸어요. 이 폰에 [팩스 연결] 앱이 있는지 봐 주세요. 없으면 아래 단추로 보내세요.</div>' : ''}` : ''}${share}
+    : `${ask ? `<div class="warn" id="svfaxre">이 출고증은 이미 팩스로 넘겼어요${x ? `(${tm(x.created_at)})` : ''}. 공장에 두 장 갈 수 있어요. 맞으면 한 번 더 눌러 주세요.</div>` : ''}${near ? `<button class="bt bp" data-a="svfax" data-v="link">${go}</button><div class="lb">모바일팩스가 출고증이 붙은 채 바로 열려요. 받는 번호 칸을 길게 눌러 붙여넣고 [팩스 발송]을 누르세요.</div>${FAX_MISS ? '<div class="warn" id="svfaxno2">모바일팩스가 바로 안 열렸어요. 이 폰에 [팩스 연결](새 이름 [팩스·카톡 연결]) 앱이 있는지 봐 주세요. 없으면 아래 단추로 보내세요.</div>' : ''}` : ''}${share}
     ${near && !many ? '' : '<div class="lb">누르면 앱 고르는 창이 떠요. 모바일팩스 → 받는 번호에 붙여넣기 → 보내기. 모바일팩스가 안 보이면 (그림)으로 하거나 [다운로드 PDF] 뒤 모바일팩스에서 붙여 주세요.</div>'}`;
   return `<h3 style="margin:14px 0 4px;font-size:16px">${esc((Ship.CFG.FACTORY[v.j.factory] || {}).name || '공장')} 팩스</h3>
   <div class="row"><b id="svfaxno" style="font-size:20px">${esc(no)}</b><button class="bt sm" data-a="faxcopy">번호 복사</button></div>${v.faxLost ? '<div class="warn" id="svfaxlost">모바일팩스로 넘겼는데 기록을 못 남겼어요. 다시 보내지 말고 기록만 다시 남겨 주세요.<button class="bt sm" data-a="faxnote" style="margin-top:8px">기록만 다시 남기기</button></div>' : ''}${st}${send}`;
@@ -2097,7 +2133,7 @@ const canSend = f => { try { return !!(navigator.canShare && navigator.share && 
 function svDrop() { if (SV && SV.url) URL.revokeObjectURL(SV.url); SV = null; }
 async function openSlipView(j, key, from, okNo, picks, form) {   // key '*' = 건 전체 한 장, '~' = 말통만 있는 건 한 장(form: 고른 양식)
   const whole = key === '*' || key === '~', it = whole ? null : (j.items || []).find((x, i) => itemKey(j, x, i) === key); if (!whole && !it) return;
-  svDrop(); const n = ++SV_N; cur = { slipview: j }; SV = { n, j, key, from, okNo, picks }; drawSlipView(it, '<div class="lb" id="svwait">만드는 중… 처음 한 번은 글꼴을 받느라 조금 걸려요.</div>');
+  svDrop(); const n = ++SV_N; cur = { slipview: j }; SV = { n, j, key, from, okNo, picks, form }; drawSlipView(it, '<div class="lb" id="svwait">만드는 중… 처음 한 번은 글꼴을 받느라 조금 걸려요.</div>');
   try {
     await Promise.all([loadOuts([j.id]), NM.st === 'ok' ? null : loadNames()]); if (!SV || SV.n !== n) return;   // 다른 기기에서 보낸 것까지 보고 차례를 정함
     const r = await makeSlip(j, it, okNo, picks, key === '~' ? { form } : null); if (!SV || SV.n !== n) return;
@@ -2105,14 +2141,14 @@ async function openSlipView(j, key, from, okNo, picks, form) {   // key '*' = �
     const phone = isPhone() && canSend(r.pdf);
     const rv = r.rev > 1 ? `<div class="${r.chg.length ? 'warn' : 'lb'}" id="svrev">변경본이에요(파일 이름 끝 ${esc(SlipMake.revTail(r.rev))}).${r.chg.length ? ` ${outWord(r.was)} 출고증(${tm(r.was.created_at)})에서 바뀐 것: ${r.chg.map(esc).join(' · ')}<br>받는 분께 앞의 출고증 대신 이것을 쓰라고 알려 주세요.` : ''}</div>`
       : D.outsErr ? '<div class="warn" id="svrev">전에 보낸 기록을 못 읽어서 변경본인지 확인하지 못했어요. 파일 이름에 _변경이 안 붙었을 수 있어요.</div>' : '';
-    drawSlipView(it, `${rv}${r.info ? `<div class="lb" id="svinfo">${esc(r.info)}</div>` : ''}${r.names.length ? `<div class="lb" id="svname">품명은 연결해 둔 정식명으로 찍어요: ${r.names.map(esc).join(' · ')}</div>` : ''}${r.warn.map(x => `<div class="warn">${esc(x)}</div>`).join('')}
+    drawSlipView(it, `${rv}${r.info ? `<div class="lb" id="svinfo">${esc(r.info)}</div>` : ''}${r.names.length ? `<div class="lb" id="svname">품명은 연결해 둔 정식명으로 찍어요: ${r.names.map(esc).join(' · ')}</div>` : ''}${thinBox(j, true)}${r.warn.filter(x => !thinOf(j).length || !/^주소에 시·도 없음/.test(x)).map(x => `<div class="warn">${esc(x)}</div>`).join('')}
     ${r.ask ? `<div class="warn" id="svask">참조에 송장 ${r.ask}톤이 적혀 있어요. 지금 출고증에는 실제 수량(${esc(it.qty)}톤)만 있어요.<button class="bt sm" data-a="svinv" data-v="${r.ask}톤" style="margin-top:8px">비고에 송장 ${r.ask}톤 기준도 함께 적기</button></div>` : ''}
     <img id="svimg" src="${SV.url}" alt="출고증 미리보기" style="width:100%;background:#fff;border-radius:8px">
     ${phone ? `<button class="bt bp" data-a="svkakao" data-v="pdf">카톡으로 보내기 (PDF)</button>${canSend(r.png) ? '<button class="bt" data-a="svkakao" data-v="png">카톡으로 보내기 (그림)</button>' : ''}<div class="lb">누르면 앱 고르는 창이 떠요. 카카오톡 → 받는 사람을 고르면 보내져요.</div>`
       : '<button class="bt bp" data-a="svcopy">카톡으로 보내기 (그림 복사)</button><div class="lb">누른 뒤 카톡 대화창에서 Ctrl+V 하면 출고증 그림이 들어가요.</div>'}
+    <div id="svxl" style="display:flex;flex-direction:column;gap:10px">${xlBox()}</div>
     <div id="svfax" style="display:flex;flex-direction:column;gap:10px">${faxBox()}</div>
-    <div class="btns"><button class="bt" data-a="svdown" data-v="pdf">다운로드 PDF</button><button class="bt" data-a="svdown" data-v="xlsx">다운로드 엑셀</button></div>
-    ${phone ? '<div class="lb">엑셀은 폰이 바로 보내기를 막아요. [다운로드 엑셀] 뒤 폰의 파일 앱에서 카톡으로 공유하세요.</div>' : ''}`);
+    <div class="btns"><button class="bt" data-a="svdown" data-v="pdf">다운로드 PDF</button><button class="bt" data-a="svdown" data-v="xlsx">다운로드 엑셀</button></div>`);
   } catch (e) {
     if (!SV || SV.n !== n) return;
     if (e && e.code === 'newform') { drawSlipView(it, `<div class="warn" id="sverr">${esc(e.message)}</div><button class="bt bp" data-a="fmpick">양식 파일 넣기</button>`); return; }
@@ -2149,8 +2185,25 @@ function drawSlipView(it, body) {
 }
 async function svSend(kind) {   // 받는 사람 고르기·보내기는 카톡에서 준이 직접
   const f = SV && SV[kind]; if (!f) return;
-  try { await navigator.share({ files: [f] }); await svRecord(kind === 'pdf' ? '카톡 PDF' : '카톡 그림', f); }
+  try { await navigator.share({ files: [f] }); await svRecord({ pdf: '카톡 PDF', png: '카톡 그림', xlsx: '카톡 엑셀' }[kind], f); }
   catch (e) { if (e && e.name !== 'AbortError' && $('shMsg')) $('shMsg').textContent = '보내기 창을 못 열었어요. [다운로드]로 받아 카톡에서 보내 주세요.'; }
+}
+// ---- 엑셀을 카톡으로(설계 48): 폰 크롬의 공유는 엑셀을 막음 → 되는 폰(아이폰 등)은 공유 창, 안드로이드는 폰에 깐 연결 앱(0.2부터)이 카톡을 엶 ----
+const XL_MAX = 240 * 1024; let XL_MISS = false;
+const xlWay = v => !v || !v.xlsx ? '' : !isPhone() ? 'pc' : canSend(v.xlsx) ? 'share' : /Android/i.test(navigator.userAgent) && v.xlsx.size > 0 && v.xlsx.size <= XL_MAX ? 'link' : 'none';
+function xlBox() {
+  const w = xlWay(SV); if (!w) return '';
+  if (w === 'pc') return '<button class="bt" data-a="svxl">엑셀 받아서 카톡으로 보내기</button><div class="lb">누르면 엑셀이 받아져요. 브라우저 오른쪽 위 다운로드 목록에서 그 파일을 카톡 대화창으로 끌어다 놓으세요.</div>';
+  if (w === 'none') return '<div class="lb">이 엑셀은 폰에서 바로 못 넘겨요. [다운로드 엑셀] 뒤 폰의 파일 앱에서 카톡으로 공유하세요.</div>';
+  return `<button class="bt" data-a="svxl">카톡으로 보내기 (엑셀)</button>${w === 'share' ? '' : XL_MISS ? '<div class="warn" id="svxlno">카톡이 바로 안 열렸어요. 폰에 [팩스·카톡 연결] 앱 0.2가 있어야 해요(옛 [팩스 연결] 0.1로는 안 돼요). 없으면 [다운로드 엑셀] 뒤 폰의 파일 앱에서 카톡으로 공유하세요.</div>'
+    : '<div class="lb">카톡의 받는 사람 고르는 화면이 바로 열려요. [팩스·카톡 연결] 앱 0.2가 있어야 해요.</div>'}`;
+}
+const drawXl = () => { if ($('svxl')) $('svxl').innerHTML = xlBox(); };
+async function xlSend() {
+  const v = SV, w = xlWay(v); if (!w || v.faxing) return;
+  if (w === 'pc') { await svDown('xlsx'); if (SV === v && $('shMsg')) shSay(`${$('shMsg').textContent} 다운로드 목록의 파일을 카톡 대화창으로 끌어다 놓으세요.`); return; }
+  if (w === 'share') { await svSend('xlsx'); return; }
+  if (w === 'link') await linkOut(v, v.xlsx, d => xlUrl(v.xlsx, d), () => { XL_MISS = true; if (SV === v) drawXl(); }, async () => { XL_MISS = false; v.faxing = false; if (SV === v) drawXl(); await svRecord('카톡 엑셀', v.xlsx, v); });
 }
 async function svCopy() {
   if (!SV || !SV.png) return;
@@ -2370,9 +2423,9 @@ function stepBack() {   // 화면의 [뒤로]·[취소]·[← 목록]·[닫기]�
 }
 const saving = () => !!$('sh').querySelector('[data-a=esave]:disabled,[data-a=ssave]:disabled');
 let FAX_BACK = false;
-if (location.hash === FAX_NONE) { FAX_MISS = true; try { history.replaceState(history.state, '', '#' + TAB); } catch (e) {} }
+if ([FAX_NONE, XL_NONE].includes(location.hash)) { if (location.hash === XL_NONE) XL_MISS = true; else FAX_MISS = true; try { history.replaceState(history.state, '', '#' + TAB); } catch (e) {} }
 window.addEventListener('popstate', () => {
-  if (location.hash === FAX_NONE) { FAX_BACK = true; history.back(); FAX_STOP(true); return; }   // [팩스 연결] 앱이 없어 크롬이 되돌려 보낸 것. 열린 창은 그대로 둠
+  if ([FAX_NONE, XL_NONE].includes(location.hash)) { FAX_BACK = true; history.back(); FAX_STOP(true); return; }   // 연결 앱이 없어 크롬이 되돌려 보낸 것. 열린 창은 그대로 둠
   if (FAX_BACK) { FAX_BACK = false; return; }
   if (HW) { clearTimeout(HW); HW = 0; histSync(); return; }
   if (histNow() >= sheetDepth()) { histSync(); return; }   // 앞으로 가기로 빈 칸에 들어옴
@@ -2509,6 +2562,8 @@ document.addEventListener('click', async e => {
     await openSlipView(j2, key, from, okNo, picks); return;
   }
   if (a === 'svkakao') { await svSend(b.dataset.v); return; }
+  if (a === 'svxl') { await xlSend(); return; }
+  if (a === 'adfix') { await thinFix(b); return; }
   if (a === 'svfax') { await faxSend(b.dataset.v); return; }
   if (a === 'faxnote') { if (SV && SV.faxLost && !SV.faxing) await faxNote(SV, SV.faxLost); return; }
   if (a === 'faxcopy') { await faxCopy(); return; }
