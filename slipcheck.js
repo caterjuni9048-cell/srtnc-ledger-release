@@ -3,7 +3,7 @@
 (function (root) {
   'use strict';
   const M = typeof module === 'object' && module.exports ? require('./slipmake.js') : root.SlipMake;
-  const { ROAD, LOT, ymd, stripSite, cleanAddr, fillSido, addrSpot, thinAddr, regionName, siteNoOk, longDate, shortDate } = M;
+  const { ROAD, LOT, ymd, stripSite, cleanAddr, fillSido, addrSpot, thinAddr, siteNoOk, longDate, shortDate } = M;
   const str = v => String(v == null ? '' : v);
 
   // ---- ① 빠진 것·이상한 것 ----
@@ -38,8 +38,6 @@
     if (site && !siteNoOk(site)) {
       const was = kin.find(x => str(x.site_name).trim() && !siteNoOk(x.site_name));
       if (was && siteKey(was.site_name) !== siteKey(site)) add('site', '헷갈림', `같은 회사·같은 전화의 지난 건(${str(was.arrive_date) ? shortDate(was.arrive_date) + ' 도착' : '날짜 모름'}) 현장명과 달라요: ${str(was.site_name).trim()}`, { site: str(was.site_name).trim() }, true);
-      const gu = x => guOf(stripSite(x.dest_addr, x.site_name)), far = gu(job) && mine.find(x => siteKey(x.site_name) === siteKey(site) && gu(x) && gu(x) !== gu(job));
-      if (far) add('addr', '헷갈림', `같은 현장명의 다른 건은 하차지가 ${gu(far)}인데 이 건은 ${gu(job)}예요.`);
     }
     // 하차지
     if (!addr) add('addr', '빠짐', '하차지가 비어 있어요.');
@@ -78,7 +76,7 @@
   // ---- ② 발주 원문과 견주기 ----
   const LABELS = [['site', /^(?:공사\s*명|현장\s*명|공사\s*이름|현장)$/], ['addr', /^(?:납품\s*(?:장소|주소|처)|하차\s*(?:지|장소)|도착\s*(?:지|장소)|배송지|현장\s*주소|주소|장소)$/], ['date', /^(?:납품\s*(?:일자|일시|일|시간)|도착\s*(?:일자|일시|일|시간)?|일시|일자|납기|하차\s*(?:일시|시간))$/],
     ['who', /^(?:인수자|인수인|받는\s*(?:분|이|사람)|수령인|담당자?|현장\s*담당자?)$/], ['tel', /^(?:연락처|전화(?:번호)?|핸드폰|휴대폰)$/], ['item', /^(?:품목|제품|물량|수량|품명|자재)$/], ['etc', /^(?:특기\s*사항|특이\s*사항|비고|참고|참조|송장(?:\s*표기)?|상차\S*(?:\s*\S+)?|빠렛|파레트|차량|배차)$/]];
-  const GU = /(?:^|\s)[가-힣]{1,4}[구군시]\s+\S/, guOf = a => (/[가-힣]{1,4}[구군](?=\s|$)/.exec(fillSido(cleanAddr(a, ''), a).replace(/^\S*시\s+/, '')) || [])[0] || regionName(cleanAddr(a, ''));
+  const GU = /(?:^|\s)[가-힣]{1,4}[구군시]\s+\S/;
   const TEL = /01[016789][\s.-]?\d{3,4}[\s.-]?\d{4}|0\d{1,2}[\s.-]\d{3,4}[\s.-]\d{4}/, wide = s => str(s).normalize('NFKC').replace(/\r/g, '').replace(/[\u200b\ufeff]/g, '');
   /** 글 속 날짜: 해가 없으면 글을 보낸 날에서 가장 가까운 해. [{ date, dow, at, len }] */
   function datesIn(t, sent) {
@@ -159,8 +157,6 @@
     if (bs && !siteNoOk(site)) {
       if (siteKey(bs.site) === siteKey(site)) put('site', '맞음', '', bs, bs.site);
       else put('site', site ? '다름' : '빠짐', site ? '원문의 공사명과 달라요.' : '원문에는 공사명이 적혀 있어요.', bs, bs.site, { site: bs.site });
-      const gu = guOf, here = gu(job.dest_addr), far = here && (jobs || []).find(x => String(x.id) !== String(job.id) && siteKey(x.site_name) === siteKey(bs.site) && gu(x.dest_addr) && gu(x.dest_addr) !== here);
-      if (far && siteKey(site) !== siteKey(bs.site)) put('addr', '헷갈림', `원문의 공사명은 지난번에 ${gu(far.dest_addr)}로 갔는데 이번 납품장소는 ${here}예요. 공사명과 장소 가운데 하나가 잘못 적힌 것일 수 있어요. 보낸 분께 확인해 주세요.`, bs, bs.site);
     }
     // 하차지
     const ba = pick(b => addrSpot(b.addr, b.site)) || pick(b => b.addr);

@@ -61,7 +61,7 @@ function freshJobs(list) {
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.33.0';
+const APP_VERSION = '0.34.0';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -214,6 +214,8 @@ const DemoAPI = {
   async learnUndo(id) { const L = S.learn, u = L.uses.find(x => x.id === id), j = u && S.jobs.find(x => x.id === u.job_id); if (!u) return; const o = u.ref === j.id ? j : j.items.find(x => x.id === u.ref); o[u.field] = u.before || null;
     L.uses = L.uses.filter(x => x !== u); const x = L.rules.find(y => y.id === u.rule_id); if (x) { x.status = '끔'; x.off_reason = '준이 되돌림'; } demoSave(); },
   async slipFacts() { if (window.__demoFacts instanceof Error) throw window.__demoFacts; return window.__demoFacts || []; },
+  async slipAi() { if (window.__demoAi instanceof Error) throw window.__demoAi; return window.__demoAi || { st: '아직' }; },
+  async slipAgain() { window.__demoAi = { st: '아직' }; },
   async slipPass(id, what, why) { (S.passes = S.passes || []).push({ id, what, why }); },
   async pastJobs() { return S.jobs.filter(x => !x.removed).map(x => ({ ...x })); },
   async slipsOfJobs(ids) { return (S.slips || []).filter(x => ids.includes(x.job_id)).map(x => ({ ...x })); },
@@ -321,6 +323,7 @@ const CloudAPI = {
     await Promise.all([loadOuts(D.jobs.concat(D.removed).map(j => j.id)), loadPuts(), loadFixes(), loadDays(), loadJournals(), loadFreights(), loadPlants(), loadLearn(), loadPast(), loadWait()]);
   },
   slipFacts: id => CloudAPI.rpc('ship_check_facts', { p_job: id }),   // 발주 원문(카톡·문자). 서버 036
+  slipAi: id => CloudAPI.rpc('ship_check_ai', { p_job: id }), slipAgain: id => CloudAPI.rpc('ship_check_again', { p_job: id }),   // 노트북 AI가 미리 본 답. 서버 037
   slipPass: (id, what, why) => CloudAPI.rpc('ship_check_pass', { p_job: id, p_what: what, p_why: why }),
   async pastJobs() {   // 같은 현장의 지난 주소 찾기(설계 48). 숨긴 건은 빼고 최근 120일
     const { data, error } = await sb.from('ship_jobs').select('id, company, site_name, dest_addr, receiver, phone, arrive_date').is('hidden_at', null).not('dest_addr', 'is', null).gte('arrive_date', new Date(Date.now() - 120 * 864e5).toISOString().slice(0, 10)).order('arrive_date', { ascending: false }).limit(500);
@@ -1307,17 +1310,21 @@ const CK_PASS = new Map(), CK_SRC = new Map();   // 건 → '이대로'를 누�
 const ckOn = () => (((DEMO ? S.settings : SETTINGS) || {}).slip_check || {}).mode !== '끔' && !!window.SlipCheck;
 const ckOff = j => !ckOn() || (arrived(j) && j.arrive_date >= kstToday());   // 오늘 이미 도착한 건은 안 물음
 const ckSee = j => { const s = CK_SRC.get(String(j.id)); return SlipCheck.checkSlip(j, [...new Map(PAST.concat(D.jobs).map(x => [String(x.id), x])).values()], kstToday(), s && s.st === 'ok' ? s.msgs : null); };
-const ckTodo = j => { if (ckOff(j)) return []; const s = CK_SRC.get(String(j.id)), xs = ckSee(j).cells.filter(x => x.st !== '참고'); return s && s.st === '읽는 중' ? xs.concat({ f: 'src', st: '헷갈림', why: '발주 원문을 아직 읽는 중이에요.' }) : xs; };
+const CK_AI = new Map(), ckAiOn = () => (((DEMO ? S.settings : SETTINGS) || {}).slip_check || {}).ai === '켬';   // 건 → 노트북 AI의 답 { st, cells, note, by, at, stop }
+// AI가 문제로 본 칸. 이 건의 글로 '다름·빠짐'이라 한 것만 확인할 것에 세고, 헷갈림과 주변 대화에서만 나온 것은 참고로만 보임
+const ckAi = j => { const a = ckAiOn() && CK_AI.get(String(j.id)); return a && a.st === '끝' ? (a.cells || []).filter(x => CK_F[x.f] && x.st !== '맞음').map(x => ({ ...x, ask: !x.near && x.st !== '헷갈림' })) : []; };
+const ckTodo = j => { if (ckOff(j)) return []; const s = CK_SRC.get(String(j.id)), xs = ckSee(j).cells.filter(x => x.st !== '참고').concat(ckAi(j).filter(x => x.ask)); return s && s.st === '읽는 중' ? xs.concat({ f: 'src', st: '헷갈림', why: '발주 원문을 아직 읽는 중이에요.' }) : xs; };
 async function ckLoad(j) {   // 창을 열 때마다 새로 읽음. 못 읽어도 나머지 확인과 만들기는 그대로
   if (ckOff(j)) return; const k = String(j.id), me = { st: '읽는 중' }; CK_SRC.set(k, me);
   const draw = () => { const e = $('svck'), now = SV ? SV.j : cur && cur.slips; if (CK_SRC.get(k) === me && e && now && String(now.id) === k) e.outerHTML = ckBox(now, !!SV); }; draw();
+  if (ckAiOn()) API.slipAi(j.id).then(x => { CK_AI.set(k, x || {}); draw(); }, () => { CK_AI.delete(k); });   // 곁에서 읽음. 못 읽어도, 늦어도 나머지는 그대로
   const past = PAST.length ? null : API.pastJobs().then(x => { PAST = x; }, () => {});
   try { const [m] = await Promise.race([Promise.all([API.slipFacts(j.id), past]), new Promise((_, no) => setTimeout(() => no(new Error('늦음')), window.__ckMs || 8e3))]); me.msgs = m || []; me.st = 'ok'; } catch (e) { me.st = 'err'; }
   draw();
 }
 function ckBox(j, view) {   // view: 미리보기에서 누르면 바꾼 뒤 다시 만들어 보여 줌
   if (ckOff(j)) return thinBox(j, view);
-  const r = ckSee(j), s = CK_SRC.get(String(j.id)), bad = [...new Set(r.cells.filter(x => x.st !== '참고').map(x => x.f))], n = bad.length, thin = thinBox(j, view), past = !!(r.cells[0] || {}).past;
+  const r = ckSee(j), s = CK_SRC.get(String(j.id)), past = !!(r.cells[0] || {}).past, ai = past ? [] : ckAi(j), bad = [...new Set(r.cells.filter(x => x.st !== '참고').concat(ai.filter(x => x.ask)).map(x => x.f))], n = bad.length, thin = thinBox(j, view);
   const base = JSON.stringify({ dest_addr: j.dest_addr || '', site_name: j.site_name || '', receiver: j.receiver || '', phone: j.phone || '' });
   const fix = (p, t) => `<button class="bt sm" data-a="adfix" data-j="${esc(j.id)}" data-base="${esc(base)}" data-fix="${esc(JSON.stringify(p))}" ${view ? 'data-view="1"' : ''}>${t}</button>`;
   const btns = x => {
@@ -1331,7 +1338,18 @@ function ckBox(j, view) {   // view: 미리보기에서 누르면 바꾼 뒤 다
   const src = past ? '' : !s || s.st === '읽는 중' ? '발주 원문을 읽는 중이에요…' : s.st === 'err' ? '발주 원문을 못 읽어서 빠진 것만 봤어요.' : r.found ? '카톡·문자 발주 글과 견줬어요. 전화나 말로 바뀐 것은 모를 수 있어요.' : '이 건의 카톡·문자 발주 글을 못 찾아서 빠진 것만 봤어요.';
   const wait = !past && (!s || s.st === '읽는 중');
   return `<section class="cd skc${n ? ' am' : ''}" id="svck" tabindex="-1" aria-label="출고증 확인"><div class="top"><b>출고증 확인</b><span class="chip ${n ? 'am' : wait ? '' : 'ok'}" style="margin-left:auto">${n ? `확인할 것 ${n}가지` : wait ? '보는 중' : '걸린 것 없음'}</span></div>
-  ${r.cells.map(row).join('')}${r.good.length ? `<details class="more"><summary>원문과 같은 칸 ${r.good.length}개: ${r.good.map(x => CK_F[x.f]).join(', ')}</summary>${r.good.map(x => `<div class="ckr"><b>${CK_F[x.f]}</b>${said(x)}</div>`).join('')}</details>` : ''}<div class="lb">${src}${s && s.st === 'err' && !past ? ` <button class="bt sm" data-a="ckre" data-j="${esc(j.id)}">다시 읽기</button>` : ''}</div></section>`;
+  ${r.cells.map(row).join('')}${r.good.length ? `<details class="more"><summary>원문과 같은 칸 ${r.good.length}개: ${r.good.map(x => CK_F[x.f]).join(', ')}</summary>${r.good.map(x => `<div class="ckr"><b>${CK_F[x.f]}</b>${said(x)}</div>`).join('')}</details>` : ''}${past ? '' : ckAiBox(j, ai)}<div class="lb">${src}${s && s.st === 'err' && !past ? ` <button class="bt sm" data-a="ckre" data-j="${esc(j.id)}">다시 읽기</button>` : ''}</div></section>`;
+}
+/** 노트북 AI가 미리 본 답(설계 57 12장). 바꾸기 단추는 없음: AI 말로는 안 바꿈 */
+function ckAiBox(j, xs) {
+  const a = ckAiOn() && CK_AI.get(String(j.id)); if (!a || !a.st || ['끔', '글 없음', '안 봄'].includes(a.st)) return '';
+  const off = laptop() === 'off', by = a.by || 'AI', at = t => String(t || '').replace(/^\d{4}-0?(\d+)-0?(\d+) /, '$1/$2 '), again = `<div class="btns"><button class="bt sm" data-a="ckagain" data-j="${esc(j.id)}">다시 보기</button></div>`;
+  const WHY = { 로그인: '노트북에서 로그인이 풀렸어요.', 사용량: '요금제 사용량을 다 썼어요.', 시간: '너무 오래 걸려서 멈췄어요.', 모양: '답을 알아볼 수 없었어요.', 없음: '노트북에서 AI 프로그램을 못 찾았어요.' };
+  const later = off ? '노트북이 켜지면 봐요.' : '노트북이 5분마다 새로 봐요.';
+  // 답에 없는 칸은 '맞음'이 아니라 근거를 못 찾은 것. 현장명이 '동네-6' 같은 관리 번호면 AI에게 안 묻는 칸이라 뺌
+  const none = a.st === '끝' ? ['site', 'addr', 'item', 'who', 'date', 'time'].filter(f => !(a.cells || []).some(x => x.f === f) && !(f === 'site' && /^[가-힣]+-\d+$/.test(String(j.site_name || '').trim()))).map(f => CK_F[f]) : [];
+  const line = a.st === '끝' ? (xs.length ? '' : `${tm(a.at)}에 원문과 견줬고 다르게 본 것이 없어요.`) : a.st === '보는 중' ? '지금 보고 있어요. 1분쯤 뒤에 다시 열면 보여요.' : a.st === '바뀜' ? `내용이 바뀌어서 다시 봐야 해요. ${later}` : a.st === '못함' ? `못 봤어요. ${WHY[a.note] || '노트북에서 오류가 났어요.'}` : `아직 안 봤어요. ${later}`;
+  return `<div class="ckr" id="svai"><div><b>노트북 ${esc(by)}</b>${xs.length ? ` <span class="chip ${xs.some(x => x.ask) ? 'am' : ''}">다르게 본 것 ${xs.length}가지</span>` : ''}</div>${line ? `<div class="lb">${esc(line)}</div>` : ''}${xs.map(x => `<div style="margin-top:8px"><b>${CK_F[x.f]}</b> <span class="chip ${x.ask ? 'am' : ''}">${x.ask ? x.st : '참고'}</span><div>${esc(x.why || (x.st === '빠짐' ? '원문에 있는 내용이 빠진 것 같아요.' : '원문과 다른 것 같아요.'))}</div><div class="ckq">${x.near ? '앞뒤 대화 · ' : ''}${x.mine ? '보낸 글' : '받은 글'} ${esc(at(x.at))}<br>${esc(x.quote)}</div></div>`).join('')}${xs.length ? '<div class="lb">AI가 본 것이라 틀릴 수 있어요. 맞으면 [수정]에서 고쳐 주세요.</div>' : ''}${none.length ? `<div class="lb">글에서 근거를 못 찾은 칸: ${none.join(', ')}</div>` : ''}${a.st === '못함' ? again : ''}</div>`;
 }
 /** 내보내기·만들기 단추를 눌렀을 때 문제가 남아 있으면 한 번만 물음. true 면 이번 누름은 여기서 끝 */
 function ckHold(b) {
@@ -2716,7 +2734,7 @@ function curSettings() {   // 서버에 있던 설정 그대로 + 화면에 있�
   x.factories = x.factories || {}; Object.keys(F).forEach(k => { const f = x.factories[k] || {}; x.factories[k] = { ...f, name: f.name || F[k].name }; });
   x.slip = { enabled: false, auto: false, mode: '시험', form_types: '미정', date_style: '미정', nested_copy: '미정', broken_formula: '미정', save_rule: '미정', folder_alias: {}, kg_per_bag: {}, ...(x.slip || {}) };
   x.ledger = { ...(x.ledger || {}) }; if (!['시험', '실제'].includes(x.ledger.mode)) x.ledger.mode = '끔'; if (!Array.isArray(x.ledger.companies)) x.ledger.companies = [];
-  x.slip_check = { ...(x.slip_check || {}) }; if (x.slip_check.mode !== '끔') x.slip_check.mode = '켬';
+  x.slip_check = { ...(x.slip_check || {}) }; if (x.slip_check.mode !== '끔') x.slip_check.mode = '켬'; if (x.slip_check.ai !== '켬') x.slip_check.ai = '끔';
   x.learn = { ...(x.learn || {}) }; if (!['기록만', '씀'].includes(x.learn.mode)) x.learn.mode = '끔';
   return x;
 }
@@ -2733,7 +2751,8 @@ function openSettings() {
   <h3 style="margin:14px 0 4px;font-size:16px">출고증</h3>
   <div class="fm fst">${SEL('slip.enabled', '출고증 만들기', x.slip.enabled ? '켜기' : '끄기', ['끄기', '켜기'])}
   ${SEL('slip.mode', '저장하는 곳 (시험 = 시험 폴더, 실제 = 회사·제품 폴더)', x.slip.mode, ['시험', '실제'])}
-  ${SEL('slip_check.mode', '만들 때 출고증 확인', x.slip_check.mode, ['끔', '켬'])}</div>
+  ${SEL('slip_check.mode', '만들 때 출고증 확인', x.slip_check.mode, ['끔', '켬'])}
+  ${SEL('slip_check.ai', '노트북 AI가 미리 한 번 더 보기', x.slip_check.ai, ['끔', '켬'])}</div>
   <details class="more" ${['form_types', 'date_style', 'nested_copy', 'broken_formula', 'save_rule'].some(k => x.slip[k] === '미정') ? 'open' : ''}><summary>출고증 세부 규칙 (처음에 한 번 정하는 것)</summary><div class="fm fst">${SEL('slip.form_types', '쓸 출고증 양식 (지금은 A형만 만들어요)', x.slip.form_types, ['미정', 'A', 'A,B,C'])}
   ${SEL('slip.date_style', '거래일자 모양', x.slip.date_style, ['미정', '날짜값', '글자'])}
   ${SEL('slip.nested_copy', '폴더 안에 또 들어 있는 사본 폴더', x.slip.nested_copy, ['미정', '뺌', '포함'])}
@@ -2774,7 +2793,7 @@ function readSettings() {   // 준이 바꾼 칸만 얹음(나머지는 서버 �
     else if (k === 'ledger.mode') x.ledger.mode = v;
     else if (k === 'ledger.book2.mode') x.ledger.book2 = { ...x.ledger.book2, mode: v };
     else if (k === 'learn.mode') { if (x.learn.mode === '끔') x.learn.since = new Date().toISOString(); x.learn.mode = v; }   // since: 기록을 시작한 때(그 전에 고친 칸은 자동값을 모름)
-    else if (k === 'slip_check.mode') x.slip_check.mode = v;
+    else if (k === 'slip_check.mode' || k === 'slip_check.ai') x.slip_check[k.slice(11)] = v;
     else if (k.startsWith('slip.')) x.slip[k.slice(5)] = v;
     else if (k.includes('.')) { const [f, p] = k.split('.'); x.factories[f][p] = p === 'fax' ? faxClean(v) : v; }
   });
@@ -2973,6 +2992,7 @@ document.addEventListener('click', async e => {
     await openSlipView(j2, key, from, okNo, picks); return;
   }
   if (a === 'ckfix') { if ($('ckask')) $('ckask').remove(); const e = $('svck'); if (e) { if (e.scrollIntoView) e.scrollIntoView({ block: 'start' }); e.focus({ preventScroll: true }); } return; }
+  if (a === 'ckagain') { const j = SV ? SV.j : cur && cur.slips; if (!j) return; b.disabled = true; try { await API.slipAgain(j.id); toast('다시 보게 했어요. ' + (laptop() === 'off' ? '노트북이 켜지면 봐요.' : '5분 안에 봐요.')); } catch (e) { toast('못 했어요: ' + ((e && e.message) || e)); } await ckLoad(j); return; }
   if (a === 'ckre') { const j = SV ? SV.j : cur && cur.slips; if (j) { b.disabled = true; await ckLoad(j); } return; }
   if (CK_ACT[a] && ckHold(b)) return;
   if (a === 'svkakao') { await svSend(b.dataset.v); return; }
