@@ -61,7 +61,7 @@ function freshJobs(list) {
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.29.0';
+const APP_VERSION = '0.29.1';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -1675,6 +1675,7 @@ const frOn = () => !D.frBad && FR().mode !== '끔', frStuck = () => frOn() ? FR(
 const frCar = x => x.car && x.car.no ? [x.car] : ((x.cars || {}).state === '완료' && (x.cars.cars || []).filter(c => /\d{4}\s*$/.test(c.plate || '')).map(c => ({ no: c.plate, tons: c.tons }))) || [];
 const frSt = x => x.status && x.status !== '대기' ? x.status : !frCar(x).length ? '배차 기다림' : '적을 차례';
 const frTitle = x => `${Ship.md(x.load_date)} ${x.company || '회사 미정'} · ${x.no || (/^\S+-\d+$/.test(x.site_name || '') ? x.site_name : (x.dest_addr || '하차지 미정').split(' ').slice(0, 2).join(' '))}`;
+const frPast = x => x.load_date < kstToday(), frWaitSt = x => !x.cars || frPast(x) ? '배차 기다림' : x.cars.asked ? '차량 답 기다림' : '배차 전';   // 배차 전인 건은 여기서 적을 것이 없음(설계 41 11절). x.cars 가 없으면 업무비서에 없는 건
 const frTons = t => /^\d+(\.\d+)?$/.test(t) ? t + '톤' : t;
 function frCheck() {   // 적은 차량 → {car} 또는 {why}
   const no = GF.no.replace(/\s/g, ''), tons = GF.tons.trim(), sub = GF.sub.trim();
@@ -1688,11 +1689,14 @@ function frForm(x) {
 }
 function setFreight(e) { const t = e.target, k = t && t.dataset && t.dataset.fr; if (!k) return; GF[k] = t.value; const c = frCheck(); $('frmsg').innerHTML = c.why ? `<div class="warn">${esc(c.why)}</div>` : ''; $('frsave').disabled = !c.car; }
 function frRow(x) {
-  const s = frSt(x), bad = FR_BAD.includes(s), cars = frCar(x), why = (x.reasons || []).map(t => `<div>${esc(t)}</div>`).join('');
-  const t = s === '배차 기다림' ? '업무비서에서 배차가 끝나면 저절로 적어요' : s === '적을 차례' ? '노트북이 5분마다 확인해서 적어요. 송장번호가 아직 없으면 상차일 저녁 7시까지 기다려요' : s === '교체중' ? '노트북이 적는 중' : s === '이미 있음' ? '이미 적혀 있어서 그대로 뒀어요' : s === '사본만' ? '시험: 사본에만 적었어요' : s === '들어감' ? `운반비 장부에 적었어요 · ${tm(x.updated_at)}` : '';
-  const b = (x.view && ['들어감', '사본만'].includes(s) ? dayBtn(x, 'frview', '미리보기 · 엑셀') : '') + (GF.id === x.id ? '' : dayBtn(x, 'frcar', cars.length ? '차량 고치기' : '차량 적기')) + (['확인 필요', '실패', '사본만', '이미 있음'].includes(s) ? dayBtn(x, 'frr', '다시 해 보기') : '');
-  return `<div class="dyi" data-frid="${esc(x.id)}"><div class="top"><b>${esc(frTitle(x))}</b><span class="chip ${['들어감', '이미 있음'].includes(s) ? 'ok' : bad ? 'am' : ''}" style="margin-left:auto">${esc(s === '들어감' ? '적음' : stWord(s))}</span></div>
-  ${cars.length ? `<div class="lb">차량 ${cars.map(c => esc(c.no + (c.tons ? ` · ${frTons(c.tons)}` : ''))).join(', ')}${x.car && x.car.no ? ' (앱에서 적음)' : ''}</div>` : ''}<div class="${bad ? 'warn' : 'lb'}">${bad ? why : t + why}</div>${b ? `<div class="chips">${b}</div>` : ''}${GF.id === x.id ? frForm(x) : ''}</div>`;
+  const s = frSt(x), bad = FR_BAD.includes(s), wait = s === '배차 기다림', cars = frCar(x), out = (x.cars || {}).out || [], pick = bad && cars.length > 1, mine = !!(x.car && x.car.no), why = (x.reasons || []).map(t => `<div>${esc(t)}</div>`).join('');
+  const t = wait ? !x.cars ? '업무비서에 없는 건이라 차량을 적어 주셔야 운반비에 적어요' : frPast(x) ? '상차일이 지났는데 업무비서에 차량이 없어요. 업무비서에 넣으면 저절로 적어요' : `${x.cars.asked ? '업무비서에서 배차를 요청했어요. ' : ''}업무비서에 차량이 정해지면 저절로 적어요. 여기서 적을 것은 없어요`
+    : s === '적을 차례' ? '노트북이 5분마다 확인해서 적어요. 송장번호가 아직 없으면 상차일 저녁 7시까지 기다려요' : s === '교체중' ? '노트북이 적는 중' : s === '이미 있음' ? '이미 적혀 있어서 그대로 뒀어요' : s === '사본만' ? '시험: 사본에만 적었어요' : s === '들어감' ? `운반비 장부에 적었어요 · ${tm(x.updated_at)}` : '';
+  const big = bad || wait && (!x.cars || frPast(x)), form = GF.id === x.id;   // 차량 칸은 꼭 필요한 건에만 단추로
+  const b = (x.view && ['들어감', '사본만'].includes(s) ? dayBtn(x, 'frview', '미리보기 · 엑셀') : '') + (pick ? cars.map(c => `<button class="bt sm bp" data-a="frpick" data-d="${esc(x.id)}" data-n="${esc(c.no)}">${esc(c.no)}</button>`).join('') : '')
+    + (big && !form ? dayBtn(x, 'frcar', cars.length ? pick ? '다른 차' : '차량 고치기' : '차량 적기') : '') + (['확인 필요', '실패', '사본만', '이미 있음'].includes(s) ? dayBtn(x, 'frr', '다시 해 보기') : '') + (!big && !form && !(wait && x.cars) ? dayBtn(x, 'frcar', '차량이 달라요', 'sm frq') : '');
+  return `<div class="dyi" data-frid="${esc(x.id)}"><div class="top"><b>${esc(frTitle(x))}</b><span class="chip ${['들어감', '이미 있음'].includes(s) ? 'ok' : bad ? 'am' : ''}" style="margin-left:auto">${esc(s === '들어감' ? '적음' : wait ? frWaitSt(x) : stWord(s))}</span></div>
+  ${cars.length ? `<div class="lb">차량 ${cars.map(c => esc(c.no + (c.tons ? ` · ${frTons(c.tons)}` : ''))).join(', ')} (${mine ? '앱에서 적음' : '업무비서 배차'})</div>` : ''}${out.length && !mine ? `<div class="lb">${esc(out.join(', '))}은(는) 다른 건의 차로 보여 뺐어요</div>` : ''}<div class="${bad ? 'warn' : 'lb'}">${bad ? why : t + why}</div>${b ? `<div class="chips">${b}</div>` : ''}${form ? frForm(x) : ''}</div>`;
 }
 function frList() {
   const xs = FR().rows, live = xs.filter(x => !['들어감', '사본만', '이미 있음'].includes(x.status)).sort((a, b) => FR_BAD.includes(b.status) - FR_BAD.includes(a.status)), done = xs.filter(x => !live.includes(x)), show = FR_ALL ? done : done.slice(0, 3);
@@ -1704,15 +1708,17 @@ function frCard() {
 }
 const frHome = () => { const n = frStuck().length; return n ? `<div id="homefr">${tdl('data-a="ingo" data-v="fr"', `운반비에서 확인할 것 ${n}건`)}</div>` : ''; };
 function drawFreights() { if ($('frlist') && !GF.id) $('frlist').innerHTML = frList(); drawBar(); }   // 차량을 적는 중이면 안 건드림
+const frSave = async (x, car) => { await API.freightCar(x.id, car); if (FR_BAD.includes(x.status)) await API.freightAsk(x.id); };   // 물었던 건은 다시 걸어야 '적을 차례'가 됨
 async function frClick(a, b) {
   if (a === 'frmore') { FR_ALL = !FR_ALL; $('frlist').innerHTML = frList(); return; }
   if (a === 'froff') { GF = GF0(); drawFreights(); return; }
   const x = FR().rows.find(y => y.id === b.dataset.d); if (!x) { GF = GF0(); await refresh(); return; }
   if (a === 'frview') { await openPutView(null, { ...x, fr: true }); return; }
+  if (a === 'frpick') { const c = frCar(x).find(y => y.no === b.dataset.n); if (!c) return; b.disabled = true; await act(() => frSave(x, { no: c.no, tons: c.tons || '', sub: (x.car || {}).sub || '' })); if (!msg) toast('이 차로 정했어요. 노트북이 운반비에 적어요.'); return; }
   if (a === 'frcar') { const c = frCar(x)[0] || {}; GF = { id: x.id, no: c.no || '', tons: c.tons || '', sub: (x.car || {}).sub || '' }; $('frlist').innerHTML = frList(); const q = $('fr_no'); if (q) q.focus(); return; }
   if (a === 'frsave') {
     const c = frCheck(); if (!c.car) return; b.disabled = true; b.textContent = '저장 중…';
-    await act(async () => { await API.freightCar(x.id, c.car); GF = GF0(); }); if (!msg) toast('차량을 적었어요. 노트북이 운반비에 적어요.'); return;
+    await act(async () => { await frSave(x, c.car); GF = GF0(); }); if (!msg) toast('차량을 적었어요. 노트북이 운반비에 적어요.'); return;
   }
   b.disabled = true; await act(() => API.freightAsk(x.id)); if (!msg) toast('다시 걸었어요.');
 }
