@@ -61,7 +61,7 @@ function freshJobs(list) {
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.29.3';
+const APP_VERSION = '0.32.0';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -136,7 +136,7 @@ const demoPutView = id => { const t = (r, a, n) => ({ r, new: n || 0, t: a }), H
 const demoPick = (x, ask, v) => { const r = (x && x.result) || {}; if (!x || x.status !== '확인 필요') throw new Error('고를 것이 없습니다'); if (r.ask_id !== ask) throw new Error('물음이 바뀌었어요. 화면을 새로 열고 다시 골라 주세요');
   if (!r.ask.every(a => a.options.includes(v[a.key]))) throw new Error('보기에서 모두 골라 주세요'); Object.assign(x, { status: '대기', picks: { ...(x.picks || {}), ...v }, reasons: [], look: [], result: null, updated_at: new Date().toISOString() }); };
 const DemoAPI = {
-  async load() { Ship.setConfig(S.settings || DEMO_CFG); demoLoad(); D.slips = (S.slips || []).map(x => ({ ...x })); D.devices = S.devices || []; await loadOuts(D.jobs.concat(D.removed).map(j => j.id)); await loadPuts(); await loadFixes(); await loadDays(); await loadJournals(); await loadFreights(), loadPlants(); await loadLearn(); await loadPast(); },
+  async load() { Ship.setConfig(S.settings || DEMO_CFG); demoLoad(); D.slips = (S.slips || []).map(x => ({ ...x })); D.devices = S.devices || []; await loadOuts(D.jobs.concat(D.removed).map(j => j.id)); await loadPuts(); await loadFixes(); await loadDays(); await loadJournals(); await loadFreights(), loadPlants(); await loadLearn(); await loadPast(); await loadWait(); },
   async saveSettings(x) { S.settings = x; demoSave(); await DemoAPI.recheck(); },
   async freshSettings() {},
   async outsOfJobs(ids) { if (window.__demoOutsFail) throw new Error('시험: 기록 실패'); return (S.outs || []).filter(x => ids.includes(x.job_id)).map(x => ({ ...x })); },   // 시험용 손잡이: window.__demoOutsFail
@@ -262,6 +262,11 @@ const DemoAPI = {
   },
   async deviceRegister() { S.devices = S.devices || []; S.devices.push({ id: 'd' + Date.now(), name: '노트북', created_at: new Date().toISOString() }); demoSave(); return 'demo-' + Math.random().toString(16).slice(2); },
   async deviceRevoke(id) { const d = (S.devices || []).find(x => x.id === id); if (d) d.revoked_at = new Date().toISOString(); demoSave(); },
+  async taskWait() {   // 시험용 손잡이: window.__demoWaitFail. S.tasks = 업무비서의 생산·자동 등록 업무(가짜), mark = 서버 ship_task_marks
+    if (window.__demoWaitFail) throw new Error('시험: 못 읽음'); const T = S.tasks || [], G = x => x.kind === '생산' && (x.auto ? x.mark === '올림' : !x.mark);
+    return { makes: T.filter(G).map(x => ({ ...x })), autos: T.filter(x => x.auto && !x.mark).map(x => ({ ...x })), gone: T.filter(x => x.mark === '뺌').map(x => ({ ...x })) }; },
+  async taskMark(id, st) { const x = (S.tasks || []).find(y => y.id === id); if (!x) throw new Error('업무비서에 이 생산·출고 업무가 없습니다'); x.mark = st || null; x.gone_at = st === '뺌' ? new Date().toISOString() : null; demoSave(); return st; },
+  async taskDays(id, rows) { const x = (S.tasks || []).find(y => y.id === id); if (!x || x.mark === '적음') throw new Error(x ? '이미 적은 생산입니다' : '업무비서에서 취소되었거나 종류가 바뀐 생산입니다'); const n = await DemoAPI.dayAdd(rows); x.mark = '적음'; demoSave(); return n; },
   async names() {   // 시험용 손잡이: window.__demoLedgerFail(실패 흉내), window.__demoLedger(가짜 목록 바꾸기)
     await new Promise(r => setTimeout(r, 10)); if (window.__demoLedgerFail) throw new Error('시험: 불러오기 실패');
     if (window.__demoLedger) { S.ln = window.__demoLedger; window.__demoLedger = null; demoSave(); }
@@ -311,7 +316,7 @@ const CloudAPI = {
     D.batches = Object.fromEntries(batches.data.map(b => [b.id, b]));
     D.texts = texts.data.map(t => ({ ...t, target: t.job_id ? 'job:' + t.job_id : 'batch:' + t.batch_id }));
     D.stage = Object.fromEntries(stage.data.map(s => [s.id, s.stage]));
-    await Promise.all([loadOuts(D.jobs.concat(D.removed).map(j => j.id)), loadPuts(), loadFixes(), loadDays(), loadJournals(), loadFreights(), loadPlants(), loadLearn(), loadPast()]);
+    await Promise.all([loadOuts(D.jobs.concat(D.removed).map(j => j.id)), loadPuts(), loadFixes(), loadDays(), loadJournals(), loadFreights(), loadPlants(), loadLearn(), loadPast(), loadWait()]);
   },
   async pastJobs() {   // 같은 현장의 지난 주소 찾기(설계 48). 숨긴 건은 빼고 최근 120일
     const { data, error } = await sb.from('ship_jobs').select('id, company, site_name, dest_addr, phone, arrive_date').is('hidden_at', null).not('dest_addr', 'is', null).gte('arrive_date', new Date(Date.now() - 120 * 864e5).toISOString().slice(0, 10)).order('arrive_date', { ascending: false }).limit(500);
@@ -349,6 +354,9 @@ const CloudAPI = {
   async putMark(id) { return CloudAPI.rpc('ledger_put_mark', { p_job: id }); },
   async days() { return CloudAPI.rpc('ledger_day_list', {}); },
   async dayAdd(rows) { return CloudAPI.rpc('ledger_day_add', { p_rows: rows }); },
+  async taskWait() { return CloudAPI.rpc('ship_task_wait', {}); },
+  async taskMark(id, st) { return CloudAPI.rpc('ship_task_mark', { p_task: id, p_state: st }); },
+  async taskDays(id, rows) { return CloudAPI.rpc('ship_task_days', { p_task: id, p_rows: rows }); },
   async dayCancel(id) { return CloudAPI.rpc('ledger_day_cancel', { p_id: id }); },
   async dayMark(id) { return CloudAPI.rpc('ledger_day_mark', { p_id: id }); },
   async dayAsk(id, same, asis) { return CloudAPI.rpc('ledger_day_retry', { p_id: id, p_same_ok: same || [], p_as_is: !!asis }); },
@@ -534,6 +542,51 @@ function pvAct(a, b) {
   const k = back || a === 'pvopen' ? 'j' : 'v', v2 = back ? String(back) : b.dataset[k], el = [...document.querySelectorAll(`#app [data-a=${back ? 'pvopen' : a}]`)].find(x => x.dataset[k] === v2);
   if (el) el.focus({ preventScroll: true });   // 다시 그려도 누른 자리 그대로(키보드)
 }
+// ---- 업무비서에서 승인된 생산(설계 55). 수량은 계획이라 저절로 안 적고, 적으러 갈 때 날짜·공장만 맞춰 둠 ----
+const WAIT0 = () => ({ makes: [], autos: [], gone: [] });
+let TW_AUTO = false;   // 자동 등록 줄을 펼쳤는지
+async function loadWait() { try { D.wait = { ...WAIT0(), ...(await API.taskWait()) }; D.waitBad = false; } catch (e) { D.wait = WAIT0(); D.waitBad = true; } }   // SQL 033 없음 포함: 나머지 화면은 그대로
+const waitOf = () => D.wait || WAIT0(), twIn = x => FILTER === '전체' || !x.factory || x.factory === FILTER, twFind = id => [...waitOf().makes, ...waitOf().autos, ...waitOf().gone].find(x => x.id === id);
+const twBtn = (x, a, t, c = 'sm') => `<button class="bt ${c}" data-a="${a}" data-t="${esc(x.id)}">${t}</button>`;
+const twHead = x => `<b>${Ship.md(x.day)} · ${esc(x.factory ? facName(x.factory) : '공장 미정')}</b>${x.company ? ` <span class="lb">${esc(x.company)}</span>` : ''}`;
+function twMade(x) {   // 그날 그 공장에 이미 적은 생산(두 번 적지 않게)
+  const l = D.days.filter(y => y.kind === '생산' && y.day === x.day && y.status !== '취소' && (!x.factory || y.factory === x.factory));
+  return l.length ? `<div class="lb twm">이날 이미 적은 생산: ${l.map(y => `${esc(y.product)} ${Number(y.qty).toLocaleString('ko-KR')}${esc(y.unit)}`).join(', ')}</div>` : '';
+}
+function waitBox() {
+  const m = waitOf().makes.filter(twIn), u = waitOf().autos.filter(twIn); if (!m.length && !u.length) return '';
+  const row = (x, btns, more = '') => `<div class="twr" data-tw="${esc(x.id)}">${twHead(x)}<div>${esc(x.text)}</div>${more}<div class="btns">${btns}</div></div>`;
+  return `<div class="cd" id="twbox">${m.length ? `<b>승인된 생산 <span class="mono">${m.length}</span>건</b>${m.map(x => row(x, twBtn(x, 'twgo', '생산일보에 적기', 'bp sm') + twBtn(x, 'twno', '대기에서 빼기'), twMade(x))).join('')}` : ''}
+  ${u.length ? `<button class="tdl" data-a="twauto" aria-expanded="${TW_AUTO}"><span>승인 안 된 자동 등록 ${u.length}건</span><span class="ar" aria-hidden="true">${TW_AUTO ? '▴' : '▾'}</span></button>${TW_AUTO ? `<div class="lb">통화에서 승인 없이 바로 등록된 업무예요. 장부에 적을 것만 올리세요.</div>${u.map(x => row(x, twBtn(x, 'twup', '대기에 올리기') + twBtn(x, 'twno', '빼기'), `<div class="lb">${esc(x.kind)}</div>`)).join('')}` : ''}` : ''}</div>`;
+}
+const waitHome = () => { const n = waitOf().makes.length; return n ? tdl('data-a="chkgo" data-v="make"', `승인된 생산 ${n}건 · 생산일보에 안 적음`) : ''; };
+function waitGone() {   // 기록 탭: 뺀 것 되살리기
+  const l = waitOf().gone; return l.length ? `<div class="cd" id="twgone"><b>대기에서 뺀 생산·자동 등록</b>${l.map(x => `<div class="hl" style="flex-wrap:wrap"><div style="flex:1;min-width:0">${twHead(x)}<div class="lb">${esc(x.kind)} · ${esc(x.text)}</div></div>${twBtn(x, 'twback', '되살리기')}</div>`).join('')}</div>` : '';
+}
+function twLink() {   // 생산 입력 화면 맨 위: 무엇을 보고 적는지
+  const x = DY.from; if (!x) return '';
+  if (x.done) return `<div class="good" id="twlink" style="display:block">업무비서 ${twHead(x)}<br>${esc(x.text)}<div class="lb">첫 줄을 적었어요. 더 만든 제품이 있으면 이어서 적으세요.</div>${twBtn(x, 'twoff', '다 적었어요')}</div>`;   // 한 건에 제품이 여럿일 수 있음(설계 54)
+  if (!D.waitBad && !waitOf().makes.some(y => y.id === x.id)) return `<div class="warn" id="twlink">적으려던 생산이 대기에서 빠졌어요. 다른 기기에서 적었거나 업무비서에서 취소됐어요.<div class="btns">${twBtn(x, 'twoff', '확인했어요')}</div></div>`;
+  return `<div class="good" id="twlink" style="display:block">업무비서 ${twHead(x)}<br>${esc(x.text)}<div class="lb">수량은 계획일 수 있어요. 실제로 만든 양을 적어 주세요.</div>${twMade(x)}${twBtn(x, 'twoff', '연결 끊기')}</div>`;
+}
+const twGone = () => !!DY.from && !DY.from.done && !D.waitBad && !waitOf().makes.some(y => y.id === DY.from.id);
+async function twClick(a, b) {
+  const id = b.dataset.t, x = twFind(id);
+  if (a === 'twauto') { TW_AUTO = !TW_AUTO; render(); const e = document.querySelector('[data-a=twauto]'); if (e) e.focus({ preventScroll: true }); return; }
+  if (a === 'twoff') { DY.from = null; render(); return; }
+  if (!x) { await refresh(); toast('이 건이 목록에서 빠졌어요.'); return; }
+  if (a === 'twgo') {
+    const t = kstToday(), two = book2() && String(x.company || '').trim().startsWith(book2().name), bk = dayBooks().map(y => y[0]);
+    if (!(DY.from && DY.from.id === x.id) && (DY.text.trim() || DY.qty.trim())) { INT = 'make'; go('input'); toast('적던 것이 있어요. 먼저 적거나 지운 뒤 다시 눌러 주세요.'); return; }   // 적던 수량이 다른 날짜로 따라가지 않게
+    if (DY.from && DY.from.id === x.id) { INT = 'make'; go('input'); return; }
+    DY.from = x; DY.date = x.day >= t ? '' : x.day; DY.oth = false; if (two && bk.includes(book2().name)) DY.book = book2().name; else if (!two && bk.includes('')) DY.book = '';
+    if (x.factory && dayFacs(DY.book).includes(x.factory)) DY.fac = x.factory;
+    INT = 'make'; go('input'); return;
+  }
+  b.disabled = true; await act(() => API.taskMark(id, a === 'twup' ? '올림' : a === 'twback' ? '' : '뺌')); if (msg) return;
+  if (a === 'twup' && x.kind === '출고') await runImport(true);
+  toast(a === 'twno' ? '대기에서 뺐어요. 업무비서의 업무는 그대로예요. 기록 탭에서 되살릴 수 있어요.' : a === 'twback' ? (x.auto ? "'승인 안 된 자동 등록' 줄로 되살렸어요." : '되살렸어요.') : '대기에 올렸어요.');
+}
 function renderPending() {
   const facs = [...new Set([...Object.keys(Ship.CFG.FACTORY || {}), ...D.jobs.map(j => j.factory).filter(Boolean)])];
   if (FILTER !== '전체' && !facs.includes(FILTER)) FILTER = '전체';
@@ -543,10 +596,10 @@ function renderPending() {
   const facBar = `<div class="chips" role="group" aria-label="공장 고르기">${['전체', ...facs].map(f => `<button class="fc ${FILTER === f ? 'on' : ''}" data-a="filter" data-v="${esc(f)}" aria-pressed="${FILTER === f}">${esc(f)}</button>`).join('')}${LAY ? '' : `<button class="fc" style="margin-left:auto" data-a="import" ${IMPORTING ? 'disabled' : ''}>${IMPORTING ? '가져오는 중…' : '새 건 가져오기'}</button>`}</div>`;
   const ckBar = ck.length ? `<div class="chips" id="pvck" role="group" aria-label="확인할 건"><span class="lb">확인할 건</span>${ck.map(([k, n, c]) => `<button class="fc ck ${k === 'fresh' ? 'nw' : ''} ${PV.chk === k ? 'on' : ''}" data-a="pvchk" data-v="${k}" aria-pressed="${PV.chk === k}">${n} ${c}</button>`).join('')}</div>` : '';
   const names = `<div id="nmline">${nameLine()}</div>`, forms = D.jobs.length ? formBar() : '', me = pvShown(pvItems()), one = me ? `<div class="pvo">${card(me, freshJobs(vis).includes(me))}</div>` : '';
-  if (LAY) return `<div class="col scr" data-scr="cal">${pvCal()}${facBar}${ckBar}${names}</div><div class="col">${bad ? line : ''}${forms}${pvList()}${bad ? '' : line}</div><div class="col scr" data-scr="job:${me ? esc(me.id) : ''}">${one}</div>`;
+  if (LAY) return `<div class="col scr" data-scr="cal">${pvCal()}${facBar}${ckBar}${names}</div><div class="col">${bad ? line : ''}${waitBox()}${forms}${pvList()}${bad ? '' : line}</div><div class="col scr" data-scr="job:${me ? esc(me.id) : ''}">${one}</div>`;
   if (jobView()) return `${forms}${one}${names}`;   // 모바일: 고른 건만 화면 가득
   return `${facBar}
-  ${bad ? line : ''}${forms}
+  ${bad ? line : ''}${forms}${waitBox()}
   ${pvCal()}
   ${ckBar}
   ${pvList()}
@@ -656,7 +709,7 @@ function pendHome() {
   return !m && !p && !s.length ? '' : `<div id="homepend">${s.length ? tdl(`data-a="gojob" data-j="${esc(s[0].job_id)}"`, `장부에 넣다가 멈춘 출고 ${s.length}건`) : ''}${m ? tdl('data-a="chkgo" data-v="miss"', `빈 칸이 있는 출고 ${m}건`) : ''}${p ? tdl('data-a="chkgo" data-v="pick"', `공장·종류를 안 고른 출고 ${p}건`) : ''}</div>`;
 }
 function todoCard() {   // 흩어져 있던 알림을 하나로(설계 45). 없으면 안 보임
-  const h = fixHome() + pendHome() + dayHome() + jnHome() + frHome() + plHome();
+  const h = fixHome() + pendHome() + waitHome() + dayHome() + jnHome() + frHome() + plHome();
   const n = todoCount(h), more = !LAY && n > 3;   // 모바일은 셋까지만 보이고 나머지는 접음(todoFold)
   return h ? `<div class="cd todo" id="todo"><b>확인할 것 <span class="mono">${n}</span></b>${h}${more ? `<button class="tdl tdmore" data-a="todoall" aria-expanded="${TODO_ALL}"><span>${TODO_ALL ? '접기 ▴' : `${n - 3}개 더 보기 ▾`}</span></button>` : ''}</div>` : '';
 }
@@ -786,8 +839,8 @@ function histTable() {
   const all = histRows(), F = { all: () => true, slip: r => r.slipOn, put: r => r.x, bad: r => r.bad }, nBad = all.filter(F.bad).length, xs = HF === 'rm' ? [] : all.filter(F[HF]);
   const st = r => !r.x ? ['', '아직'] : r.x.status === '들어감' ? ['ok', '장부에 넣음'] : [r.putBad ? 'am' : '', stWord(r.x.status)];
   const btn = r => r.live && r.x && ['들어감', '사본만'].includes(r.x.status) && viewBtn(r.live, r.x) || (r.live ? `<button class="bt sm" data-a="gojob" data-j="${esc(r.id)}">${r.bad ? '확인하기' : '건 보기'}</button>` : '');
-  return `<div class="chips full" role="group" aria-label="기록 거르기">${HF_TABS.map(([k, n]) => `<button class="fc ${HF === k ? 'on' : ''}" data-a="hf" data-v="${k}" aria-pressed="${HF === k}">${n}${k === 'bad' && nBad ? ' ' + nBad : k === 'rm' && D.removed.length ? ' ' + D.removed.length : ''}</button>`).join('')}</div>
-  ${HF === 'rm' ? removedCard() || '<div class="cd"><div class="lb">삭제한 건이 없어요.</div></div>' : `<div class="cd" id="histtbl">${D.putsBad ? '<div class="warn">장부에 넣은 기록을 못 읽었어요. 잠시 뒤 다시 열어 주세요.</div>' : ''}${xs.length ? `<div class="tblw"><table class="tbl"><thead><tr><th>시각</th><th>현장</th><th>제품</th><th>출고증</th><th>엑셀 장부</th><th>들어간 자리 · 까닭</th><th></th></tr></thead><tbody>${xs.map(r => { const [c, t] = st(r); return `<tr><td class="lb mono">${r.at ? tm(r.at) : ''}</td><td><b>${esc(r.name)}</b>${r.live ? '' : '<div class="lb">대기 목록에는 없음</div>'}</td><td>${r.j ? homeItem(r.j) : ''}</td><td><span class="chip ${r.slip[0]}">${esc(r.slip[1].replace('출고증 ', ''))}</span></td><td><span class="chip ${c}">${esc(t)}</span></td><td class="lb wrap">${esc(r.place)}</td><td class="r">${btn(r)}</td></tr>`; }).join('')}</tbody></table></div>` : '<div class="lb">기록이 없어요.</div>'}</div>`}`;
+  return `<div class="chips full" role="group" aria-label="기록 거르기">${HF_TABS.map(([k, n]) => `<button class="fc ${HF === k ? 'on' : ''}" data-a="hf" data-v="${k}" aria-pressed="${HF === k}">${n}${k === 'bad' && nBad ? ' ' + nBad : k === 'rm' && D.removed.length + waitOf().gone.length ? ' ' + (D.removed.length + waitOf().gone.length) : ''}</button>`).join('')}</div>
+  ${HF === 'rm' ? removedCard() + waitGone() || '<div class="cd"><div class="lb">삭제한 건이 없어요.</div></div>' : `<div class="cd" id="histtbl">${D.putsBad ? '<div class="warn">장부에 넣은 기록을 못 읽었어요. 잠시 뒤 다시 열어 주세요.</div>' : ''}${xs.length ? `<div class="tblw"><table class="tbl"><thead><tr><th>시각</th><th>현장</th><th>제품</th><th>출고증</th><th>엑셀 장부</th><th>들어간 자리 · 까닭</th><th></th></tr></thead><tbody>${xs.map(r => { const [c, t] = st(r); return `<tr><td class="lb mono">${r.at ? tm(r.at) : ''}</td><td><b>${esc(r.name)}</b>${r.live ? '' : '<div class="lb">대기 목록에는 없음</div>'}</td><td>${r.j ? homeItem(r.j) : ''}</td><td><span class="chip ${r.slip[0]}">${esc(r.slip[1].replace('출고증 ', ''))}</span></td><td><span class="chip ${c}">${esc(t)}</span></td><td class="lb wrap">${esc(r.place)}</td><td class="r">${btn(r)}</td></tr>`; }).join('')}</tbody></table></div>` : '<div class="lb">기록이 없어요.</div>'}</div>`}`;
 }
 function renderHistory() {
   const name = t => { if (t.target.startsWith('job:')) { const j = D.jobs.find(x => 'job:' + x.id === t.target); return j ? j.company || '회사 미정' : '건'; } const B = D.batches[t.target.slice(6)]; return B ? `${Ship.md(B.load_date)} ${facName(B.factory)} ${B.ship_type}` : '묶음'; };
@@ -800,7 +853,7 @@ function renderHistory() {
   <button class="bt" disabled style="margin-top:8px">자동 반영 다시 켜기 · 구조 확인 전까지 꺼짐</button></div>` : '';
   if (LAY) return `${demoBar()}${warn}${histTable()}${rows ? `<div class="cd"><b>지난 문자 기록 (최근 14일)</b><div class="lb">문자는 이제 업무비서에서 만들어요. 여기는 전에 만든 기록만 보여요.</div>${rows}</div>` : ''}`;
   return `${demoBar()}${warn}${rows ? `<div class="cd"><b>지난 문자 기록 (최근 14일)</b><div class="lb">문자는 이제 업무비서에서 만들어요. 여기는 전에 만든 기록만 보여요.</div>${rows}</div>` : ''}
-  ${removedCard()}<div class="cd"><b>출고증</b>${sl}</div><div class="cd" id="putlog"><b>장부 반영 기록</b>${putLog()}</div>`;
+  ${removedCard()}${waitGone()}<div class="cd"><b>출고증</b>${sl}</div><div class="cd" id="putlog"><b>장부 반영 기록</b>${putLog()}</div>`;
 }
 function putLog() {
   if (D.putsBad) return '<div class="lb">장부에 넣은 기록을 못 읽었어요. 잠시 뒤 다시 열어 주세요.</div>';
@@ -1149,7 +1202,7 @@ function exampleTree() {
 function render() {
   const P = todoOf(D.jobs), was = JV, y = window.scrollY || 0, scr = LAY ? Object.fromEntries([...document.querySelectorAll('#app .scr')].map(e => [e.dataset.scr, e.scrollTop])) : {};
   const now = !!(WIDE && WIDE.matches); if (now !== LAY) { LAY = now; if (PV) PV.mo = null; }
-  $('tabs').innerHTML = TABS.map(([k, l]) => `<button data-a="tab" data-v="${k}" class="${TAB === k ? 'on' : ''}" ${TAB === k ? 'aria-current="page"' : ''}>${icon(k)}${l}${k === 'pending' ? `<span class="nb mono" id="pbadge">${P.length}</span>` : ''}</button>`).join('') + (LAY ? `<div class="st">${pill()}</div>` : '');
+  $('tabs').innerHTML = TABS.map(([k, l]) => `<button data-a="tab" data-v="${k}" class="${TAB === k ? 'on' : ''}" ${TAB === k ? 'aria-current="page"' : ''}>${icon(k)}${l}${k === 'pending' ? `<span class="nb mono" id="pbadge">${P.length + waitOf().makes.length}</span>` : ''}</button>`).join('') + (LAY ? `<div class="st">${pill()}</div>` : '');
   let h = msg ? `<div class="warn" role="status">${esc(msg)}</div>` : '';
   if (NEWVER) h += `<div class="good newbar" id="verbar"><span style="flex:1">새 버전 <b class="mono">${esc(NEWVER)}</b>이 있어요</span><button class="bt bp sm" data-a="reload">새로 고침</button></div>`;
   const nn = newJobs().length;
@@ -1388,10 +1441,34 @@ async function goPick(b) {
   b.disabled = true; const r = x.result, v = { ...pickOf(id, r) };
   await act(() => d ? API.dayPick(id, r.ask_id, v) : f ? API.fixPick(id, r.ask_id, v) : API.putPick(id, r.ask_id, v)); if (!msg) { delete PICK[id]; toast('고른 대로 다시 걸었어요.'); }
 }
+// ---- 출고증을 만들어 보낸 건만 장부에(설계 56). 서버 ledger_slip_state 와 같은 규칙 ----
+const SENT = /^(카톡|그림 복사|팩스 넘김|팩스 들어감|밖에서 보냄)/, OUT_OFF = '밖에서 보냄';
+let OUT_ASK = '';
+function slipSt(j) {   // 전부터 | 안 보냄 | 바뀜 | 받아 둠 | 보냄
+  if (j.load_date && j.load_date < (putCfg().slip_since || '2026-12-28')) return '전부터';
+  const xs = outsOf(j), its = j.items || [], ks = its.map(keyIn(j)), got = o => o.content.items || [];
+  const L = its.map((x, i) => { const o = xs.filter(y => got(y).some(z => z.k === ks[i])).at(-1), c = o && got(o).find(z => z.k === ks[i]); return { o, same: !!o && Number(c.qty) === (Number(x.qty) || 0) && (c.unit || '') === (x.unit || '') && (o.content.date || '') === (j.arrive_date || '') && got(o).every(z => ks.includes(z.k)) }; });
+  if (!L.length || L.some(x => !x.o)) return '안 보냄'; if (L.some(x => !x.same)) return '바뀜';
+  return L.every(({ o }) => { const r = xs.filter(y => y.item_key === o.item_key && y.rev === o.rev), f = r.filter(y => /^팩스/.test(y.how)).at(-1); return r.some(y => !/^팩스/.test(y.how) && SENT.test(y.how)) || !!f && SENT.test(f.how); }) ? '보냄' : '받아 둠';
+}
+const slipGate = j => { if (D.outsErr) return ''; const s = slipSt(j); return s === '전부터' ? '' : s === '보냄' ? !arrived(j) && outStates(j).some(x => x.diff.length) ? '바뀜' : '' : s; };   // 막는 까닭, 없으면 ''. 기록을 못 읽으면 서버가 판단
+function gateBox(j, st, what = '장부에 넣을') {
+  const t = { '안 보냄': `출고증을 만들어 보내면 ${what} 수 있어요.`, '받아 둠': `출고증을 보낸 기록이 없어요. 보내면 ${what} 수 있어요.`, 바뀜: `보낸 출고증과 지금 내용이 달라요. 고친 출고증을 다시 보내면 ${what} 수 있어요.` }[st];
+  return `<div class="gate"><div class="lb">${t}</div>${OUT_ASK === String(j.id) ? `<div class="warn">지금 내용(${esc(fixItems(j))} · 도착 ${j.arrive_date ? Ship.md(j.arrive_date) : '미정'})으로 출고증을 보내셨나요?</div><div class="btns">${putBtn(j, 'outoff', '네, 보냈어요', 'bp')}${putBtn(j, 'outno', '아니요')}</div>` : putBtn(j, 'outask', '앱 밖에서 이미 보냈어요', 'sm')}</div>`;
+}
+async function outOff(j) {   // 앱 밖에서 보낸 것도 종이마다 한 줄. 그 뒤 내용이 바뀌면 전처럼 알려 줌
+  if (FM.st !== 'ok') { toast('출고증 양식 목록을 아직 못 읽었어요. 잠시 뒤 다시 눌러 주세요.'); return; }
+  await loadOuts([j.id]); if (D.outsErr) { toast('보낸 기록을 못 읽었어요. 다시 눌러 주세요.'); return; }
+  const its = j.items || [];
+  await act(async () => { for (const key of paperKeys(j)) { const r = outRev(j, key, paperNow(j, key, its.map(keyIn(j)))); await API.outAdd({ job_id: j.id, item_key: key, rev: r.rev, how: OUT_OFF, file_name: '앱 밖에서 보냄', content: r.con }); } });
+  OUT_ASK = ''; await loadOuts([j.id]); render(); if (!msg) toast('출고증을 보낸 것으로 적었어요. 이제 장부에 넣을 수 있어요.');
+}
 function putBox(j) {
   const x = putOf(j), s = x && x.status; if (!(j.items || []).length || (!putOn(j) && !['들어감', '이미 있음'].includes(s) && !fixBox(j.id))) return '';
   const test = putMode(j) === '시험', on = putOn(j), wrap = h => `<div class="fmv putb">${h}</div>`, why = ((x && x.reasons) || []).map(t => `<div class="warn">${esc(t)}</div>`).join('');
   const join = !D.fixBad && dyMode({ book: in2(j) ? book2().name : '' }) === putMode(j), books = `${join ? '생산일보와 ' : ''}월별·${in2(j) ? '업체별' : '총'} 출고내역`, hint = test ? '시험 모드: 사본에만 넣고 원본 장부는 그대로 둬요' : `${books}에 넣어요`;
+  const gate = !['처리중', '교체중', '들어감', '이미 있음'].includes(s) && slipGate(j);
+  if (gate) return wrap((fixRow(j.id) ? fixBox(j.id) : '') + gateBox(j, gate) + (['대기', '생산 대기'].includes(s) ? putBtn(j, 'lputx', '넣기 취소', 'sm br') : ''));
   if (!x || s === '취소') return wrap((fixRow(j.id) ? fixBox(j.id) : '') + putBtn(j, 'lput', '장부에 넣기') + `<div class="bs">${hint}</div>`);
   if (s === '대기') return wrap(`<div class="lb">장부에 넣기 기다리는 중</div><div class="wk" data-wk="${esc(j.id)}">${wkCard(j.id) || `<div class="lb">${laptop() === 'off' ? '노트북이 켜지면 넣어요' : '노트북이 5분마다 확인해서 넣어요'}</div>`}</div>${(x.reasons || []).map(t => `<div class="lb">${esc(t)}</div>`).join('')}` + putBtn(j, 'lputx', '넣기 취소', 'sm br'));
   if (s === '처리중' || s === '교체중') return wrap(`<div class="lb">${x.cancel_requested ? '취소하는 중' : '노트북이 장부에 넣는 중'}</div><div class="wk" data-wk="${esc(j.id)}">${wkCard(j.id)}</div>` + (s === '처리중' && !x.cancel_requested ? putBtn(j, 'lputx', '넣기 취소', 'sm br') : ''));
@@ -1435,9 +1512,9 @@ function fixBox(id) {   // 장부에 넣은 건이 바뀌었거나 취소됐을 
   const n = fixNeed(id), x = fixRow(id), at = `data-j="${esc(id)}"`; if (x && FX_WAIT.includes(x.status)) return fixState(x, at);
   if (x && n && FX_ASK.includes(x.status)) return (n.need === '빼기' ? '' : fixDiffHtml(n)) + fixState(x, at) + (x.status === '생산 대기' ? '' : fxBtn(at, 'fxkeep', '장부 그대로 두기', 'sm'));
   if (!n) return x && x.status === '들어감' ? fixState(x, at) : '';
-  const cut = n.need === '빼기', gone = cut && !D.jobs.some(j => j.id === id), test = D.fix.mode === '시험' ? '<div class="bs">시험 모드: 사본에서만 해 보고 원본 장부는 그대로 둬요</div>' : '';
+  const cut = n.need === '빼기', j = !cut && D.jobs.find(y => y.id === id), gate = j ? slipGate(j) : '', gone = cut && !D.jobs.some(j => j.id === id), test = D.fix.mode === '시험' ? '<div class="bs">시험 모드: 사본에서만 해 보고 원본 장부는 그대로 둬요</div>' : '';
   return `<div class="warn putch">${gone ? `${n.why === '준 삭제' ? '앱에서 삭제한' : '취소된'} 건인데 장부에는 남아 있어요.` : cut ? '회사가 바뀌었어요. 새 회사는 장부에 넣는 회사가 아니라서 지금 장부에서 빼기만 해요.' : n.need === '옮기기' ? '회사가 바뀌었어요. 지금 장부에서 빼고 새 회사 장부에 이어서 넣어요.' : '장부에 넣은 뒤 이 건의 내용이 바뀌었어요.'}</div>${gone ? '' : fixDiffHtml(n)}
-  <div class="btns">${fxBtn(at, 'fxgo', cut ? '장부에서 빼기' : n.need === '옮기기' ? '새 회사 장부로 옮기기' : '장부에도 고치기', 'bp')}${fxBtn(at, 'fxkeep', '장부 그대로 두기')}</div>${test}`;
+  ${gate ? gateBox(j, gate, '장부도 고칠') : ''}<div class="btns">${gate ? '' : fxBtn(at, 'fxgo', cut ? '장부에서 빼기' : n.need === '옮기기' ? '새 회사 장부로 옮기기' : '장부에도 고치기', 'bp')}${fxBtn(at, 'fxkeep', '장부 그대로 두기')}</div>${test}`;
 }
 function fixHome() {   // 목록에서 빠져 카드가 없는 건은 홈에서만 볼 수 있음
   if (!fixOn()) return ''; const live = new Set(D.jobs.map(j => j.id)), gone = [...new Set(D.fix.need.map(x => x.job_id).concat(D.fix.rows.filter(x => x.job_id && x.status !== '들어감').map(x => x.job_id)))].filter(id => !live.has(id) && fixBox(id));
@@ -1483,7 +1560,7 @@ function setDayFix(t) {
   const r = deCheck(); $('de_unit').textContent = DE.items[DE.at].u; $('de_msg').textContent = deWhy(r); $('de_ok').disabled = !r.row; return true;
 }
 // ---- 생산일보(설계 38): 오늘 생산 적기 + 노트북이 적는 출고·생산 줄의 상태 ----
-const DY0 = () => ({ date: '', oth: false, book: '', fac: '', text: '', pick: '', qty: '', open: false, hi: -1, ids: {}, more: false, ship: false, row: null, off: null, said: null, busy: false });
+const DY0 = () => ({ date: '', oth: false, book: '', fac: '', text: '', pick: '', qty: '', open: false, hi: -1, ids: {}, more: false, ship: false, row: null, off: null, said: null, from: null, busy: false });
 let DAY_WAIT = 20e3, DY = DY0();   // 생산 입력 한 줄(설계 54): text = 제품 칸 글자, pick = 고른 제품, row = 펼친 줄, said = 방금 적은 줄
 const dyIn2 = x => !!x.book && !!book2() && x.book === book2().name, dyMode = x => (dyIn2(x) ? D.dayMode2 : D.dayMode) || '끔';
 const dayMode = () => [D.dayMode, D.dayMode2].find(m => m && m !== '끔') || '끔', dayItems = (f, b = DY.book) => (((b ? (book2() || {}).items : putCfg().day_items) || {})[f] || []);   // day_items: {공장: [[제품, 단위, '더'?], …]} 생산일보에 시트가 있는 것만(서버 설정). '더' = 찾을 때 뒤로
@@ -1543,13 +1620,13 @@ function dayForm() {
   const books = dySane(); if (!books.length) return '<div class="lb">설정에 생산 제품 목록이 아직 없어요.</div>';
   const facs = dayFacs(DY.book), r = dayRow1(), dn = dyDay(), today = kstToday(), yest = addDay(today, -1);
   const seg = (a, id, name, l, cur) => l.length < 2 ? '' : `<div class="dys" id="${id}" role="group" aria-label="${name}">${l.map(([v, t]) => `<button data-a="${a}" data-v="${esc(v)}" class="${v === cur ? 'on' : ''}" aria-pressed="${v === cur}">${esc(t)}</button>`).join('')}</div>`;
-  return `<div id="dyform" data-day="${today}" ${DY.busy ? 'inert' : ''}><div class="dyt">${seg('dybook', 'dybooks', '회사', books.map(x => [x[0], bookShort(x[1])]), DY.book)}${seg('dyfac', 'dyfacs', '공장', facs.map(f => [f, facName(f)]), DY.fac)}<select id="in_dday" aria-label="생산한 날" class="${dn === 'today' ? '' : 'am'}">${[['today', `오늘 ${Ship.md(today)}`], ['yest', `어제 ${Ship.md(yest)}`], ['other', '다른 날']].map(([v, t]) => `<option value="${v}" ${v === dn ? 'selected' : ''}>${t}</option>`).join('')}</select>${dn === 'other' ? `<input id="in_ddate" type="date" aria-label="생산한 날 고르기" max="${today}" value="${esc(DY.date || today)}">` : ''}</div>
+  return `${twLink()}<div id="dyform" data-day="${today}" ${DY.busy ? 'inert' : ''}><div class="dyt">${seg('dybook', 'dybooks', '회사', books.map(x => [x[0], bookShort(x[1])]), DY.book)}${seg('dyfac', 'dyfacs', '공장', facs.map(f => [f, facName(f)]), DY.fac)}<select id="in_dday" aria-label="생산한 날" class="${dn === 'today' ? '' : 'am'}">${[['today', `오늘 ${Ship.md(today)}`], ['yest', `어제 ${Ship.md(yest)}`], ['other', '다른 날']].map(([v, t]) => `<option value="${v}" ${v === dn ? 'selected' : ''}>${t}</option>`).join('')}</select>${dn === 'other' ? `<input id="in_ddate" type="date" aria-label="생산한 날 고르기" max="${today}" value="${esc(DY.date || today)}">` : ''}</div>
   <div class="dyl"><div class="dyp"><input id="in_dprod" class="${DY.pick ? 'on' : ''}" role="combobox" aria-label="제품" aria-autocomplete="list" aria-controls="dydrop" aria-expanded="false" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="next" placeholder="제품 앞글자 (레, v)" value="${esc(DY.text)}"><span class="ar" aria-hidden="true">▾</span><div id="dydrop" role="listbox" aria-label="제품 고르기" hidden></div></div>
   <div class="dyq"><input id="in_dqty" aria-label="수량" inputmode="decimal" enterkeyhint="done" autocomplete="off" placeholder="수량" value="${esc(DY.qty)}"><span id="dyunit">${esc(dyUnit())}</span></div><button class="bt bp" id="dysave" data-a="dysave" ${dayCan() ? '' : 'disabled'}>${DY.busy ? '적는 중' : '적기'}</button></div>
   <div id="dyline" role="status">${dayLineHtml()}</div></div>`;
 }
 const dyUnit = () => ((DY.pick && dayItems(DY.fac).find(x => x[0] === DY.pick)) || [])[1] || '톤';
-const dayCan = () => !!dayRow1().row;
+const dayCan = () => !!dayRow1().row && !twGone();
 function dyPaint() {   // 적는 대로 아래 안내와 단추만 바꿈
   const r = dayRow1(); $('dyline').innerHTML = dayLineHtml(); $('dysave').disabled = !dayCan(); $('dyunit').textContent = dyUnit(); $('in_dqty').classList.toggle('bad', !!r.bad); $('in_dprod').classList.toggle('on', !!DY.pick);
 }
@@ -1666,13 +1743,13 @@ async function dayClick(a, b) {
   if (a === 'dyfull') { if (DE) DE.full = true; drawDays(true); const e = $('de_day'); if (e) e.focus({ preventScroll: true }); return; }
   if (a === 'dysave') {
     if ($('dyform').dataset.day !== kstToday()) { render(); toast('날짜가 바뀌었어요. 날짜를 보고 다시 적기를 눌러 주세요.'); return; }   // 화면을 켜 둔 채 자정이 지남
-    const { row: r, k } = dayRow1(); if (!r) return;
+    const { row: r, k } = dayRow1(); if (!r || twGone()) return; const from = DY.from && !DY.from.done ? DY.from : null;
     DY.busy = true; b.disabled = true; b.textContent = '적는 중'; $('dyform').setAttribute('inert', '');
     await act(async () => {
       try {   // 답이 없거나 끊겨도 잠긴 채로 안 남음. 서버에 들어갔는지 줄 번호로 확인하고, 안 들어갔을 때만 다시 누르게 함(같은 번호라 두 번 안 들어감)
-        await Promise.race([API.dayAdd([r]), new Promise((_, no) => setTimeout(() => no(new Error('답이 늦어요. 다시 눌러 주세요. 두 번 적히지 않아요.')), DAY_WAIT))]);
+        await Promise.race([from ? API.taskDays(from.id, [r]) : API.dayAdd([r]), new Promise((_, no) => setTimeout(() => no(new Error('답이 늦어요. 다시 눌러 주세요. 두 번 적히지 않아요.')), DAY_WAIT))]);
       } catch (e) { await Promise.race([loadDays(), new Promise(r => setTimeout(r, DAY_WAIT / 2))]); DY.busy = false; if (D.daysBad || !D.days.some(x => x.id === r.id)) { render(); toast('저장 실패: ' + (e.message || e)); throw e; } } finally { DY.busy = false; }   // 다시 읽기가 늦어도 칸부터 풀어 줌
-      delete DY.ids[k]; Object.assign(DY, { text: '', pick: '', qty: '', hi: -1, said: r.id, row: null, off: null }); DE = null;
+      delete DY.ids[k]; Object.assign(DY, { text: '', pick: '', qty: '', hi: -1, said: r.id, row: null, off: null }); DE = null; if (from) DY.from = { ...from, done: true };
     });
     if (!msg) toast(`${r.product} ${dyQty(r)}을 적었어요.`); const e = !sheetOpen() && $(msg ? 'in_dqty' : 'in_dprod'); if (e) e.focus({ preventScroll: true }); return;
   }
@@ -1762,9 +1839,9 @@ async function jnClick(a, b) {
 const FR = () => D.fr || { mode: '끔', rows: [] }, GF0 = () => ({ id: null, no: '', tons: '', sub: '' }), FR_BAD = ['확인 필요', '실패'];
 let GF = GF0(), FR_ALL = false;
 async function loadFreights() { try { const r = await API.freights(); D.fr = { mode: r.mode, since: r.since, rows: r.rows || [] }; D.frBad = false; } catch (e) { D.frBad = true; } }   // SQL 026 없음 포함: 나머지 화면은 그대로
-const frOn = () => !D.frBad && FR().mode !== '끔', frStuck = () => frOn() ? FR().rows.filter(x => FR_BAD.includes(x.status)) : [];
+const frOn = () => !D.frBad && FR().mode !== '끔', frStuck = () => frOn() ? FR().rows.filter(x => FR_BAD.includes(frSt(x))) : [];
 const frCar = x => x.car && x.car.no ? [x.car] : ((x.cars || {}).state === '완료' && (x.cars.cars || []).filter(c => /\d{4}\s*$/.test(c.plate || '')).map(c => ({ no: c.plate, tons: c.tons }))) || [];
-const frSt = x => x.status && x.status !== '대기' ? x.status : !frCar(x).length ? '배차 기다림' : '적을 차례';
+const frSt = x => x.slip === false && !['들어감', '사본만', '이미 있음', '교체중'].includes(x.status) ? '출고증 기다림' : x.status && x.status !== '대기' ? x.status : !frCar(x).length ? '배차 기다림' : '적을 차례';
 const frTitle = x => `${Ship.md(x.load_date)} ${x.company || '회사 미정'} · ${x.no || (/^\S+-\d+$/.test(x.site_name || '') ? x.site_name : (x.dest_addr || '하차지 미정').split(' ').slice(0, 2).join(' '))}`;
 const frPast = x => x.load_date < kstToday(), frWaitSt = x => !x.cars || frPast(x) ? '배차 기다림' : x.cars.asked ? '차량 답 기다림' : '배차 전';   // 배차 전인 건은 여기서 적을 것이 없음(설계 41 11절). x.cars 가 없으면 업무비서에 없는 건
 const frTons = t => /^\d+(\.\d+)?$/.test(t) ? t + '톤' : t;
@@ -1782,10 +1859,10 @@ function setFreight(e) { const t = e.target, k = t && t.dataset && t.dataset.fr;
 function frRow(x) {
   const s = frSt(x), bad = FR_BAD.includes(s), wait = s === '배차 기다림', cars = frCar(x), out = (x.cars || {}).out || [], pick = bad && cars.length > 1, mine = !!(x.car && x.car.no), why = (x.reasons || []).map(t => `<div>${esc(t)}</div>`).join('');
   const t = wait ? !x.cars ? '업무비서에 없는 건이라 차량을 적어 주셔야 운반비에 적어요' : frPast(x) ? '상차일이 지났는데 업무비서에 차량이 없어요. 업무비서에 넣으면 저절로 적어요' : `${x.cars.asked ? '업무비서에서 배차를 요청했어요. ' : ''}업무비서에 차량이 정해지면 저절로 적어요. 여기서 적을 것은 없어요`
-    : s === '적을 차례' ? '노트북이 5분마다 확인해서 적어요. 송장번호가 아직 없으면 상차일 저녁 7시까지 기다려요' : s === '교체중' ? '노트북이 적는 중' : s === '이미 있음' ? '이미 적혀 있어서 그대로 뒀어요' : s === '사본만' ? '시험: 사본에만 적었어요' : s === '들어감' ? `운반비 장부에 적었어요 · ${tm(x.updated_at)}` : '';
+    : s === '출고증 기다림' ? '출고증을 만들어 보내면 저절로 적어요' : s === '적을 차례' ? '노트북이 5분마다 확인해서 적어요. 송장번호가 아직 없으면 상차일 저녁 7시까지 기다려요' : s === '교체중' ? '노트북이 적는 중' : s === '이미 있음' ? '이미 적혀 있어서 그대로 뒀어요' : s === '사본만' ? '시험: 사본에만 적었어요' : s === '들어감' ? `운반비 장부에 적었어요 · ${tm(x.updated_at)}` : '';
   const big = bad || wait && (!x.cars || frPast(x)), form = GF.id === x.id;   // 차량 칸은 꼭 필요한 건에만 단추로
   const b = (x.view && ['들어감', '사본만'].includes(s) ? dayBtn(x, 'frview', '미리보기 · 엑셀') : '') + (pick ? cars.map(c => `<button class="bt sm bp" data-a="frpick" data-d="${esc(x.id)}" data-n="${esc(c.no)}">${esc(c.no)}</button>`).join('') : '')
-    + (big && !form ? dayBtn(x, 'frcar', cars.length ? pick ? '다른 차' : '차량 고치기' : '차량 적기') : '') + (['확인 필요', '실패', '사본만', '이미 있음'].includes(s) ? dayBtn(x, 'frr', '다시 해 보기') : '') + (!big && !form && !(wait && x.cars) ? dayBtn(x, 'frcar', '차량이 달라요', 'sm frq') : '');
+    + (big && !form ? dayBtn(x, 'frcar', cars.length ? pick ? '다른 차' : '차량 고치기' : '차량 적기') : '') + (['확인 필요', '실패', '사본만', '이미 있음'].includes(s) ? dayBtn(x, 'frr', '다시 해 보기') : '') + (!big && !form && s !== '출고증 기다림' && !(wait && x.cars) ? dayBtn(x, 'frcar', '차량이 달라요', 'sm frq') : '');
   return `<div class="dyi" data-frid="${esc(x.id)}"><div class="top"><b>${esc(frTitle(x))}</b><span class="chip ${['들어감', '이미 있음'].includes(s) ? 'ok' : bad ? 'am' : ''}" style="margin-left:auto">${esc(s === '들어감' ? '적음' : wait ? frWaitSt(x) : stWord(s))}</span></div>
   ${cars.length ? `<div class="lb">차량 ${cars.map(c => esc(c.no + (c.tons ? ` · ${frTons(c.tons)}` : ''))).join(', ')} (${mine ? '앱에서 적음' : '업무비서 배차'})</div>` : ''}${out.length && !mine ? `<div class="lb">${esc(out.join(', '))}은(는) 다른 건의 차로 보여 뺐어요</div>` : ''}<div class="${bad ? 'warn' : 'lb'}">${bad ? why : t + why}</div>${b ? `<div class="chips">${b}</div>` : ''}${form ? frForm(x) : ''}</div>`;
 }
@@ -2722,7 +2799,8 @@ document.addEventListener('click', async e => {
   const a = b.dataset.a, job = id => D.jobs.find(j => String(j.id) === String(id));
   if (a === 'tab') { go(b.dataset.v); return; }
   if (a === 'ingo') { INT = b.dataset.v; const bar = TAB === 'input'; go('input'); if (bar) { const e = document.querySelector(`#intabs [data-v=${INT}]`); if (e) e.focus({ preventScroll: true }); } return; }
-  if (a === 'chkgo') { FILTER = '전체'; go('pending', () => { PV.chk = b.dataset.v; }); return; }
+  if (a === 'chkgo') { FILTER = '전체'; go('pending', () => { if (PV_CHK[b.dataset.v]) PV.chk = b.dataset.v; }); return; }
+  if (/^tw/.test(a)) { await twClick(a, b); return; }
   if (a === 'pickfac') { const j = job(b.dataset.j); if (!j || j.factory === b.dataset.v) return; await act(() => API.saveJob(j, { factory: b.dataset.v })); if (!msg) toast(`${Ship.factoryLabel(b.dataset.v)}으로 정했어요.`); return; }
   if (a === 'dong') { const j = job(b.dataset.j); if (j) await openDong(j); else await lost(); return; }
   if (a === 'filter') { FILTER = b.dataset.v; PV.open = null; render(); return; }
@@ -2759,6 +2837,11 @@ document.addEventListener('click', async e => {
   if (a === 'lopen') { goLocal(b.dataset.u); shSay(b.dataset.k === 'slip' ? '엑셀을 여는 중이에요. 고친 것은 폴더에만 저장돼요. 카톡에는 고친 파일을 직접 보내 주세요.' : '엑셀을 여는 중이에요. 고치고 저장한 뒤 닫아 주세요. 열어 둔 동안은 새 건을 장부에 안 넣고 기다려요.'); return; }
   if (a === 'lvget') { await getPutFile(b); return; }
   if (a.startsWith('fx')) { await fixClick(a, b); return; }
+  if (['outask', 'outno', 'outoff'].includes(a)) {
+    const j = job(b.dataset.j); if (!j) { await lost(); return; }
+    if (a === 'outoff') { b.disabled = true; await outOff(j); return; }
+    OUT_ASK = a === 'outask' ? String(j.id) : ''; render(); return;
+  }
   if (['lput', 'lputx', 'lputm', 'lputo', 'lputa', 'lputy'].includes(a)) {
     const j = job(b.dataset.j); if (!j) { await lost(); return; }
     const x = putOf(j); b.disabled = true;
@@ -2902,12 +2985,12 @@ $('sh').addEventListener('change', () => { if (writing()) keepDraft(); });
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - lastAuto > BACK_MS) autoImport(); });
 })();
 function listenTasks() {
-  // 업무비서 승인 = tasks 에 새 줄(또는 갱신). 내 것만, 출고만 신호로 씀. 가져오기 자체는 서버 함수가 내 것만 처리.
+  // 업무비서 승인 = tasks 에 새 줄(또는 갱신). 내 것만, 출고·생산만 신호로 씀. 가져오기 자체는 서버 함수가 내 것만 처리.
   sb.channel('ledger-' + uid).on('postgres_changes', { event: '*', schema: 'public', table: 'tasks', filter: 'owner_id=eq.' + uid }, p => {
     if (p.eventType === 'DELETE') return;
     const r = p.new || {};
     if (r.owner_id && r.owner_id !== uid) return;
-    if (r.category && r.category !== '출고') return;
+    if (r.category && !['출고', '생산'].includes(r.category)) return;
     signal();
   }).subscribe(st => {
     const was = RT;
