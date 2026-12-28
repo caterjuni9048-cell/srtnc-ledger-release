@@ -61,7 +61,7 @@ function freshJobs(list) {
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.29.2';
+const APP_VERSION = '0.29.3';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -1163,10 +1163,10 @@ function render() {
   else if (TAB === 'history') h += renderHistory();
   else h += renderSettingsTab();
   const f = TAB === 'input' && document.activeElement && /^in_/.test(document.activeElement.id) ? document.activeElement : null, fs = f && f.tagName === 'INPUT' && f.type !== 'date' ? f.selectionStart : null;   // 입력 중 다시 그려도 커서 그대로
-  $('app').innerHTML = h; todoFold(); drawHead();
+  const drop = DY.open; $('app').innerHTML = h; DY.open = false; todoFold(); drawHead();
   document.querySelectorAll('#app .scr').forEach(e => { if (scr[e.dataset.scr]) e.scrollTop = scr[e.dataset.scr]; });
   JV = jobView(); if (JV !== was) { if (JV && PV) PV.y = y; try { window.scrollTo(0, JV || TAB !== 'pending' ? 0 : (PV && PV.y) || 0); } catch (e) {} }   // 건을 열면 맨 위로, 목록으로 돌아오면 누르기 전 자리로
-  if (f) { const e = $(f.id); if (e) { e.focus({ preventScroll: true }); if (fs != null) e.setSelectionRange(fs, fs); } }
+  if (f) { const e = $(f.id); if (e) { e.focus({ preventScroll: true }); if (fs != null) e.setSelectionRange(fs, fs); if (drop && f.id === 'in_dprod') dyDrop(true); } }
   if (TAB === 'pending') setTimeout(checkNames, 0);
   if (wkWaits().length && WK.next > Date.now() + 15e3) WK.next = 0;   // 방금 새로 걸었으면 바로 읽음
   wkDraw(); histSync();
@@ -1467,25 +1467,26 @@ function deCheck() {
   const it = DE && DE.items[DE.at], q = qtyOf(String(DE.qty).trim()); if (!it) return { why: '제품을 골라 주세요.' };
   if (!DE.day || DE.day > kstToday() || DE.day < addDay(kstToday(), -400)) return { why: '생산한 날은 오늘까지로 골라 주세요.' }; if (q == null || q * DAY_KG[it.u] > 500000) return { why: '수량은 0보다 큰 숫자로 적어 주세요.' };
   const x = DE.x, row = { day: DE.day, factory: it.f, product: it.p, qty: q, unit: it.u, memo: DE.memo.trim() };
-  return row.day === x.day && row.factory === x.factory && row.product === x.product && row.qty === Number(x.qty) && row.unit === x.unit && row.memo === (x.memo || '') ? { why: '바꾼 것이 없어요.' } : { row };
+  return row.day === x.day && row.factory === x.factory && row.product === x.product && row.qty === Number(x.qty) && row.unit === x.unit && row.memo === (x.memo || '') ? { why: '바꾼 것이 없어요.', same: true } : { row };
 }
-function openDayFix(x) { const items = deItems(x); let at = items.findIndex(i => i.f === x.factory && i.p === x.product && i.u === x.unit); if (at < 0) { items.unshift({ f: x.factory, p: x.product, u: x.unit }); at = 0; } DE = { id: x.id, x, items, at, day: x.day, qty: String(Number(x.qty)), memo: x.memo || '' }; }
-function dayFixForm() {
-  const r = deCheck();
-  return `<div class="fm" id="deform"><label for="de_day">생산한 날</label><input id="de_day" type="date" max="${kstToday()}" value="${esc(DE.day)}"><label for="de_item">제품</label><select id="de_item">${DE.items.map((i, k) => `<option value="${k}" ${k === DE.at ? 'selected' : ''}>${esc(facName(i.f))} · ${esc(i.p)}</option>`).join('')}</select>
-  <label for="de_qty">수량(<span id="de_unit">${esc(DE.items[DE.at].u)}</span>)</label><input id="de_qty" inputmode="decimal" autocomplete="off" class="mono" value="${esc(DE.qty)}"><label for="de_memo">비고</label><input id="de_memo" maxlength="100" value="${esc(DE.memo)}"></div>
-  <div class="lb" id="de_msg" role="status">${r.why || ''}</div><div class="btns"><button class="bt" data-a="dyfoff" data-d="${esc(DE.id)}">그만두기</button><button class="bt bp" id="de_ok" data-a="dyfok" data-d="${esc(DE.id)}" ${r.row ? '' : 'disabled'}>${DE.x.status === '들어감' ? '장부에도 고치기' : '고치기'}</button></div>`;
+const deWhy = r => r.same ? '' : r.why || '';   // 아직 안 바꿨으면 단추만 꺼 둠
+function openDayFix(x) { const items = deItems(x); let at = items.findIndex(i => i.f === x.factory && i.p === x.product && i.u === x.unit); if (at < 0) { items.unshift({ f: x.factory, p: x.product, u: x.unit }); at = 0; } DE = { id: x.id, x, items, at, day: x.day, qty: String(Number(x.qty)), memo: x.memo || '', full: false }; }
+function dayFixForm(row) {   // row = 적은 것에서 펼친 줄: 지우기까지 함께. 날짜·제품은 누를 때만
+  const r = deCheck(), id = esc(DE.id), full = DE.full;
+  return `<div id="deform">${full ? `<label for="de_day">생산한 날</label><input id="de_day" type="date" max="${kstToday()}" value="${esc(DE.day)}"><label for="de_item">제품</label><select id="de_item">${DE.items.map((i, k) => `<option value="${k}" ${k === DE.at ? 'selected' : ''}>${esc(facName(i.f))} · ${esc(i.p)}</option>`).join('')}</select>` : ''}
+  <div class="des"><label for="de_qty">수량(<span id="de_unit">${esc(DE.items[DE.at].u)}</span>)</label><input id="de_qty" inputmode="decimal" autocomplete="off" class="mono" value="${esc(DE.qty)}"></div><div class="dem"><label for="de_memo">비고</label><input id="de_memo" maxlength="100" autocomplete="off" value="${esc(DE.memo)}"></div></div>
+  <div class="lb" id="de_msg" role="status">${deWhy(r)}</div><div class="btns"><button class="bt bp" id="de_ok" data-a="dyfok" data-d="${id}" ${r.row ? '' : 'disabled'}>${DE.x.status === '들어감' ? '장부에도 고치기' : '고치기'}</button>${row ? DY.off === DE.id ? dayBtn(DE.x, 'dyx', '정말 지우기', 'br') : dayBtn(DE.x, 'dyask', '지우기', '') : `<button class="bt" data-a="dyfoff" data-d="${id}">그만두기</button>`}${full ? '' : `<button class="bt frq" data-a="dyfull" data-d="${id}">날짜·제품 바꾸기</button>`}</div>`;
 }
 function setDayFix(t) {
   if (!DE || !/^de_/.test(t.id || '')) return false;
   if (t.id === 'de_day') DE.day = t.value; else if (t.id === 'de_qty') DE.qty = t.value; else if (t.id === 'de_memo') DE.memo = t.value; else DE.at = +t.value;
-  const r = deCheck(); $('de_unit').textContent = DE.items[DE.at].u; $('de_msg').textContent = r.why || ''; $('de_ok').disabled = !r.row; return true;
+  const r = deCheck(); $('de_unit').textContent = DE.items[DE.at].u; $('de_msg').textContent = deWhy(r); $('de_ok').disabled = !r.row; return true;
 }
 // ---- 생산일보(설계 38): 오늘 생산 적기 + 노트북이 적는 출고·생산 줄의 상태 ----
-const DY0 = () => ({ date: '', book: '', all: false, fac: '', q: {}, m: {}, ids: {}, more: false, off: null });
-let DY = DY0();
-const dyIn2 = x => !!x.book && !!book2() && x.book === book2().name, dyMode = x => (dyIn2(x) ? D.dayMode2 : D.dayMode) || '끔', dyKey = p => DY.book + '|' + p;   // 적던 수량은 묶음마다 따로
-const dayMode = () => [D.dayMode, D.dayMode2].find(m => m && m !== '끔') || '끔', dayItems = (f, b = DY.book) => (((b ? (book2() || {}).items : putCfg().day_items) || {})[f] || []);   // day_items: {공장: [[제품, 단위], …]} 생산일보에 시트가 있는 것만(서버 설정)
+const DY0 = () => ({ date: '', oth: false, book: '', fac: '', text: '', pick: '', qty: '', open: false, hi: -1, ids: {}, more: false, ship: false, row: null, off: null, said: null, busy: false });
+let DAY_WAIT = 20e3, DY = DY0();   // 생산 입력 한 줄(설계 54): text = 제품 칸 글자, pick = 고른 제품, row = 펼친 줄, said = 방금 적은 줄
+const dyIn2 = x => !!x.book && !!book2() && x.book === book2().name, dyMode = x => (dyIn2(x) ? D.dayMode2 : D.dayMode) || '끔';
+const dayMode = () => [D.dayMode, D.dayMode2].find(m => m && m !== '끔') || '끔', dayItems = (f, b = DY.book) => (((b ? (book2() || {}).items : putCfg().day_items) || {})[f] || []);   // day_items: {공장: [[제품, 단위, '더'?], …]} 생산일보에 시트가 있는 것만(서버 설정). '더' = 찾을 때 뒤로
 const newId = () => window.crypto && crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace(/x/g, () => (Math.random() * 16 | 0).toString(16));
 const DAY_KG = { 톤: 1000, 말: 20, 세트: 20, 포: 20 }, DAY_ST = ['확인 필요', '실패', '생산 대기', '교체중', '처리중', '대기'];
 const kgText = kg => kg >= 1000 ? `${kg / 1000}톤` : `${kg}kg`;
@@ -1494,51 +1495,106 @@ const dayStuck = () => D.daysBad ? [] : D.days.filter(x => ['확인 필요', '�
 const dayLate = x => x.wait_since && Date.now() - Date.parse(x.wait_since) > 2 * 864e5;
 const dayBusy = () => !D.daysBad && D.days.some(x => dyMode(x) !== '끔' && (['처리중', '교체중'].includes(x.status) || (x.status === '대기' && dayReady(x))));
 const dayReady = x => x.kind === '생산' || !x.ready_at || Date.parse(x.ready_at) <= wkNow();
-function dayRows() {   // 적은 칸 → 넣을 줄. 같은 내용을 다시 보내면 같은 번호(두 번 안 들어감), 고치면 새 번호
-  const day = DY.date || kstToday(), bad = [], rows = [];
-  for (const [p, u] of dayItems(DY.fac)) {
-    const t = String(DY.q[dyKey(p)] || '').trim(); if (!t) continue; const n = qtyOf(t); if (n == null || n * DAY_KG[u] > 500000) { bad.push(p); continue; }
-    const row = { day, factory: DY.fac, product: p, qty: n, unit: u, memo: String(DY.m[dyKey(p)] || '').trim(), ...(DY.book ? { book: DY.book } : {}) }, k = JSON.stringify(row); rows.push({ id: DY.ids[k] = DY.ids[k] || newId(), ...row });
-  }
-  return { rows, bad, late: day > kstToday() || day < addDay(kstToday(), -60) };
+// 제품 찾기: 앞글자, 첫소리(ㄹㅇ), 조합 중인 글자(렝), 한/영을 안 바꾼 것(fp = 레). 한글을 두벌식 글쇠로 바꿔 견줌
+const K_CHO = 'r R s e E f a q Q t T d w W c z x v g'.split(' '), K_JUNG = 'k o i O j p u P h hk ho hl y n nj np nl b m ml l'.split(' '), K_JONG = ' r R rt s sw sg e f fr fa fq ft fx fv fg a q qt t T d w c z x v g'.split(' ');
+const K_JA = Object.fromEntries([...'ㄱㄲㄳㄴㄵㄶㄷㄸㄹㄺㄻㄼㄽㄾㄿㅀㅁㅂㅃㅄㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ'].map((c, i) => [c, 'r R rt s sw sg e E f fr fa fq ft fx fv fg a q Q qt t T d w W c z x v g'.split(' ')[i]]).concat(K_JUNG.map((k, i) => [String.fromCharCode(0x314F + i), k])));
+const hanAt = c => { const n = c.charCodeAt(0) - 0xAC00; return n >= 0 && n < 11172 ? n : -1; };
+const hanKeys = (t, cho) => [...t].map(c => { const n = hanAt(c); return n < 0 ? K_JA[c] || c : K_CHO[n / 588 | 0] + (cho ? '' : K_JUNG[(n % 588) / 28 | 0] + K_JONG[n % 28]); }).join('').toLowerCase();
+function nameRank(p, text) {   // 0 이름 첫머리, 1 낱말 첫머리, 2·3 글쇠로 견준 것, 4 가운데 글자, 9 아님
+  const q = text.replace(/\s/g, '').toLowerCase(), k = hanKeys(q), cho = /^[ㄱ-ㅎ]+$/.test(q), at = [0]; let best = 9; if (!q) return 0;
+  [...p].forEach((c, i) => { if (' (#-'.includes(c)) at.push(i + 1); });
+  at.forEach((i, n) => { const t = p.slice(i).replace(/\s/g, ''); best = Math.min(best, (t.toLowerCase().startsWith(q) ? 0 : hanKeys(t).startsWith(k) || (cho && hanKeys(t, true).startsWith(k)) ? 2 : 9) + (n ? 1 : 0)); });
+  return best > 3 ? ((q.length > 1 || hanAt(q) >= 0) && p.replace(/\s/g, '').toLowerCase().includes(q) ? 4 : 9) : best;
 }
-function dayLineHtml() {
-  const r = dayRows(), big = r.rows.filter(x => x.qty * DAY_KG[x.unit] > 100000);
-  if (r.late) return '<div class="warn">생산한 날은 오늘까지, 60일 안에서 골라 주세요.</div>';
-  if (r.bad.length) return `<div class="warn">${r.bad.map(esc).join(', ')}: 수량은 0보다 큰 숫자로 적어 주세요.</div>`;
-  if (!r.rows.length) return '<div class="lb">만든 제품에만 수량을 적어 주세요.</div>';
-  const same = r.rows.filter(x => D.days.some(y => y.kind === '생산' && y.day === x.day && dyIn2(y) === !!DY.book && y.factory === x.factory && y.product === x.product));
-  return `<div class="good" id="dysum">${Ship.md(DY.date || kstToday())} ${esc(facName(DY.fac))}<br>${r.rows.map(x => `<b>${esc(x.product)} <span class="mono">${x.qty.toLocaleString('ko-KR')}</span>${x.unit}</b>`).join(' · ')}</div>${big.length ? '<div class="warn">100톤이 넘는 줄이 있어요. 수량이 맞는지 봐 주세요.</div>' : ''}${same.length ? `<div class="warn">${same.map(x => esc(x.product)).join(', ')}: 이날 이미 적은 줄이 아래에 있어요. 더 만든 것이면 그대로 적으세요.</div>` : ''}`;
+function dyAll() {   // 켜진 장부·공장의 제품 모두. 자주 만드는 것(최근 기록의 생산일 수)부터
+  const made = new Map(); D.days.forEach(y => { if (y.kind !== '생산' || y.status === '취소') return; const k = dyIn2(y) + y.factory + y.product; made.set(k, (made.get(k) || new Set()).add(y.day)); });
+  return dayBooks().flatMap(([b]) => dayFacs(b).flatMap(f => dayItems(f, b).map(([p, u, more], i) => ({ b, f, p, u, i, more: more ? 1 : 0, n: (made.get(!!b + f + p) || { size: 0 }).size })))).sort((x, y) => y.n - x.n || x.more - y.more || x.i - y.i);
+}
+function dyFind(text = DY.text) {   // 고른 곳 것만. 거기 없으면 다른 곳 것(away)
+  let l = dyAll().map(x => ({ ...x, r: nameRank(x.p, text) })).filter(x => x.r < 9).sort((x, y) => x.r - y.r);   // 같은 등급은 자주 만드는 순 그대로
+  if (/[a-z0-9]/i.test(text) && l.some(x => x.r < 2)) l = l.filter(x => x.r < 2 || x.r === 4);   // 영문이 그대로 맞으면 한/영 안 바꾼 것으로는 안 봄
+  const here = l.filter(x => x.b === DY.book && x.f === DY.fac); return here.length || !text.trim() ? { l: here } : { l, away: l.length > 0 };
+}
+function dayRow1() {   // 적은 칸 → 넣을 줄. 같은 내용을 다시 보내면 같은 번호(두 번 안 들어감)
+  const day = DY.date || kstToday(), t = DY.qty.trim(), n = t ? qtyOf(t) : null, it = DY.pick && dayItems(DY.fac).find(x => x[0] === DY.pick);
+  if (day > kstToday() || day < addDay(kstToday(), -60)) return { why: '생산한 날은 오늘까지, 60일 안에서 골라 주세요.' };
+  if (t && n == null) return { why: '수량은 0보다 큰 숫자로 적어 주세요.', bad: true };
+  if (!it) return { why: t ? '제품을 목록에서 골라 주세요.' : '' }; if (!t) return { why: '' };
+  if (n * DAY_KG[it[1]] > 500000) return { why: '수량이 너무 커요. 다시 봐 주세요.', bad: true };
+  const row = { day, factory: DY.fac, product: it[0], qty: n, unit: it[1], memo: '', ...(DY.book ? { book: DY.book } : {}) }, k = JSON.stringify(row);
+  return { row: { id: DY.ids[k] = DY.ids[k] || newId(), ...row }, k };
+}
+function dayLineHtml() {   // 한 줄 아래의 안내. 없으면 ''
+  const { row: x, why } = dayRow1(); if (!x) return why ? `<div class="warn">${why}</div>` : '';
+  const same = D.days.filter(y => y.kind === '생산' && y.status !== '취소' && y.day === x.day && dyIn2(y) === !!DY.book && y.factory === x.factory && y.product === x.product);
+  return `${x.qty * DAY_KG[x.unit] > 100000 ? '<div class="warn">100톤이 넘어요. 수량이 맞는지 봐 주세요.</div>' : ''}${same.length ? `<div class="warn">이날 ${esc(x.product)} ${same.map(y => Number(y.qty).toLocaleString('ko-KR') + esc(y.unit)).join(', ')}을 이미 적었어요. 더 만든 것이면 그대로 적으세요.</div>` : ''}`;
 }
 const dayBooks = () => [['', (putCfg().companies || [])[0] || '기본', D.dayMode], [book2() ? book2().name : '', book2() ? book2().name : '', D.dayMode2]].filter(([b, n, m], i) => m && m !== '끔' && (!i || b) && dayFacs(b).length);
 const dayFacs = b => Object.keys(Ship.CFG.FACTORY || {}).filter(f => dayItems(f, b).length);
+const bookShort = n => n.replace(/(이앤씨|건설|건업)$/, '') || n;
+const dyPlace = (b, f) => { const x = dayBooks(), n = (x.find(y => y[0] === b) || [])[1]; return x.length > 1 && n ? `${bookShort(n)} · ${facName(f)}` : facName(f); };
+const dyDay = () => DY.oth ? 'other' : !DY.date || DY.date === kstToday() ? 'today' : DY.date === addDay(kstToday(), -1) ? 'yest' : 'other';   // 오늘 = 빈 값(자정이 지나면 새 오늘)
+function dySane() {   // 고른 장부·공장이 설정에 없으면 첫째로
+  const books = dayBooks(); if (books.length && !books.some(x => x[0] === DY.book)) DY.book = books[0][0];
+  const facs = dayFacs(DY.book); if (facs.length && !facs.includes(DY.fac)) DY.fac = facs[0]; if (DY.pick && !dayItems(DY.fac).some(x => x[0] === DY.pick)) { DY.pick = ''; DY.text = ''; } return books;
+}
 function dayForm() {
   if (dayMode() === '끔') return '<div class="lb" id="dyoff">생산일보 자동 입력이 아직 꺼져 있어요.</div>';
-  const books = dayBooks(); if (!books.length) return '<div class="lb">설정에 생산 제품 목록이 아직 없어요.</div>';
-  if (!books.some(x => x[0] === DY.book)) DY.book = books[0][0];
-  const facs = dayFacs(DY.book); if (!facs.includes(DY.fac)) DY.fac = facs[0];
-  const all = dayItems(DY.fac), val = p => String(DY.q[dyKey(p)] || ''), show = all.filter(x => DY.all || !x[2] || val(x[0]).trim()), more = all.filter(x => x[2]).length, test = books.find(x => x[0] === DY.book)[2] === '시험';
-  const row = ([p, u], i) => `<div class="dyr"><label for="in_dq${i}">${esc(p)}</label><input id="in_dq${i}" data-dq="${esc(p)}" inputmode="decimal" autocomplete="off" class="mono" value="${esc(val(p))}"><span class="lb">${u}</span><input id="in_dm${i}" data-dm="${esc(p)}" class="dym" maxlength="100" placeholder="비고(없으면 비워 두세요)" aria-label="${esc(p)} 비고" value="${esc(DY.m[dyKey(p)] || '')}" ${val(p).trim() ? '' : 'hidden'}></div>`;
-  return `${test ? '<div class="lb">시험 모드: 사본에만 적고 원본 생산일보는 그대로 둬요.</div>' : ''}
-  ${books.length > 1 ? `<div class="chips" role="group" aria-label="장부" id="dybooks">${books.map(([b, n]) => `<button class="fc ${DY.book === b ? 'on' : ''}" data-a="dybook" data-v="${esc(b)}" aria-pressed="${DY.book === b}">${esc(n)}</button>`).join('')}</div>` : ''}
-  <div class="fm"><label for="in_ddate">생산한 날</label><input id="in_ddate" type="date" max="${kstToday()}" value="${esc(DY.date || kstToday())}"></div>
-  <div class="chips" role="group" aria-label="공장">${facs.map(f => `<button class="fc ${DY.fac === f ? 'on' : ''}" data-a="dyfac" data-v="${esc(f)}" aria-pressed="${DY.fac === f}">${esc(facName(f))}</button>`).join('')}</div>
-  <div id="dyrows">${show.map(row).join('')}</div>${more ? `<button class="bt sm" data-a="dyall" aria-expanded="${DY.all}">${DY.all ? '올해 안 만든 제품 접기' : `올해 안 만든 제품 ${more}개 더 보기`}</button>` : ''}<div id="dyline" role="status">${dayLineHtml()}</div>
-  <button class="bt bp" id="dysave" data-a="dysave" ${dayCan() ? '' : 'disabled'}>생산일보에 적기</button>`;
+  const books = dySane(); if (!books.length) return '<div class="lb">설정에 생산 제품 목록이 아직 없어요.</div>';
+  const facs = dayFacs(DY.book), r = dayRow1(), dn = dyDay(), today = kstToday(), yest = addDay(today, -1);
+  const seg = (a, id, name, l, cur) => l.length < 2 ? '' : `<div class="dys" id="${id}" role="group" aria-label="${name}">${l.map(([v, t]) => `<button data-a="${a}" data-v="${esc(v)}" class="${v === cur ? 'on' : ''}" aria-pressed="${v === cur}">${esc(t)}</button>`).join('')}</div>`;
+  return `<div id="dyform" data-day="${today}" ${DY.busy ? 'inert' : ''}><div class="dyt">${seg('dybook', 'dybooks', '회사', books.map(x => [x[0], bookShort(x[1])]), DY.book)}${seg('dyfac', 'dyfacs', '공장', facs.map(f => [f, facName(f)]), DY.fac)}<select id="in_dday" aria-label="생산한 날" class="${dn === 'today' ? '' : 'am'}">${[['today', `오늘 ${Ship.md(today)}`], ['yest', `어제 ${Ship.md(yest)}`], ['other', '다른 날']].map(([v, t]) => `<option value="${v}" ${v === dn ? 'selected' : ''}>${t}</option>`).join('')}</select>${dn === 'other' ? `<input id="in_ddate" type="date" aria-label="생산한 날 고르기" max="${today}" value="${esc(DY.date || today)}">` : ''}</div>
+  <div class="dyl"><div class="dyp"><input id="in_dprod" class="${DY.pick ? 'on' : ''}" role="combobox" aria-label="제품" aria-autocomplete="list" aria-controls="dydrop" aria-expanded="false" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="next" placeholder="제품 앞글자 (레, v)" value="${esc(DY.text)}"><span class="ar" aria-hidden="true">▾</span><div id="dydrop" role="listbox" aria-label="제품 고르기" hidden></div></div>
+  <div class="dyq"><input id="in_dqty" aria-label="수량" inputmode="decimal" enterkeyhint="done" autocomplete="off" placeholder="수량" value="${esc(DY.qty)}"><span id="dyunit">${esc(dyUnit())}</span></div><button class="bt bp" id="dysave" data-a="dysave" ${dayCan() ? '' : 'disabled'}>${DY.busy ? '적는 중' : '적기'}</button></div>
+  <div id="dyline" role="status">${dayLineHtml()}</div></div>`;
 }
-const dayCan = () => { const r = dayRows(); return !!r.rows.length && !r.bad.length && !r.late; };
-function setDay(e) {   // 적는 대로 기억하고 아래 줄·버튼만 바꿈
-  const t = e.target; if (!t || !t.dataset || setDayFix(t)) return;
-  if (t.id === 'in_ddate') DY.date = t.value; else if (t.dataset.dq) { DY.q[dyKey(t.dataset.dq)] = t.value; const m = t.parentNode.querySelector('.dym'); if (m) m.hidden = !t.value.trim(); } else if (t.dataset.dm) DY.m[dyKey(t.dataset.dm)] = t.value; else return;
-  $('dyline').innerHTML = dayLineHtml(); $('dysave').disabled = !dayCan();
+const dyUnit = () => ((DY.pick && dayItems(DY.fac).find(x => x[0] === DY.pick)) || [])[1] || '톤';
+const dayCan = () => !!dayRow1().row;
+function dyPaint() {   // 적는 대로 아래 안내와 단추만 바꿈
+  const r = dayRow1(); $('dyline').innerHTML = dayLineHtml(); $('dysave').disabled = !dayCan(); $('dyunit').textContent = dyUnit(); $('in_dqty').classList.toggle('bad', !!r.bad); $('in_dprod').classList.toggle('on', !!DY.pick);
 }
+function dyDrop(open) {   // 제품 목록 펼치기·접기
+  const e = $('dydrop'), box = $('in_dprod'); if (!e || !box) return; DY.open = open; const f = open ? dyFind() : { l: [] };
+  e.hidden = !open; box.setAttribute('aria-expanded', String(!!open)); box.removeAttribute('aria-activedescendant'); if (!open) { e.innerHTML = ''; return; }
+  DY.hi = Math.min(DY.hi, f.l.length - 1); if (DY.hi >= 0) box.setAttribute('aria-activedescendant', 'dyo' + DY.hi);
+  e.innerHTML = (!f.l.length ? '<div class="dyn0" role="presentation">맞는 제품이 없어요</div>' : f.away ? '<div class="dyn0" role="presentation">고른 공장에는 없어요. 다른 곳에 있는 제품이에요.</div>' : '') + f.l.map((x, i) => `<div class="dyo ${i === DY.hi ? 'on' : ''}" id="dyo${i}" role="option" aria-selected="${i === DY.hi}" data-a="dypick" data-b="${esc(x.b)}" data-f="${esc(x.f)}" data-v="${esc(x.p)}"><b>${esc(x.p)}</b>${f.away ? `<span>${esc(dyPlace(x.b, x.f))}</span>` : ''}</div>`).join('');
+  const o = $('dyo' + DY.hi); if (o) { if (o.offsetTop < e.scrollTop) e.scrollTop = o.offsetTop; else if (o.offsetTop + o.offsetHeight > e.scrollTop + e.clientHeight) e.scrollTop = o.offsetTop + o.offsetHeight - e.clientHeight; }
+}
+const dyStart = () => { const f = DY.text.trim() ? dyFind() : null; return f && f.l.length && !f.away ? 0 : -1; };   // 미리 골라 둘 줄. 다른 곳 제품은 직접 골라야 함(공장이 말없이 안 바뀌게)
+function dyPick(b, f, p) { Object.assign(DY, { book: b, fac: f, pick: p, text: p, open: false, hi: -1, said: null }); render(); const q = $('in_dqty'); if (q) { q.focus(); q.select(); } }
+function setDay(e) {   // 적는 대로 기억
+  const t = e.target; if (!t || setDayFix(t)) return;
+  if (t.id === 'in_dday') { DY.oth = t.value === 'other'; if (!DY.oth) DY.date = t.value === 'yest' ? addDay(kstToday(), -1) : ''; render(); if (DY.oth && $('in_ddate')) $('in_ddate').focus(); return; }
+  if (t.id === 'in_ddate') DY.date = t.value; else if (t.id === 'in_dqty') DY.qty = t.value; else if (t.id === 'in_dprod') { DY.text = t.value; DY.pick = ''; DY.hi = dyStart(); dyDrop(true); } else return;
+  dyPaint();
+}
+let DY_IME = 0;   // 한글 조합 중에 누른 엔터. 브라우저가 조합 뒤에 엔터를 한 번 더 주면 그것을, 안 주면 잠깐 뒤에 한 번 처리
+function dyEnter() {
+  const x = DY.open && DY.hi >= 0 ? dyFind().l[DY.hi] : null; if (x) dyPick(x.b, x.f, x.p); else if (DY.pick) { const q = $('in_dqty'); q.focus(); q.select(); }
+}
+document.addEventListener('keydown', e => {
+  const t = e.target, id = t && t.id; if (id !== 'in_dprod' && id !== 'in_dqty') return; const ime = e.isComposing || e.keyCode === 229;
+  if (e.key === 'Enter') {
+    if (id === 'in_dqty') { if (ime) return; e.preventDefault(); if (!e.repeat && !DY.busy) $('dysave').click(); return; }
+    clearTimeout(DY_IME); if (ime) { DY_IME = setTimeout(() => { if (document.activeElement === $('in_dprod')) dyEnter(); }, 80); return; }
+    e.preventDefault(); if (!e.repeat) dyEnter(); return;
+  }
+  if (id !== 'in_dprod' || ime) return;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); const n = dyFind().l.length; DY.hi = !DY.open ? 0 : Math.max(0, Math.min(n - 1, DY.hi + (e.key === 'ArrowDown' ? 1 : -1))); dyDrop(true); }
+  else if (e.key === 'Escape' && DY.open) dyDrop(false);
+});
+document.addEventListener('mousedown', e => { if (e.target.closest && e.target.closest('#dydrop')) e.preventDefault(); });   // 목록을 눌러도 제품 칸이 안 닫히게
+document.addEventListener('focusout', e => { if (e.target && e.target.id === 'in_dprod' && DY.open && document.contains(e.target)) dyDrop(false); });
+document.addEventListener('click', e => { if (!e.target || e.target.id !== 'in_dprod' || DY.busy) return; if (DY.pick) { DY.pick = ''; DY.text = ''; e.target.value = ''; dyPaint(); } DY.hi = dyStart(); dyDrop(true); });   // 고른 뒤 다시 누르면 새로 고름
 const dayTitle = x => x.kind === '생산' ? `${Ship.md(x.day)} 생산 · ${facName(x.factory)} ${x.product} ${Number(x.qty).toLocaleString('ko-KR')}${x.unit}` : `${Ship.md(x.day)} 출고 · ${x.no || '번호 없음'} · ${(x.items || []).map(i => `${i.product} ${Number(i.qty)}${i.unit}`).join(', ')}`;
 const dayBtn = (x, a, t, c = 'sm') => `<button class="bt ${c}" data-a="${a}" data-d="${esc(x.id)}">${t}</button>`;
+const dyRun = x => ['처리중', '교체중'].includes(x.status);
+const dayWhen = x => wkDay(x.id) || (dyRun(x) ? '노트북이 적는 중' : dyMode(x) === '끔' ? '꺼져 있어서 기다려요' : dayReady(x) ? '노트북이 5분마다 확인해서 적어요' : `상차일(${Ship.md(new Date(Date.parse(x.ready_at) + 9 * 3600e3).toISOString().slice(0, 10))}) 저녁 6시가 지나면 적어요`);
 function dayWhat(x) {   // [글, 색, 버튼]
   const s = x.status, r = x.result || {}, why = (x.reasons || []).map(t => `<div>${esc(t)}</div>`).join(''), made = x.kind === '생산', edit = made && !D.fixBad && !['처리중', '교체중'].includes(s) ? dayBtn(x, 'dyfix', '고치기') : '', off = edit + (DY.off === x.id ? dayBtn(x, 'dyx', made ? '정말 지우기' : '정말 빼기', 'sm br') : dayBtn(x, 'dyask', made ? '지우기' : '빼기'));
-  if (DE && DE.id === x.id) return [dayFixForm(), '', ''];
-  if (s === '대기') { const w = dyMode(x) === '끔' ? '꺼져 있어서 기다려요' : dayReady(x) ? '노트북이 5분마다 확인해서 적어요' : `상차일(${Ship.md(new Date(Date.parse(x.ready_at) + 9 * 3600e3).toISOString().slice(0, 10))}) 저녁 6시가 지나면 적어요`; return [`<div class="wk" data-wkd="${esc(x.id)}">${wkDay(x.id) || w}</div>${why}`, '', off]; }
-  if (s === '처리중' || s === '교체중') return [`<div class="wk" data-wkd="${esc(x.id)}">${wkDay(x.id) || (x.cancel_requested ? '빼는 중' : '노트북이 적는 중')}</div>`, '', s === '처리중' && !x.cancel_requested ? off : ''];
+  if (DE && DE.id === x.id && !dyEasy(x)) return [dayFixForm(), '', ''];
+  if (s === '대기') return [(dayReady(x) ? '' : `<div>${dayWhen(x)}</div>`) + why, '', off];   // 시작 시간은 목록 맨 위에 한 번만(설계 54)
+  if (dyRun(x)) return [x.cancel_requested ? '빼는 중' : '', '', s === '처리중' && !x.cancel_requested ? off : ''];
   if (s === '생산 대기') { const sh = dyIn2(x) ? [] : Object.entries(r.short || {}); return [(sh.length ? sh.map(([k, v]) => `<div>${esc(k)}: 재고가 <b>${kgText(v)}</b> 모자라요</div>`).join('') : why) + '<div>생산을 적으면 저절로 이어서 적어요.</div>' + (dayLate(x) ? '<div>이틀 넘게 기다리고 있어요.</div>' : ''), dayLate(x) ? 'warn' : '', off]; }
   if (s === '확인 필요' && asks(x)) return [why + '<div>골라 주면 이어서 적어요. 생산일보는 그대로예요.</div>' + askHtml(x.id, r, `data-d="${esc(x.id)}"`), 'warn', off];
   if (s === '확인 필요' && (x.look || []).length) return ['<div>비슷한 줄이 이미 있어서 멈췄어요.</div>' + x.look.map(t => `<div>· ${esc(t)}</div>`).join(''), 'warn', dayBtn(x, 'dym', '그 줄이 맞아요') + dayBtn(x, 'dyo', '다른 건이에요, 적기') + off];
@@ -1554,23 +1610,43 @@ function dayFixHtml(x) {   // 장부에 들어간 생산 줄을 고치는 중이
   const f = x.kind === '생산' && x.status === '들어감' && fixRow(x.id); if (!f) return ''; const r = f.new_row;
   return `<div class="fxday">${f.status !== '들어감' && r ? `<div class="lb">고칠 내용: <b>${esc(dayTitle({ ...r, kind: '생산' }))}</b>${r.memo ? ` · ${esc(r.memo)}` : ''}</div>` : ''}${fixState(f, `data-d="${esc(x.id)}"`)}</div>`;
 }
-function dayRow(x) {
-  const [t, c, b] = dayWhat(x), ok = ['들어감', '이미 있음'].includes(x.status), am = ['확인 필요', '실패', '생산 대기'].includes(x.status);
-  return `<div class="dyi" data-day="${esc(x.id)}"><div class="top"><b>${esc(dayTitle(x))}</b><span class="chip ${ok ? 'ok' : am ? 'am' : ''}" style="margin-left:auto">${esc(x.status === '들어감' ? '적음' : stWord(x.status))}</span></div>${x.memo ? `<div class="lb">비고: ${esc(x.memo)}</div>` : ''}<div class="${c || 'lb'}">${t}</div>${b ? `<div class="chips">${b}</div>` : ''}${dayFixHtml(x)}</div>`;
+const fxAsk = x => fixDays().some(f => f.day_id === x.id), fxNow = x => { const f = x.kind === '생산' && x.status === '들어감' && fixOn() && fixRow(x.id); return !!f && FX_WAIT.concat('생산 대기', '확인 필요', '실패').includes(f.status); };   // 들어간 줄을 고치는 중이거나 고치다 멈춤
+const dyNeed = x => ['확인 필요', '실패'].includes(x.status) || fxAsk(x), dyPin = x => dyNeed(x) || x.status === '생산 대기' || fxNow(x);   // 접으면 안 되는 줄
+const dyEasy = x => x.kind === '생산' && !D.fixBad && !x.cancel_requested && !dyPin(x) && (['대기', '사본만'].includes(x.status) || (x.status === '들어감' && fixOn()));   // 펼치면 바로 고치는 줄
+const dyQty = x => `${Number(x.qty).toLocaleString('ko-KR')}${x.unit}`, dyGoods = x => (x.items || []).map(i => `${i.product} ${Number(i.qty)}${i.unit}`).join(', '), dyIs = (x, d) => String(x.day).slice(0, 10) === d;
+const dyOpen = x => DY.row === x.id;
+function dayRow(x, day) {   // 한 줄. 누르면 고치는 칸이나 상태
+  const made = x.kind === '생산', s = x.status, open = dyOpen(x), tag = x.cancel_requested ? '빼는 중' : s === '대기' ? (dayReady(x) ? '' : '상차 뒤') : stWord(s), test = dyMode(x) === '시험' && s === '대기';
+  const where = [day || !dyIs(x, kstToday()) ? Ship.md(x.day) : '', made ? dyPlace(dyIn2(x) ? x.book : '', x.factory) : `출고 · ${x.no || '번호 없음'}`, x.memo].filter(Boolean).join(' · ');
+  const head = `<button class="dyh" data-a="dyopen" data-d="${esc(x.id)}" aria-expanded="${open}"><span class="dyw"><b>${esc(made ? x.product : dyGoods(x))}</b><span class="lb">${esc(where)}</span></span>${tag || test ? `<span class="chip ${s === '들어감' ? 'ok' : ''}">${esc(tag || '시험')}</span>` : ''}${made ? `<b class="dyn">${esc(dyQty(x))}</b>` : ''}</button>`;
+  if (!open) return `<div class="dyr2 ${DY.said === x.id ? 'nw' : ''}" data-day="${esc(x.id)}">${head}</div>`;
+  const easy = dyEasy(x) && DE && DE.id === x.id, w = dayWhat(x), t = w[0], b = easy ? (x.result || {}).view ? dayBtn(x, 'dyview', '미리보기 · 엑셀') : '' : w[2];
+  return `<div class="dyr2 on" data-day="${esc(x.id)}">${head}<div class="dyb">${t ? `<div class="${w[1] || 'lb'}">${t}</div>` : ''}${b ? `<div class="chips">${b}</div>` : ''}${easy ? dayFixForm(true) : ''}${dayFixHtml(x)}</div></div>`;
+}
+function dayAsk1(x) {   // 확인할 줄: 늘 펼쳐 둠
+  const made = x.kind === '생산', [t, c, b] = dayWhat(x), f = fxNow(x) && !dyNeed(x);
+  return `<div class="dyk ${dyNeed(x) ? 'am' : ''}" data-day="${esc(x.id)}"><div class="top"><b>${esc(made ? `${x.product} ${dyQty(x)}` : dyGoods(x))}</b><span class="chip ${f ? '' : 'am'}">${esc(fxAsk(x) ? '확인 필요' : f ? '고치는 중' : stWord(x.status))}</span></div><div class="lb">${esc([Ship.md(x.day), made ? `생산 · ${dyPlace(dyIn2(x) ? x.book : '', x.factory)}` : `출고 · ${x.no || '번호 없음'}`, x.memo].filter(Boolean).join(' · '))}</div>${t ? `<div class="${c === 'warn' ? 'dykw' : c || 'lb'}">${t}</div>` : ''}${b ? `<div class="chips">${b}</div>` : ''}${dayFixHtml(x)}</div>`;
 }
 function dayList() {
-  const live = D.days.filter(x => DAY_ST.includes(x.status)).sort((a, b) => DAY_ST.indexOf(a.status) - DAY_ST.indexOf(b.status) || a.day.localeCompare(b.day)), done = D.days.filter(x => !DAY_ST.includes(x.status)).sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)));
-  const n = dayShort().length;
-  return `${n ? `<div class="warn" id="dyshort">생산이 안 적혀서 기다리는 출고 ${n}건</div>` : ''}${live.map(dayRow).join('') || '<div class="lb">기다리는 줄이 없어요.</div>'}
-  ${done.length ? `<button class="bt sm" data-a="dymore" aria-expanded="${DY.more}">끝난 것 ${done.length}개 ${DY.more ? '접기' : '보기'}</button>${DY.more ? done.map(dayRow).join('') : ''}` : ''}`;
+  const at = x => dyNeed(x) ? (x.status === '실패' ? 1 : 0) : 2, late = (a, b) => b.day.localeCompare(a.day) || String(b.updated_at).localeCompare(String(a.updated_at)), today = kstToday(), upd = x => x.updated_at && new Date(Date.parse(x.updated_at) + 9 * 3600e3).toISOString().slice(0, 10) === today;
+  const need = D.days.filter(dyPin).sort((a, b) => at(a) - at(b) || a.day.localeCompare(b.day)), rest = D.days.filter(x => !dyPin(x)), live = x => DAY_ST.includes(x.status);
+  const now = rest.filter(x => x.kind === '생산' && x.status !== '취소' && (live(x) || dyIs(x, today) || upd(x))).map((x, i) => [x, i]).sort(([a, i], [b, j]) => (b.id === DY.said) - (a.id === DY.said) || live(b) - live(a) || b.day.localeCompare(a.day) || j - i).map(x => x[0]);   // 방금 적은 것부터
+  const ships = rest.filter(x => x.kind !== '생산' && live(x)).sort((a, b) => a.day.localeCompare(b.day)), old = rest.filter(x => !now.includes(x) && !ships.includes(x)).sort(late), ready = rest.filter(x => x.status === '대기' && dayReady(x));
+  const when = [rest.find(dyRun), ready.find(x => dyMode(x) !== '끔'), ready.find(x => dyMode(x) === '끔')].filter(Boolean);   // 시작·진행 시간은 한 번씩만
+  const fold = (a, on, t, l) => l.length ? `<button class="dyf" data-a="${a}" aria-expanded="${on}">${t} <span aria-hidden="true">${on ? '▴' : '▾'}</span></button>${on ? l.map(x => dayRow(x, true)).join('') : ''}` : '';
+  return `${need.length ? `<div id="dyneed">${need.map(dayAsk1).join('')}</div>` : ''}<div id="dyhead"><b>${now.length ? `적은 것 ${now.length}` : '오늘 적은 것이 없어요'}</b>${when.map(x => `<div class="wk" data-wkd="${esc(x.id)}">${dayWhen(x)}</div>`).join('')}</div>
+  ${now.map(x => dayRow(x)).join('')}<div class="dyfs">${fold('dyship', DY.ship, `기다리는 출고 ${ships.length}건`, ships)}${fold('dymore', DY.more, `지난 기록 ${old.length}건`, old)}</div>`;
 }
 function dayCard() {
   if (D.daysBad) return '<div class="cd" id="daycard"><b>오늘 생산</b><div class="lb">생산일보 상태를 못 읽었어요. 잠시 뒤 다시 열어 주세요.</div></div>';
-  return `<div class="cd" id="daycard"><b>오늘 생산</b>${dayForm()}</div><div class="cd"><b>생산일보에 적는 줄</b><div id="daylist">${dayList()}</div></div>`;
+  return `<div class="cd" id="daycard" role="group" aria-label="생산 적기">${dayForm()}<div id="daylist">${dayList()}</div></div>`;
 }
 const dayHome = () => { const n = dayShort().length, k = dayStuck().length, at = 'data-a="ingo" data-v="make"'; return !n && !k ? '' : `<div id="homeday">${k ? tdl(at, `생산일보에 적기 전에 확인할 줄 ${k}건`) : ''}${n ? tdl(at, `생산이 안 적혀서 기다리는 출고 ${n}건${dayShort().some(dayLate) ? ' · 이틀 넘음' : ''}`, dayShort().some(dayLate)) : ''}</div>`; };
 const dayOfJob = j => { const x = D.daysBad ? null : D.days.find(y => y.job_id === j.id); return x && dyMode(x) !== '끔' ? `<div class="lb dyj">생산일보: ${x.status === '들어감' ? '적음' : x.status === '대기' && !dayReady(x) ? '상차일 저녁 6시 뒤에 적음' : esc(stWord(x.status))}</div>` : ''; };
-function drawDays(force) { const e = $('daylist'); if (e && (force || !DE)) e.innerHTML = dayList(); drawBar(); }   // 줄을 고치는 중이면 안 건드림
+function drawDays(force) {
+  const e = $('daylist'); if (e && (force || !DE)) { const f = e.contains(document.activeElement) ? { ...document.activeElement.dataset } : {}; e.innerHTML = dayList(); const b = f.a && [...e.querySelectorAll(`[data-a="${f.a}"]`)].find(x => x.dataset.d === f.d); if (b) b.focus({ preventScroll: true }); }   // 누르던 자리(키보드)는 그대로
+  drawBar();
+}   // 줄을 고치는 중이면 안 건드림
 async function pollDays() { if (TAB !== 'input' || !(dayBusy() || dayShort().length || fixBusy()) || sheetOpen() || document.visibilityState === 'hidden') return; await loadDays(); await loadFixes(); if (!picking()) drawDays(); }   // 적는 칸은 안 건드림
 setInterval(pollDays, 30e3);
 function wkDay(id) {   // 생산일보 줄 하나의 진행. 모르면 ''
@@ -1580,22 +1656,32 @@ function wkDay(id) {   // 생산일보 줄 하나의 진행. 모르면 ''
 }
 const dayWait = () => D.daysBad ? 0 : D.days.filter(x => dyMode(x) !== '끔' && x.status === '대기' && dayReady(x)).length;
 async function dayClick(a, b) {
-  if (a === 'dyfac') { DY.fac = b.dataset.v; render(); return; }
-  if (a === 'dybook') { DY.book = b.dataset.v; DY.all = false; render(); return; }
-  if (a === 'dyall') { DY.all = !DY.all; render(); return; }
-  if (a === 'dymore') { DY.more = !DY.more; drawDays(); return; }
-  if (a === 'dyask') { DY.off = b.dataset.d; drawDays(); return; }
+  if (DY.busy && ['dybook', 'dyfac', 'dypick', 'dysave'].includes(a)) return;   // 보내는 동안에는 적는 칸을 잠금
+  if (a === 'dybook' || a === 'dyfac') {   // 거기에도 같은 이름·단위로 있는 제품이면 고른 것이 남고, 아니면 비움
+    const v = b.dataset.v, p = DY.pick, u = dyUnit(); if (a === 'dybook') DY.book = v; else DY.fac = v; DY.said = null; dySane(); if (DY.pick && dyUnit() !== u) DY.pick = DY.text = ''; render(); const e = p && !DY.pick ? $('in_dprod') : document.querySelector(`[data-a=${a}][aria-pressed=true]`); if (e) e.focus({ preventScroll: true }); return; }
+  if (a === 'dypick') { dyPick(b.dataset.b, b.dataset.f, b.dataset.v); return; }
+  if (a === 'dymore' || a === 'dyship') { const k = a === 'dymore' ? 'more' : 'ship'; DY[k] = !DY[k]; drawDays(true); return; }
+  if (a === 'dyopen') { const id = b.dataset.d, x = D.days.find(y => y.id === id), on = DY.row !== id; DY.row = on ? id : null; DY.off = DY.said = null; DE = null; if (on && x && dyEasy(x)) openDayFix(x); drawDays(true); return; }
+  if (a === 'dyask') { DY.off = b.dataset.d; drawDays(true); const e = document.querySelector('#daylist [data-a=dyx]'); if (e) e.focus({ preventScroll: true }); return; }
+  if (a === 'dyfull') { if (DE) DE.full = true; drawDays(true); const e = $('de_day'); if (e) e.focus({ preventScroll: true }); return; }
   if (a === 'dysave') {
-    const r = dayRows(); if (!r.rows.length || r.bad.length || r.late) return; b.disabled = true; b.textContent = '적는 중…';
-    await act(async () => { await API.dayAdd(r.rows); DY = { ...DY0(), book: DY.book, fac: DY.fac, date: DY.date }; });
-    if (!msg) toast(`${r.rows.length}줄을 적었어요. 노트북이 생산일보에 넣어요.`); return;
+    if ($('dyform').dataset.day !== kstToday()) { render(); toast('날짜가 바뀌었어요. 날짜를 보고 다시 적기를 눌러 주세요.'); return; }   // 화면을 켜 둔 채 자정이 지남
+    const { row: r, k } = dayRow1(); if (!r) return;
+    DY.busy = true; b.disabled = true; b.textContent = '적는 중'; $('dyform').setAttribute('inert', '');
+    await act(async () => {
+      try {   // 답이 없거나 끊겨도 잠긴 채로 안 남음. 서버에 들어갔는지 줄 번호로 확인하고, 안 들어갔을 때만 다시 누르게 함(같은 번호라 두 번 안 들어감)
+        await Promise.race([API.dayAdd([r]), new Promise((_, no) => setTimeout(() => no(new Error('답이 늦어요. 다시 눌러 주세요. 두 번 적히지 않아요.')), DAY_WAIT))]);
+      } catch (e) { await Promise.race([loadDays(), new Promise(r => setTimeout(r, DAY_WAIT / 2))]); DY.busy = false; if (D.daysBad || !D.days.some(x => x.id === r.id)) { render(); toast('저장 실패: ' + (e.message || e)); throw e; } } finally { DY.busy = false; }   // 다시 읽기가 늦어도 칸부터 풀어 줌
+      delete DY.ids[k]; Object.assign(DY, { text: '', pick: '', qty: '', hi: -1, said: r.id, row: null, off: null }); DE = null;
+    });
+    if (!msg) toast(`${r.product} ${dyQty(r)}을 적었어요.`); const e = !sheetOpen() && $(msg ? 'in_dqty' : 'in_dprod'); if (e) e.focus({ preventScroll: true }); return;
   }
   const x = D.days.find(y => y.id === b.dataset.d); if (!x) { await refresh(); return; }
   if (a === 'dyview') { await openPutView(null, x); return; }
   if (a === 'dyfix') { openDayFix(x); drawDays(true); const q = $('de_qty'); if (q) q.focus(); return; }
-  if (a === 'dyfoff') { DE = null; drawDays(true); return; }
-  if (a === 'dyfok') { const r = deCheck(); if (!r.row) return; b.disabled = true; const was = DE; DE = null; await act(() => API.fixDay(x.id, r.row)); if (msg) { DE = was; drawDays(true); } else toast(x.status === '들어감' ? '노트북이 생산일보도 고쳐요.' : '고쳤어요.'); return; }
-  b.disabled = true; DY.off = null;
+  if (a === 'dyfoff') { DE = null; DY.off = null; drawDays(true); return; }
+  if (a === 'dyfok') { const r = deCheck(); if (!r.row) return; b.disabled = true; const was = DE, open = DY.row; DE = null; DY.row = null; await act(() => API.fixDay(x.id, r.row)); if (msg) { DE = was; DY.row = open; drawDays(true); } else toast(x.status === '들어감' ? '노트북이 생산일보도 고쳐요.' : '고쳤어요.'); return; }
+  b.disabled = true; DY.off = null; if (a === 'dyx') { DE = null; DY.row = null; }
   await act(() => a === 'dyx' ? (x.status === '들어감' ? API.fixDay(x.id, null) : API.dayCancel(x.id)) : a === 'dym' ? API.dayMark(x.id) : API.dayAsk(x.id, a === 'dyo' ? x.look : [], a === 'dyi'));
   if (!msg) toast(a === 'dyx' ? (x.status === '들어감' ? '노트북이 생산일보에서 지워요.' : '뺐어요.') : a === 'dym' ? '이미 적은 것으로 표시했어요.' : '다시 걸었어요.');
 }
