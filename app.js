@@ -61,7 +61,7 @@ function freshJobs(list) {
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.29.1';
+const APP_VERSION = '0.29.2';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -836,7 +836,7 @@ function loadNames() {
   if (NM_P) return NM_P;
   NM.st = 'loading'; NM.err = '';
   NM_P = (async () => {
-    try { const r = await API.names(); NM.names = r.names; NM.aliases = r.aliases; NM.st = 'ok'; NF = { g: NF.g + 1, m: {} }; if (window.SlipMake) SlipMake.setPrintNames(printPairs()); }
+    try { const r = await API.names(); NM.names = r.names; NM.aliases = r.aliases; NM.st = 'ok'; NF = { g: NF.g + 1, m: {} }; if (window.SlipMake) { SlipMake.setPrintNames(printPairs()); SlipMake.setSameNames(samePairs()); } }
     catch (e) { NM.st = 'err'; NM.err = (e && e.message) || String(e); }
   })().finally(() => { NM_P = null; });
   return NM_P;
@@ -847,6 +847,11 @@ function printPairs() {
   const id = new Map(NM.names.map(n => [n.id, n])), wet = (t, b) => WET.test(t.slice(b.length));
   return NM.aliases.map(a => [a, id.get(a.name_id)]).filter(([a, n]) => n && a.approved_by === '준' && n.kind === '제품' && n.status === '확정' && n.auto_input !== false && a.alias !== n.name)
     .filter(([a, n]) => { const b = a.alias.split(/\s/)[0]; return b && n.name.split(/\s/)[0] === b && wet(a.alias, b) && wet(n.name, b); }).map(([a, n]) => [a.alias, n.name]);
+}
+/** 리파인처럼 이름표로 찾는 양식용(설계 53): 확정된 제품 정식명과 준이 이은 별칭 → 정식명 id */
+function samePairs() {
+  const ok = new Set(NM.names.filter(n => n.kind === '제품' && n.status === '확정').map(n => n.id));
+  return NM.aliases.filter(a => ok.has(a.name_id) && a.approved_by === '준').map(a => [String(a.alias).trim(), a.name_id]).concat(NM.names.filter(n => ok.has(n.id)).map(n => [String(n.name).trim(), n.id]));
 }
 function nameCounts() {
   const c = { 제품: 0, 업체: 0, 규격: 0 }; let un = 0;
@@ -2221,11 +2226,13 @@ function formBtn(j, it, i, many) {
   if (formOf(it)) return `<button class="bt bp" data-a="sview" data-j="${esc(j.id)}" data-i="${esc(itemKey(j, it, i))}">${many ? `${esc(it.product)} ${esc(it.qty)}${esc(it.unit)}<br>` : ''}${viewWord(j, itemKey(j, it, i))}${loose && one ? `<br><span style="font-weight:400">${loose + 1}품목 한 장</span>` : ''}</button>`;
   const why = !isTon(it) && FM.st === 'ok' && FM.list.length && !tonsOf(j).length ? `${qtyName(it)}: 말통만 나가는 출고증은 새 양식 파일을 한 번 넣으면 돼요`
     : FM.st === 'err' ? '양식 목록을 못 불러왔어요' : FM.st !== 'ok' ? '출고증 양식 확인 중…' : !FM.list.length ? '양식 파일을 넣으면 [미리보기 · 카톡 · 다운로드]가 나와요'
-    : `${it.product || '이 제품'}: 앱용 출고증 양식이 아직 없어서 미리보기가 안 돼요${isTon(it) ? `(있는 양식: ${[...new Set(FM.list.map(x => x.product))].join(', ')}). 이 가운데 하나면 설정의 [폴더 별칭]에 '${it.product}=양식 이름'으로 적어 주세요` : ''}`;
+    : nearJob(it) ? `${it.product}: ${nearJob(it).product} 양식은 있는데 이 이름을 몰라서 미리보기가 안 돼요. 이 양식이 아는 이름: ${Object.keys(nearJob(it).names).join(', ')}. 같은 제품이면 [내용 수정]에서 그 이름으로 바꾸고, 다른 제품이면 바꾸지 말고 알려 주세요`
+    : `${it.product || '이 제품'}: 앱용 출고증 양식이 아직 없어서 미리보기가 안 돼요${isTon(it) ? `(있는 양식: ${[...new Set(FM.list.filter(x => x.per !== 'job').map(x => x.product))].join(', ')}). 이 가운데 하나면 설정의 [폴더 별칭]에 '${it.product}=양식 이름'으로 적어 주세요` : ''}`;
   return `<div class="lb fmwhy">${esc(why)}</div>`;
 }
 // 건 하나가 한 장인 양식(설계 18): 이름표에 있는 품목이 하나라도 있으면 건 전체를 그 양식으로. 나머지 품목이 안 맞으면 만들 때 이유를 보이고 멈춤
-const inNames = (f, p) => !!f.names && Object.prototype.hasOwnProperty.call(f.names, String(p || '').trim());
+const inNames = (f, p) => !!f.names && !!window.SlipMake && !!SlipMake.nameRow(f.names, p);
+const nearJob = it => FM.list.find(f => f.per === 'job' && f.names && latestForm(f.product) === f && String(it.product || '').trim().startsWith(f.product));   // 양식은 있는데 이름만 모르는 것: 폴더 별칭으로는 안 풀림(설계 53)
 const jobForm = j => FM.list.filter(f => f.per === 'job' && latestForm(f.product) === f).find(f => (j.items || []).some(x => inNames(f, x.product)));
 const jobBtn = (j, key = '*') => `<button class="bt bp" data-a="sview" data-j="${esc(j.id)}" data-i="${key}">${viewWord(j, key)}${j.items.length > 1 ? `<br><span style="font-weight:400">${j.items.length}품목 한 장</span>` : ''}</button>`;
 const noForm = j => FM.st === 'ok' && FM.list.length && (tonsOf(j).some(x => !formOf(x)) || (!tonsOf(j).length && !jobForm(j) && !wetForms().length));
@@ -2296,7 +2303,7 @@ async function makeSlip(j, it, okNo, picks, wet) {   // wet: 말통만 있는 �
   const name = (it ? SlipMake.fileName(lay.maker, f.product, it, j, extra, lay.alias) : SlipMake.refineFileName(lay, j)) + SlipMake.revTail(R.rev), F = (b, ext, type) => new File([b], `${name}.${ext}`, { type });
   const ton = it && !wet ? SlipMake.noteTon(j) : null;
   const on = (wet || !it ? j.items : [it, ...extra]).filter(x => x.unit !== '톤'), re = on.filter(x => SlipMake.printName(x) !== String(x.product || '').trim());
-  return { product: f.product, keys: (wet || !it ? j.items : [it, ...extra]).map(keyIn(j)), names: re.map(x => `${String(x.product).trim()} → ${SlipMake.printName(x)}`), warn: [...(on.length && NM.st !== 'ok' ? ['정식명 목록을 못 읽어서 품명을 건에 적힌 그대로 찍었어요. 닫고 다시 열면 또 읽어요'] : []), ...vals._warn, ...sameNo(j, vals._no), ...(left.length ? [`이 장에 안 넣은 품목: ${left.map(qtyName).join(', ')} — 다른 장에 넣었는지 확인해 주세요`] : [])], info: vals._no && !wet && tonsOf(j).length > 1 ? `차가 ${tonsOf(j).length}대라 출고번호를 나눠 찍어요: ${tonsOf(j).map(x => SlipMake.shipNo(j, x)).join(' · ')} (이 장은 ${vals._no})` : '', ask: ton && ton !== Number(it.qty) ? ton : null, name, rev: R.rev, con: R.con, chg: R.diff, was: R.last, png: F(png, 'png', 'image/png'), pdf: F(pdf, 'pdf', 'application/pdf'), xlsx: F(xlsx, 'xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') };
+  return { product: f.product, keys: (wet || !it ? j.items : [it, ...extra]).map(keyIn(j)), names: (it ? re.map(x => `${String(x.product).trim()} → ${SlipMake.printName(x)}`) : j.items.filter(x => !Object.prototype.hasOwnProperty.call(lay.names, String(x.product || '').trim())).map(x => `${String(x.product).trim()} → ${SlipMake.nameRow(lay.names, x.product).name}`)), warn: [...(on.length && NM.st !== 'ok' ? ['정식명 목록을 못 읽어서 품명을 건에 적힌 그대로 찍었어요. 닫고 다시 열면 또 읽어요'] : []), ...vals._warn, ...sameNo(j, vals._no), ...(left.length ? [`이 장에 안 넣은 품목: ${left.map(qtyName).join(', ')} — 다른 장에 넣었는지 확인해 주세요`] : [])], info: vals._no && !wet && tonsOf(j).length > 1 ? `차가 ${tonsOf(j).length}대라 출고번호를 나눠 찍어요: ${tonsOf(j).map(x => SlipMake.shipNo(j, x)).join(' · ')} (이 장은 ${vals._no})` : '', ask: ton && ton !== Number(it.qty) ? ton : null, name, rev: R.rev, con: R.con, chg: R.diff, was: R.last, png: F(png, 'png', 'image/png'), pdf: F(pdf, 'pdf', 'application/pdf'), xlsx: F(xlsx, 'xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') };
 }
 const nosOf = j => jobForm(j) ? [] : [...new Set(tonsOf(j).length ? tonsOf(j).map(x => SlipMake.shipNo(j, x)) : [SlipMake.shipNo(j)])].filter(Boolean);
 const sameNo = (j, no) => no && D.jobs.some(x => x.id !== j.id && nosOf(x).includes(no)) ? [`출고번호 ${no}은(는) 다른 건에도 있어요. 확인해 주세요`] : [];

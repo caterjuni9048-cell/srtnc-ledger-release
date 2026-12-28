@@ -40,11 +40,11 @@
   }
   // ---- 덜 적힌 하차지(설계 48). 알리기만 하고 만드는 값은 안 바꿈 ----
   const SPAN = '(?![\\d-]|\\s*(?:간|가|번?길|로|~|∼|주변|일대|외\\s*\\d))';   // '○○로40간'·'○○로 15~'는 공사 구간이지 번지가 아님
-  const ROAD = new RegExp(`(?<![~∼]\\s*|[가-힣A-Za-z0-9.·])([가-힣A-Za-z0-9.·]*[가-힣]\\d*(?:길|로))\\s*(?:지하\\s*)?(\\d+(?:-\\d+)?)${SPAN}`), LOT = new RegExp(`(?<![가-힣0-9])([가-힣]+\\d*(?:동|리|가)|[가-힣]+\\d가)\\s*(산\\s*)?(\\d+(?:-\\d+)?)${SPAN}(?!\\s*(?:층|호|동|차|단지|주민))`);
+  const ROAD = new RegExp(`(?<![~∼]\\s*|[가-힣A-Za-z0-9.·])([가-힣A-Za-z0-9.·]*[가-힣]\\d*(?:길|로)|[가-힣A-Za-z0-9.·]*[가-힣](?<![시군구읍면동])\\s+\\d+(?:번)?길)\\s*(?:지하\\s*)?(\\d+(?:-\\d+)?)${SPAN}`), LOT = new RegExp(`(?<![가-힣0-9])([가-힣]+\\d*(?:동|리|가)|[가-힣]+\\d가)\\s*(산\\s*)?(\\d+(?:-\\d+)?)${SPAN}(?!\\s*(?:층|호|동|차|단지|주민))`);
   /** 주소에서 '도로명+번호'(없으면 '동+번지')만. 괄호 밖만 봄. 없으면 '' */
   function addrSpot(addr, site) {
     const a = stripSite(addr, site).replace(/\([^()]*\)?/g, ' '), m = ROAD.exec(a), l = m ? null : LOT.exec(a);
-    return m ? m[1] + m[2] : l ? l[1] + (l[2] ? '산' : '') + l[3] : '';
+    return m ? m[1].replace(/\s/g, '') + m[2] : l ? l[1] + (l[2] ? '산' : '') + l[3] : '';
   }
   /** 출고증에 찍을 하차지에서 빠진 것: ['시·도', '도로명 주소나 번지'] 가운데 */
   function thinAddr(addr, site) {
@@ -205,8 +205,19 @@
     if (!m || +m[2] < 1 || +m[2] > 12 || +(m[3] || 0) > 59) return null;
     return { ampm: m[1], v: +m[3] ? `${+m[2]}시${m[3]}분` : +m[2], t: +m[3] ? `${+m[2]}시${m[3]}분` : `${+m[2]} 시` };
   }
+  /** 이름표에서 품목 줄 찾기(설계 53): 그대로 → 띄어쓰기·모르타르/몰탈만 다름 → 준이 이은 정식명이 같음. 걸린 줄의 내용이 서로 다르면 모르는 이름 */
+  let SAME = new Map();
+  const setSameNames = m => { SAME = new Map(m); };   // 별칭·정식명 → 정식명 id. 앱이 정식명 목록에서 넣어 줌
+  const looseName = t => str(t).replace(/\s+/g, '').replace(/모르타르/g, '몰탈').replace(/몰탈(?=\()/g, '');
+  function nameRow(names, product) {
+    const p = str(product).trim(); if (!p || !names) return undefined;
+    if (Object.prototype.hasOwnProperty.call(names, p)) return names[p];
+    const one = ks => { const v = ks.map(k => names[k]), a = v[0]; return a && v.every(x => ['name', 'spec', 'unit', 'pack', 'kg', 'short'].every(k => x[k] === a[k])) ? a : undefined; };
+    const ks = Object.keys(names), l = ks.filter(k => looseName(k) === looseName(p)); if (l.length) return one(l);
+    const id = SAME.get(p); return id === undefined ? undefined : one(ks.filter(k => SAME.get(k) === id));
+  }
   function refineValues(job, lay) {
-    const its = job.items || [], unknown = its.filter(x => !Object.prototype.hasOwnProperty.call(lay.names, str(x.product).trim())).map(x => str(x.product) || '이름 없음');
+    const its = job.items || [], unknown = its.filter(x => !nameRow(lay.names, x.product)).map(x => str(x.product) || '이름 없음');
     if (!its.length) throw new SlipStop('품목이 없습니다');
     if (unknown.length) throw new SlipStop(`양식 이름표에 없는 제품: ${unknown.join(', ')} — [내용 수정]에서 정확한 이름으로 바꿔 주세요`);
     if (its.length > lay.rows) throw new SlipStop(`한 장에 ${lay.rows}줄까지만 됩니다`);
@@ -217,7 +228,7 @@
     for (let i = 0; i < lay.rows; i++) {
       const it = its[i], E = T('');
       if (!it) { for (const k of ['name', 'spec', 'unit', 'kg', 'per', 'bags', 'pack']) out[k + i] = E; continue; }
-      const n = lay.names[str(it.product).trim()];
+      const n = nameRow(lay.names, it.product);
       if (it.unit !== '톤' || !(Number(it.qty) > 0)) throw new SlipStop('앱에서는 톤 제품만 만들 수 있습니다');
       const kg = Math.round(Number(it.qty) * 1000), bags = kg / n.kg; if (!Number.isInteger(bags)) throw new SlipStop(`${n.kg}kg 포로 나누어 떨어지지 않습니다`);
       sum += kg;
@@ -235,7 +246,7 @@
   const noteWarn = job => { const t = str(job.invoice_note).trim() || (/송장\s*(표기|각)/.test(str(job.note)) ? str(job.note) : ''); return t ? [`송장 표기 수량이 따로 있어요(${t}). 이 출고증에는 실제 수량만 들어갔어요.`] : []; };
   function refineFileName(lay, job) {
     const its = job.items, d = ymd(job.arrive_date), tail = job.ship_type === '당착' ? '당착' : DOW[d.getUTCDay()] + '도착';
-    return [lay.maker, lay.names[str(its[0].product).trim()].short, `${Number(its[0].qty)}톤${its.length > 1 ? `외${its.length - 1}건` : ''}`, str(job.site_name).trim(), str(job.arrive_date).replace(/-/g, ''), tail].join('_').replace(/[\\/:*?"<>|\r\n\t]/g, '');
+    return [lay.maker, nameRow(lay.names, its[0].product).short, `${Number(its[0].qty)}톤${its.length > 1 ? `외${its.length - 1}건` : ''}`, str(job.site_name).trim(), str(job.arrive_date).replace(/-/g, ''), tail].join('_').replace(/[\\/:*?"<>|\r\n\t]/g, '');
   }
   /** 다음 번호 제안: 같은 지역 '지역-번호' 가운데 가장 큰 것 + 1. 없으면 '지역-'까지만 */
   function nextNo(addr, names) {
@@ -489,6 +500,6 @@
     }
   }
 
-  const api = { SlipStop, hasSido, fillSido, cleanAddr, stripSite, addrSpot, thinAddr, pastAddrs, regionName, sheetName, breakAddr, longDate, shortDate, values, refineValues, refineFileName, splitTime, whoText, siteNoOk, nextNo, fileName, guessShort, setPrintNames, printName, shipNo, paperContent, diffPaper, revTail, extraRow, invoiceTon, noteTon, rowGrid, place, unzip, zip, setCell, makeXlsx, makePdf, drawPreview, NOTE };
+  const api = { SlipStop, hasSido, fillSido, cleanAddr, stripSite, addrSpot, thinAddr, pastAddrs, regionName, sheetName, breakAddr, longDate, shortDate, values, refineValues, refineFileName, splitTime, whoText, siteNoOk, nextNo, fileName, guessShort, setPrintNames, setSameNames, nameRow, printName, shipNo, paperContent, diffPaper, revTail, extraRow, invoiceTon, noteTon, rowGrid, place, unzip, zip, setCell, makeXlsx, makePdf, drawPreview, NOTE };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.SlipMake = api;
 })(typeof window !== 'undefined' ? window : globalThis);
