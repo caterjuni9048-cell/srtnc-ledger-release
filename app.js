@@ -53,7 +53,7 @@ function freshJobs(list) {
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.28.2';
+const APP_VERSION = '0.28.3';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -624,6 +624,9 @@ function putFlow() {   // ③④는 장부 넣기 기록으로만 정함. 모르
   if (test) return has('사본만') ? two('g', '완료', '', no) : two('', '없음', '', no);
   return has('들어감') ? two('g', '완료', 'g', '완료') : two('', '없음', '', '없음');
 }
+// 업무비서 앱으로 이동(설계 50). 새 창으로 열어야 설치된 앱이 받고, 여기 적던 것도 남음
+const BISEO_URL = 'https://caterjuni9048-cell.github.io/ai-biseo-release/';
+const biseoLink = () => `<a class="applink" id="homeBiseo" href="${BISEO_URL}" target="_blank" rel="noopener"><img src="icons/biseo.png" alt="" width="40" height="40"><b>AI비서업무</b><span>앱 열기 <span aria-hidden="true">›</span></span></a>`;
 const tdl = (at, text, w) => `<button class="tdl${w ? ' warn' : ''}" ${at}><span>${text}</span><span class="ar" aria-hidden="true">›</span></button>`;   // '확인할 것' 한 줄. 누르면 그 자리로
 function pendHome() {
   const n = k => PV_CHK[k][1](D.jobs).length, m = n('miss'), p = n('pick'), s = putStops();
@@ -646,6 +649,7 @@ function renderHome() {
   const badge = DEMO ? '<span class="chip ex">시험 미리보기</span>' : putModes().length && !putModes().includes('실제') ? '<span class="chip ex">시험 모드</span>' : '';
   const inst = INSTALL_EVT && !standalone() ? `<div class="good newbar"><span style="flex:1">휴대폰에 앱으로 설치할 수 있어요</span><button class="bt bp sm" data-a="install">설치</button></div>` : '';
   return `${demoBar()}${inst}
+  ${biseoLink()}
   <div class="cd"><div class="top"><span class="mono">${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} (${wd})</span><span class="chip ok">${SERVER === 'err' ? '클라우드 확인 필요' : '클라우드 정상'}</span></div>
   <div class="big" id="homeSum">처리할 출고가 <span class="mono">${P.length}</span>건 있어요</div>${late ? `<div class="lb" id="homePast">도착이 지난 건 ${late}건은 대기 탭에 그대로 있어요.</div>` : ''}${importBox()}</div>
   ${todoCard()}
