@@ -53,7 +53,7 @@ function freshJobs(list) {
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.28.0';
+const APP_VERSION = '0.28.1';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -1919,23 +1919,25 @@ function faxLine(j, key, rev, nm) {   // 카드·출고증 창에 붙는 한 줄
 }
 const faxOpen = j => !arrived(j) && outStates(j).some(x => { const f = !x.diff.length && faxLast(j, x.key, x.out.rev); return f && f.how !== '팩스 들어감'; });
 // 모바일팩스 바로 열기(설계 46): 폰에 깐 [팩스 연결] 앱에 파일을 링크로 실어 보냄. 큰 파일은 링크에 못 실어 고르는 창으로
-const FAX_MAX = 200 * 1024, FAX_NONE = '#nofaxlink', XL_NONE = '#noxllink';
+const FAX_MAX = 170 * 1024,   // 폰이 화면을 열 때 실을 수 있는 크기는 508KB(글자당 2바이트). base64 로 170KB = 453KB. 넘으면 폰이 연결 앱을 닫아 버림(12/28 준 폰에서 확인)
+  FAX_NONE = '#nofaxlink', XL_NONE = '#noxllink';
 let FAX_MISS = false, FAX_STOP = () => {};   // MISS 바로 열기가 안 됐음(창을 새로 고칠 때까지) · STOP 열리는지 지켜보기를 끝냄
 const faxNear = v => /Android/i.test(navigator.userAgent) ? ['pdf', 'png'].find(k => v[k] && v[k].size > 0 && v[k].size <= FAX_MAX) : undefined;
 const faxUrl = (f, kind, no, d) => `intent://send#Intent;scheme=ledgerfax;package=app.ledger.faxlink;S.t=${kind};S.n=${encodeURIComponent(no)};S.f=${encodeURIComponent(f.name)};S.browser_fallback_url=${encodeURIComponent(location.href.split('#')[0] + FAX_NONE)};S.d=${d};end`;
 const readBytes = f => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(new Uint8Array(r.result)); r.onerror = () => no(r.error); r.readAsArrayBuffer(f); });
-const xlUrl = (f, d) => `intent://talk#Intent;scheme=ledgerfax;package=app.ledger.faxlink;S.t=xlsx;S.f=${encodeURIComponent(f.name)};S.browser_fallback_url=${encodeURIComponent(location.href.split('#')[0] + XL_NONE)};S.d=${d};end`;
+const pack14 = b => { let s = '', have = 0, bits = 0; for (const x of b) { have = have << 8 | x; bits += 8; if (bits >= 14) { bits -= 14; s += String.fromCharCode(0x4E00 + (have >> bits)); have &= (1 << bits) - 1; } } return bits ? s + String.fromCharCode(0x4E00 + (have << 14 - bits)) : s; };   // 한자 글자 하나에 14비트. base64 의 절반 아래로 실려 240KB 도 274KB
+const xlUrl = (f, d, b) => { const big = f.size > FAX_MAX; return `intent://${big ? 'big' : 'talk'}#Intent;scheme=ledgerfax;package=app.ledger.faxlink;S.t=xlsx;S.f=${encodeURIComponent(f.name)};S.browser_fallback_url=${encodeURIComponent(location.href.split('#')[0] + XL_NONE)};${big ? `S.z=${b.length};S.k=${encodeURIComponent(pack14(b))}` : `S.d=${d}`};end`; };
 async function faxLink(v) {
   const kind = faxNear(v), f = v[kind], no = faxNo(v.j);
   await linkOut(v, f, d => faxUrl(f, kind, no, d), () => { FAX_MISS = true; if (SV === v) drawFax(); }, () => { FAX_MISS = false; faxDone(v, f); });
 }
 async function linkOut(v, f, url, lost, went) {   // 연결 앱으로 넘김. 화면이 가려지면 열린 것으로 봄. 4초 안에 안 가려지면 다른 길을 보이고, 늦게 열릴 수 있어 15초까지는 지켜봄
   FAX_STOP(); v.faxing = true;
-  let d; try { d = b64(await readBytes(f)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); } catch (e) { v.faxing = false; if (SV === v && $('shMsg')) $('shMsg').textContent = '출고증을 못 읽었어요. 미리보기를 닫고 다시 열어 주세요.'; return; }
+  let d, raw; try { raw = await readBytes(f); d = b64(raw).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); } catch (e) { v.faxing = false; if (SV === v && $('shMsg')) $('shMsg').textContent = '출고증을 못 읽었어요. 미리보기를 닫고 다시 열어 주세요.'; return; }
   const miss = () => { v.faxing = false; lost(); }, on = () => { if (document.visibilityState !== 'hidden') return; FAX_STOP(); went(); };
   const t = setTimeout(miss, 4000), t2 = setTimeout(() => FAX_STOP(), 15000);
   FAX_STOP = bad => { clearTimeout(t); clearTimeout(t2); document.removeEventListener('visibilitychange', on); FAX_STOP = () => {}; if (bad) miss(); };
-  document.addEventListener('visibilitychange', on); goLocal(url(d));
+  document.addEventListener('visibilitychange', on); goLocal(url(d, raw));
 }
 async function faxDone(v, f) { v.faxAgain = 0; if (v.outs) v.outs.delete('팩스 넘김'); await faxNote(v, f); }
 function faxBox() {   // 미리보기 창의 팩스 칸. 번호가 있는 공장 건에만
@@ -2188,22 +2190,22 @@ async function svSend(kind) {   // 받는 사람 고르기·보내기는 카톡�
   try { await navigator.share({ files: [f] }); await svRecord({ pdf: '카톡 PDF', png: '카톡 그림', xlsx: '카톡 엑셀' }[kind], f); }
   catch (e) { if (e && e.name !== 'AbortError' && $('shMsg')) $('shMsg').textContent = '보내기 창을 못 열었어요. [다운로드]로 받아 카톡에서 보내 주세요.'; }
 }
-// ---- 엑셀을 카톡으로(설계 48): 폰 크롬의 공유는 엑셀을 막음 → 되는 폰(아이폰 등)은 공유 창, 안드로이드는 폰에 깐 연결 앱(0.2부터)이 카톡을 엶 ----
+// ---- 엑셀을 카톡으로(설계 48): 폰 크롬의 공유는 엑셀을 막음 → 되는 폰(아이폰 등)은 공유 창, 안드로이드는 폰에 깐 연결 앱(0.2부터, 큰 것은 0.3)이 카톡을 엶 ----
 const XL_MAX = 240 * 1024; let XL_MISS = false;
 const xlWay = v => !v || !v.xlsx ? '' : !isPhone() ? 'pc' : canSend(v.xlsx) ? 'share' : /Android/i.test(navigator.userAgent) && v.xlsx.size > 0 && v.xlsx.size <= XL_MAX ? 'link' : 'none';
 function xlBox() {
   const w = xlWay(SV); if (!w) return '';
   if (w === 'pc') return '<button class="bt" data-a="svxl">엑셀 받아서 카톡으로 보내기</button><div class="lb">누르면 엑셀이 받아져요. 브라우저 오른쪽 위 다운로드 목록에서 그 파일을 카톡 대화창으로 끌어다 놓으세요.</div>';
   if (w === 'none') return '<div class="lb">이 엑셀은 폰에서 바로 못 넘겨요. [다운로드 엑셀] 뒤 폰의 파일 앱에서 카톡으로 공유하세요.</div>';
-  return `<button class="bt" data-a="svxl">카톡으로 보내기 (엑셀)</button>${w === 'share' ? '' : XL_MISS ? '<div class="warn" id="svxlno">카톡이 바로 안 열렸어요. 폰에 [팩스·카톡 연결] 앱 0.2가 있어야 해요(옛 [팩스 연결] 0.1로는 안 돼요). 없으면 [다운로드 엑셀] 뒤 폰의 파일 앱에서 카톡으로 공유하세요.</div>'
-    : '<div class="lb">카톡의 받는 사람 고르는 화면이 바로 열려요. [팩스·카톡 연결] 앱 0.2가 있어야 해요.</div>'}`;
+  return `<button class="bt" data-a="svxl">카톡으로 보내기 (엑셀)</button>${w === 'share' ? '' : XL_MISS ? '<div class="warn" id="svxlno">카톡이 바로 안 열렸어요. 폰에 [팩스·카톡 연결] 앱 0.3이 있어야 해요(옛 앱이면 새로 깔아 주세요). 없으면 [다운로드 엑셀] 뒤 폰의 파일 앱에서 카톡으로 공유하세요.</div>'
+    : '<div class="lb">카톡의 받는 사람 고르는 화면이 바로 열려요. [팩스·카톡 연결] 앱 0.3이 있어야 해요.</div>'}`;
 }
 const drawXl = () => { if ($('svxl')) $('svxl').innerHTML = xlBox(); };
 async function xlSend() {
   const v = SV, w = xlWay(v); if (!w || v.faxing) return;
   if (w === 'pc') { await svDown('xlsx'); if (SV === v && $('shMsg')) shSay(`${$('shMsg').textContent} 다운로드 목록의 파일을 카톡 대화창으로 끌어다 놓으세요.`); return; }
   if (w === 'share') { await svSend('xlsx'); return; }
-  if (w === 'link') await linkOut(v, v.xlsx, d => xlUrl(v.xlsx, d), () => { XL_MISS = true; if (SV === v) drawXl(); }, async () => { XL_MISS = false; v.faxing = false; if (SV === v) drawXl(); await svRecord('카톡 엑셀', v.xlsx, v); });
+  if (w === 'link') await linkOut(v, v.xlsx, (d, b) => xlUrl(v.xlsx, d, b), () => { XL_MISS = true; if (SV === v) drawXl(); }, async () => { XL_MISS = false; v.faxing = false; if (SV === v) drawXl(); await svRecord('카톡 엑셀', v.xlsx, v); });
 }
 async function svCopy() {
   if (!SV || !SV.png) return;
