@@ -62,7 +62,7 @@ function freshJobs(list) {
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.36.0';
+const APP_VERSION = '0.36.1';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -605,6 +605,7 @@ const WAIT0 = () => ({ makes: [], autos: [], gone: [] });
 let TW_AUTO = false;   // 자동 등록 줄을 펼쳤는지
 async function loadWait() { try { D.wait = { ...WAIT0(), ...(await API.taskWait()) }; D.waitBad = false; } catch (e) { D.wait = WAIT0(); D.waitBad = true; } }   // SQL 033 없음 포함: 나머지 화면은 그대로
 const waitOf = () => D.wait || WAIT0(), twIn = x => FILTER === '전체' || !x.factory || x.factory === FILTER, twFind = id => [...waitOf().makes, ...waitOf().autos, ...waitOf().gone].find(x => x.id === id);
+const twOut = x => x.kind === '출고' && !!(x.done || x.car), waitN = () => waitOf().makes.length + waitOf().autos.filter(twOut).length;   // 자동 등록인데 배차됐거나 끝난 출고 = 실제로 나갔을 수 있어 접어 두지 않음(설계 63)
 const twBtn = (x, a, t, c = 'sm') => `<button class="bt ${c}" data-a="${a}" data-t="${esc(x.id)}">${t}</button>`;
 const twHead = x => `<b>${Ship.md(x.day)} · ${esc(x.factory ? facName(x.factory) : '공장 미정')}</b>${x.company ? ` <span class="lb">${esc(x.company)}</span>` : ''}`;
 function twMade(x) {   // 그날 그 공장에 이미 적은 생산(두 번 적지 않게)
@@ -612,12 +613,13 @@ function twMade(x) {   // 그날 그 공장에 이미 적은 생산(두 번 적�
   return l.length ? `<div class="lb twm">이날 이미 적은 생산: ${l.map(y => `${esc(y.product)} ${Number(y.qty).toLocaleString('ko-KR')}${esc(y.unit)}`).join(', ')}</div>` : '';
 }
 function waitBox() {
-  const m = waitOf().makes.filter(twIn), u = waitOf().autos.filter(twIn); if (!m.length && !u.length) return '';
+  const m = waitOf().makes.filter(twIn), a = waitOf().autos.filter(twIn), o = a.filter(twOut), u = a.filter(x => !twOut(x)); if (!m.length && !a.length) return '';
   const row = (x, btns, more = '') => `<div class="twr" data-tw="${esc(x.id)}">${twHead(x)}<div>${esc(x.text)}</div>${more}<div class="btns">${btns}</div></div>`;
-  return `<div class="cd" id="twbox">${m.length ? `<b>승인된 생산 <span class="mono">${m.length}</span>건</b>${m.map(x => row(x, twBtn(x, 'twgo', '생산일보에 적기', 'bp sm') + twBtn(x, 'twno', '대기에서 빼기'), twMade(x))).join('')}` : ''}
+  return `<div class="cd" id="twbox">${o.length ? `<b>장부에 없는 출고 <span class="mono">${o.length}</span>건</b><div class="lb">통화에서 승인 없이 바로 등록됐는데 이미 ${o.every(x => x.done) ? '끝난' : '배차됐거나 끝난'} 출고예요. 장부에 적을 것이면 올리세요.</div>${o.map(x => row(x, twBtn(x, 'twup', '대기에 올리기', 'bp sm') + twBtn(x, 'twno', '빼기'), `<div class="lb">${[x.car && '배차 완료', x.done && '업무비서에서 끝남'].filter(Boolean).join(' · ')}</div>`)).join('')}` : ''}
+  ${m.length ? `<b>승인된 생산 <span class="mono">${m.length}</span>건</b>${m.map(x => row(x, twBtn(x, 'twgo', '생산일보에 적기', 'bp sm') + twBtn(x, 'twno', '대기에서 빼기'), twMade(x))).join('')}` : ''}
   ${u.length ? `<button class="tdl" data-a="twauto" aria-expanded="${TW_AUTO}"><span>승인 안 된 자동 등록 ${u.length}건</span><span class="ar" aria-hidden="true">${TW_AUTO ? '▴' : '▾'}</span></button>${TW_AUTO ? `<div class="lb">통화에서 승인 없이 바로 등록된 업무예요. 장부에 적을 것만 올리세요.</div>${u.map(x => row(x, twBtn(x, 'twup', '대기에 올리기') + twBtn(x, 'twno', '빼기'), `<div class="lb">${esc(x.kind)}</div>`)).join('')}` : ''}` : ''}</div>`;
 }
-const waitHome = () => { const n = waitOf().makes.length; return n ? tdl('data-a="chkgo" data-v="make"', `승인된 생산 ${n}건 · 생산일보에 안 적음`) : ''; };
+const waitHome = () => { const n = waitOf().makes.length, o = waitOf().autos.filter(twOut).length; return (o ? tdl('data-a="chkgo" data-v="make"', `장부에 없는 출고 ${o}건 · 대기에 올릴지 고르기`) : '') + (n ? tdl('data-a="chkgo" data-v="make"', `승인된 생산 ${n}건 · 생산일보에 안 적음`) : ''); };
 function waitGone() {   // 기록 탭: 뺀 것 되살리기
   const l = waitOf().gone; return l.length ? `<div class="cd" id="twgone"><b>대기에서 뺀 생산·자동 등록</b>${l.map(x => `<div class="hl" style="flex-wrap:wrap"><div style="flex:1;min-width:0">${twHead(x)}<div class="lb">${esc(x.kind)} · ${esc(x.text)}</div></div>${twBtn(x, 'twback', '되살리기')}</div>`).join('')}</div>` : '';
 }
@@ -642,7 +644,11 @@ async function twClick(a, b) {
     INT = 'make'; go('input'); return;
   }
   b.disabled = true; await act(() => API.taskMark(id, a === 'twup' ? '올림' : a === 'twback' ? '' : '뺌')); if (msg) return;
-  if (a === 'twup' && x.kind === '출고') await runImport(true);
+  if (a === 'twup' && x.kind === '출고') {
+    await runImport(true); const j = D.jobs.find(y => y.task_id === id);
+    if (j) { FILTER = '전체'; go('pending', () => pvShow(j)); setTimeout(() => toast('대기에 올렸어요. 날짜와 품목이 맞는지 봐 주세요.'), 0); return; }   // 도착이 지난 건은 목록에서 찾기 어려워 바로 보여 줌
+    if (IMPORT_RES && !IMPORT_RES.ok) { toast('대기에 올리기로 표시했어요. 가져오기가 안 돼서 다음에 열 때 다시 가져와요.'); return; }
+  }
   toast(a === 'twno' ? '대기에서 뺐어요. 업무비서의 업무는 그대로예요. 기록 탭에서 되살릴 수 있어요.' : a === 'twback' ? (x.auto ? "'승인 안 된 자동 등록' 줄로 되살렸어요." : '되살렸어요.') : '대기에 올렸어요.');
 }
 // ---- 가져온 뒤 업무비서에서 바뀐 건(설계 62). 안 내보낸 건은 서버가 저절로 맞추고(auto), 나머지는 여기서 물음. 지운 건은 알리기만 ----
@@ -1307,7 +1313,7 @@ function exampleTree() {
 function render() {
   const P = todoOf(D.jobs), was = JV, y = window.scrollY || 0, scr = LAY ? Object.fromEntries([...document.querySelectorAll('#app .scr')].map(e => [e.dataset.scr, e.scrollTop])) : {};
   const now = !!(WIDE && WIDE.matches); if (now !== LAY) { LAY = now; if (PV) PV.mo = null; }
-  $('tabs').innerHTML = TABS.map(([k, l]) => `<button data-a="tab" data-v="${k}" class="${TAB === k ? 'on' : ''}" ${TAB === k ? 'aria-current="page"' : ''}>${icon(k)}${l}${k === 'pending' ? `<span class="nb mono" id="pbadge">${P.length + waitOf().makes.length}</span>` : ''}</button>`).join('') + (LAY ? `<div class="st">${pill()}</div>` : '');
+  $('tabs').innerHTML = TABS.map(([k, l]) => `<button data-a="tab" data-v="${k}" class="${TAB === k ? 'on' : ''}" ${TAB === k ? 'aria-current="page"' : ''}>${icon(k)}${l}${k === 'pending' ? `<span class="nb mono" id="pbadge">${P.length + waitN()}</span>` : ''}</button>`).join('') + (LAY ? `<div class="st">${pill()}</div>` : '');
   let h = msg ? `<div class="warn" role="status">${esc(msg)}</div>` : '';
   if (NEWVER) h += `<div class="good newbar" id="verbar"><span style="flex:1">새 버전 <b class="mono">${esc(NEWVER)}</b>이 있어요</span><button class="bt bp sm" data-a="reload">새로 고침</button></div>`;
   const nn = newJobs().length;
