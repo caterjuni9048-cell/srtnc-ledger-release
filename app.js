@@ -62,7 +62,7 @@ function freshJobs(list) {
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.36.1';
+const APP_VERSION = '0.36.2';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -2416,12 +2416,14 @@ function fileLines(j) {
     return `<div class="lb nbf">${esc(nm)}노트북 폴더 저장 기다리는 중 · ${laptop() === 'off' ? '노트북이 켜지면 들어가요' : '노트북이 5분마다 확인해서 넣어요'}</div>`;
   }).join('');
 }
+// 고친 내용은 항목마다 한 줄, 앞에 ✓ (설계 64)
+const chgList = xs => !xs.length ? '' : `<div class="chgs"><b>고친 내용</b>${xs.map(x => `<div>✓ ${esc(x)}</div>`).join('')}</div>`;
 const outWord = o => D.outs.some(x => x.job_id === o.job_id && x.item_key === o.item_key && x.rev === o.rev && !/받기/.test(x.how)) ? '보낸' : '받아 둔';   // 같은 차례를 한 번이라도 카톡으로 냈으면 '보낸'
 function outLines(j) {
   const xs = outStates(j), old = arrived(j);
   return xs.map(x => {
     const it = xs.length > 1 && (x.out.content.items || [])[0], nm = it ? `${it.name} ${it.qty}${it.unit} · ` : '';
-    return x.diff.length && !old ? `<div class="warn outch">${esc(nm)}${outWord(x.out)} 출고증(${tm(x.out.created_at)})과 달라요: ${x.diff.map(esc).join(' · ')}<br>고친 출고증을 다시 보내 주세요.</div>`
+    return x.diff.length && !old ? `<div class="warn outch">${esc(nm)}${outWord(x.out)} 출고증(${tm(x.out.created_at)})과 달라요.${chgList(x.diff)}고친 출고증을 다시 보내 주세요.</div>`
       : `<div class="lb outok">${esc(nm)}${outWord(x.out)} 출고증 ${tm(x.out.created_at)} (${esc(/^팩스/.test(x.out.how) ? '팩스' : x.out.how)}${x.out.rev > 1 ? ' · 변경본' : ''})</div>${old ? '' : faxLine(j, x.key, x.out.rev, nm)}`;
   }).join('');
 }
@@ -2661,7 +2663,7 @@ async function openSlipView(j, key, from, okNo, picks, form) {   // key '*' = �
     const r = await makeSlip(j, it, okNo, picks, key === '~' ? { form } : null); if (!SV || SV.n !== n) return;
     Object.assign(SV, r, { url: URL.createObjectURL(r.png) });
     const phone = isPhone() && canSend(r.pdf);
-    const rv = r.rev > 1 ? `<div class="${r.chg.length ? 'warn' : 'lb'}" id="svrev">변경본이에요(파일 이름 끝 ${esc(SlipMake.revTail(r.rev))}).${r.chg.length ? ` ${outWord(r.was)} 출고증(${tm(r.was.created_at)})에서 바뀐 것: ${r.chg.map(esc).join(' · ')}<br>받는 분께 앞의 출고증 대신 이것을 쓰라고 알려 주세요.` : ''}</div>`
+    const rv = r.rev > 1 ? `<div class="${r.chg.length ? 'warn' : 'lb'}" id="svrev">변경본이에요(파일 이름 끝 ${esc(SlipMake.revTail(r.rev))}).${r.chg.length ? ` ${outWord(r.was)} 출고증(${tm(r.was.created_at)})에서 바뀌었어요.${chgList(r.chg)}받는 분께 앞의 출고증 대신 이것을 쓰라고 알려 주세요.` : ''}</div>`
       : D.outsErr ? '<div class="warn" id="svrev">전에 보낸 기록을 못 읽어서 변경본인지 확인하지 못했어요. 파일 이름에 _변경이 안 붙었을 수 있어요.</div>' : '';
     drawSlipView(it, `${rv}${r.info ? `<div class="lb" id="svinfo">${esc(r.info)}</div>` : ''}${r.names.length ? `<div class="lb" id="svname">품명은 연결해 둔 정식명으로 찍어요: ${r.names.map(esc).join(' · ')}</div>` : ''}${ckBox(j, true)}${r.warn.filter(x => !thinOf(j).length || !/^주소에 시·도 없음/.test(x)).map(x => `<div class="warn">${esc(x)}</div>`).join('')}
     ${r.ask ? `<div class="warn" id="svask">참조에 송장 ${r.ask}톤이 적혀 있어요. 지금 출고증에는 실제 수량(${esc(it.qty)}톤)만 있어요.<button class="bt sm" data-a="svinv" data-v="${r.ask}톤" style="margin-top:8px">비고에 송장 ${r.ask}톤 기준도 함께 적기</button></div>` : ''}
