@@ -7,6 +7,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const tm = iso => { const d = new Date(iso); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 let D = { jobs: [], batches: {}, texts: [], stage: {}, slips: [], outs: [], outsErr: '', files: [], puts: [], devices: [], removed: [], learn: null, days: [], dayMode: '끔', fix: { mode: '끔', need: [], rows: [] } };
 const SLIP_COLS = 'id, job_id, item_id, item_key, status, reasons, rev, stale, mode, out_name, out_folder, cancel_requested, attempts, requested_at, updated_at, snapshot';
+const timeOf = o => o.arrive_time ? { arrive_time: SlipMake.timeText(o.arrive_time) } : {};   // 도착 시간은 어디서나 '오전 7시 30분' 한 모양(설계 59)
 const slipRow = x => ({ ...x, product: x.snapshot?.item?.product }), WAITING = ['요청됨', '처리중', '저장중'], APP_ONLY = '앱에서만 만드는 양식';
 const SLIP_TONE = { '만들어짐': 'ok', '실패': 'rd', '준 결정 필요': 'am', '빈 칸 있음': 'am', '다시 요청 필요': 'am', '취소': '', '요청됨': '', '처리중': '', '저장중': '' };
 const itemKey = (j, it, i) => it.id || `${j.id}:${i}`;
@@ -61,7 +62,7 @@ function freshJobs(list) {
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.34.0';
+const APP_VERSION = '0.34.1';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -125,7 +126,7 @@ let S;
 const demoSave = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
 const demoKey = j => j.ship_type && j.load_date && j.factory ? `${j.load_date}|${j.factory}|${j.ship_type}|1` : null;
 function demoLoad() {
-  D.jobs = S.jobs.filter(j => !j.removed).map(j => ({ ...j, batch_id: demoKey(j) })); D.removed = S.jobs.filter(j => j.removed).map(j => ({ ...j }));
+  D.jobs = S.jobs.filter(j => !j.removed).map(j => ({ ...j, ...timeOf(j), batch_id: demoKey(j) })); D.removed = S.jobs.filter(j => j.removed).map(j => ({ ...j }));
   D.batches = {}; D.jobs.forEach(j => { if (j.batch_id) { const [load_date, factory, ship_type] = j.batch_id.split('|'); D.batches[j.batch_id] = { id: j.batch_id, load_date, factory, ship_type, seq: 1 }; } });
   D.texts = S.texts || []; D.stage = S.stage || {};
 }
@@ -315,7 +316,7 @@ const CloudAPI = {
     const mine = await CloudAPI.slipsOfJobs(jobs.data.map(j => j.id)), has = new Set(mine.map(x => x.id));   // 보이는 건의 출고증은 요청한 날과 상관없이(안 읽으면 '요청 전'으로 잘못 보임)
     D.slips = mine.concat(slips.data.filter(x => !has.has(x.id)).map(slipRow)); D.devices = devs.data;
     SETTINGS = (st.data && st.data[0] && st.data[0].data) || {}; Ship.setConfig(SETTINGS);
-    D.jobs = jobs.data.map(j => ({ ...j, items: (j.ship_items || []).sort((a, b) => a.line_no - b.line_no) }));
+    D.jobs = jobs.data.map(j => ({ ...j, ...timeOf(j), items: (j.ship_items || []).sort((a, b) => a.line_no - b.line_no) }));
     D.removed = gone.data.map(j => ({ ...j, removed: j.hidden_at, items: (j.ship_items || []).sort((a, b) => a.line_no - b.line_no) }));
     D.batches = Object.fromEntries(batches.data.map(b => [b.id, b]));
     D.texts = texts.data.map(t => ({ ...t, target: t.job_id ? 'job:' + t.job_id : 'batch:' + t.batch_id }));
@@ -452,12 +453,12 @@ const API = DEMO ? DemoAPI : CloudAPI;
 // ================= 공통 =================
 // ---- 대기 탭: 한 주 날짜 줄 + 펼치는 달력 + 접은 줄(설계 30) ----
 const addDay = (s, n) => { const [y, m, d] = s.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10); };
-const monOf = s => { const [y, m, d] = s.split('-').map(Number); return addDay(s, -((new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7)); };
+const weekOf = s => { const [y, m, d] = s.split('-').map(Number); return addDay(s, -(new Date(Date.UTC(y, m - 1, d)).getUTCDay())); };   // 그 주 일요일(준 12/29)
 const mdOf = s => `${+s.slice(5, 7)}/${+s.slice(8)}`;
 const PV_BACK = 14;   // 읽는 범위(도착일 14일)
 let PV_FAR = DEMO ? 3650 : 24;   // 상차일이 이보다 앞이면 '날짜 없음'에 모음(가짜 자료는 날짜가 오래돼도 보임)
-let PV = null;   // 보는 자리 {by 기준, day 고른 날, wk 그 주 월요일, mo 펼친 달, chk 확인할 건, open 펼친 건, today}
-const pvReset = () => { const t = kstToday(); PV = { by: 'load_date', day: t, wk: monOf(t), mo: null, chk: null, open: null, today: t }; };
+let PV = null;   // 보는 자리 {by 기준, day 고른 날, wk 그 주 일요일, mo 펼친 달, chk 확인할 건, open 펼친 건, today}
+const pvReset = () => { const t = kstToday(); PV = { by: 'load_date', day: t, wk: weekOf(t), mo: null, chk: null, open: null, today: t }; };
 const pvWord = () => PV.by === 'load_date' ? '상차' : '도착';
 const pvDate = j => { const v = String(j[PV.by] || ''); return /^\d{4}-\d\d-\d\d$/.test(v) && v >= addDay(kstToday(), -PV_FAR) ? v : null; };
 const pvVis = () => D.jobs.filter(j => FILTER === '전체' || j.factory === FILTER);
@@ -465,12 +466,12 @@ const pvOn = d => pvVis().filter(j => pvDate(j) === d);
 const pvPick = j => !arrived(j) && (!j.factory || !j.ship_type), pvMiss = j => !arrived(j) && Ship.missing(j).length > 0;
 const PV_CHK = {   // 날짜와 상관없이 모아 보는 건(고른 공장 안에서)
   fresh: ['신규 승인', l => freshJobs(l)], miss: ['빈 칸', l => l.filter(pvMiss)], pick: ['공장·종류 미정', l => l.filter(pvPick)], none: ['날짜 없음', l => l.filter(j => !pvDate(j))] };
-const pvGo = d => { PV.day = d; PV.wk = monOf(d); PV.mo = null; PV.chk = null; };
+const pvGo = d => { PV.day = d; PV.wk = weekOf(d); PV.mo = null; PV.chk = null; };
 function pvShow(j) { const d = pvDate(j); if (d) pvGo(d); else { PV.chk = 'none'; PV.mo = null; } PV.open = j.id; }
 function pvSync() {   // 그리기 전에 맞춤: 자정 넘김, 펼친 건이 옮겨졌거나 빠짐
   if (!PV) pvReset();
   const t = kstToday();
-  if (PV.today !== t && !sheetOpen()) { if (PV.day === PV.today && !PV.chk && !PV.open && (!PV.mo || LAY)) { PV.day = t; PV.wk = monOf(t); PV.mo = null; } PV.today = t; }
+  if (PV.today !== t && !sheetOpen()) { if (PV.day === PV.today && !PV.chk && !PV.open && (!PV.mo || LAY)) { PV.day = t; PV.wk = weekOf(t); PV.mo = null; } PV.today = t; }
   if (PV.open != null) {
     const j = D.jobs.find(x => String(x.id) === String(PV.open));
     if (!j) { PV.open = null; toast('이 건이 목록에서 빠졌어요.'); }
@@ -489,12 +490,12 @@ function pvCell(d, lo) {
 }
 function pvCal() {
   const t = kstToday(), lo = [addDay(t, -PV_BACK), ...pvVis().map(pvDate).filter(Boolean)].sort()[0], cells = [];
-  if (PV.mo) { let d = monOf(PV.mo + '-01'); do { for (let i = 0; i < 7; i++, d = addDay(d, 1)) cells.push(pvCell(d, lo)); } while (d.slice(0, 7) === PV.mo); }
+  if (PV.mo) { let d = weekOf(PV.mo + '-01'); do { for (let i = 0; i < 7; i++, d = addDay(d, 1)) cells.push(pvCell(d, lo)); } while (d.slice(0, 7) === PV.mo); }
   else for (let i = 0; i < 7; i++) cells.push(pvCell(addDay(PV.wk, i), lo));
   const title = PV.mo ? `${+PV.mo.slice(0, 4)}년 ${+PV.mo.slice(5)}월` : `${mdOf(PV.wk)} ~ ${mdOf(addDay(PV.wk, 6))}`;
-  const away = PV.chk || PV.day !== t || (PV.mo ? PV.mo !== t.slice(0, 7) : PV.wk !== monOf(t));
+  const away = PV.chk || PV.day !== t || (PV.mo ? PV.mo !== t.slice(0, 7) : PV.wk !== weekOf(t));
   return `<div class="pvc" id="pvcal"><div class="pvh"><button class="pvn" data-a="pvmv" data-v="-1" aria-label="이전 ${PV.mo ? '달' : '주'}">◀</button><b id="pvttl">${title}</b><button class="pvn" data-a="pvmv" data-v="1" aria-label="다음 ${PV.mo ? '달' : '주'}">▶</button></div>
-  <div class="pvg">${['월', '화', '수', '목', '금', '토', '일'].map((x, i) => `<span class="w${i === 5 ? ' s' : i === 6 ? ' u' : ''}">${x}</span>`).join('')}${cells.join('')}</div>
+  <div class="pvg">${['일', '월', '화', '수', '목', '금', '토'].map((x, i) => `<span class="w${i === 6 ? ' s' : i === 0 ? ' u' : ''}">${x}</span>`).join('')}${cells.join('')}</div>
   ${PV.mo && PV.mo + '-01' < lo ? `<div class="lb" style="text-align:center">${mdOf(lo)}보다 앞 날짜는 보이지 않아요</div>` : ''}
   <div class="pvf"><span class="pvs" role="group" aria-label="날짜 기준">${[['load_date', '상차일'], ['arrive_date', '도착일']].map(([k, l]) => `<button data-a="pvby" data-v="${k}" class="${PV.by === k ? 'on' : ''}" aria-pressed="${PV.by === k}">${l}</button>`).join('')}</span><span style="flex:1"></span>${away ? '<button class="fc" data-a="pvtoday">오늘</button>' : ''}${LAY ? '' : `<button class="fc ${PV.mo ? 'on' : ''}" data-a="pvmon" aria-expanded="${!!PV.mo}">${PV.mo ? '달력 접기' : '달력'}</button>`}</div></div>`;
 }
@@ -2727,7 +2728,7 @@ function readEdit() {
   const items0 = [...$('sh').querySelectorAll('.it')].map(r => { const o = {}; r.querySelectorAll('[data-f]').forEach(e => o[e.dataset.f] = e.value.trim()); o.row = r; return o; })
     .filter(o => o.product || o.qty), rows = items0.map(o => o.row), items = items0.map(o => ({ id: o.id || undefined, product: o.product, qty: Number(o.qty), unit: o.unit, pallets: o.pallets === '' ? null : Number(o.pallets), use_type: o.use_type || null, lid_color: o.lid_color || null, label: o.label || null }));
   const bad = items.find(i => !i.product || !(i.qty > 0) || (i.pallets != null && !(i.pallets >= 0)));
-  return { patch, items, bad, rows };
+  return { patch: { ...patch, ...timeOf(patch) }, items, bad, rows };
 }
 function curSettings() {   // 서버에 있던 설정 그대로 + 화면에 있는 칸(공장 이름·출고증). 없앤 문자 설정값도 지우지 않고 보존
   const x = JSON.parse(JSON.stringify((DEMO ? S.settings || DEMO_CFG : SETTINGS) || {})), F = Ship.CFG.FACTORY;

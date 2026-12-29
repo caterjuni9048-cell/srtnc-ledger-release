@@ -183,7 +183,7 @@
     const tail = `포(송장${inv}톤기준)`;   // 수량·합계는 늘 실제 수량. 송장 수량은 비고에 같이 보임(준 12/24)
     return {
       date: T(longDate(job.arrive_date)), site: siteText(str(job.site_name).trim(), lay.fields.find(x => x.key === 'site')), addr: T(addr), note: T(depot ? '' : NOTE), sdate: T(shortDate(job.arrive_date)),
-      time: T(job.ship_type === '당착' ? '당일' : str(job.arrive_time)), receiver: T(whoText(job.receiver)), phone: T(str(job.phone)),
+      time: T(job.ship_type === '당착' ? '당일' : timeText(job.arrive_time)), receiver: T(whoText(job.receiver)), phone: T(str(job.phone)),
       name: wet ? { v: w.name, t: w.name, shrink: true } : first('name'), spec: wet ? T(w.spec) : first('spec'),
       qty: { v: kg, t: comma(kg) }, bags: wet ? { v: w.rem, t: w.rem, tail: w.rem.replace(/^\d+/, ''), per: 20, shrink: true } : inv ? { v: bags + tail, t: bags + tail, tail, shrink: true } : { v: bags, t: bags + '포' }, total: { v: sum, t: comma(sum) + ' kg' }, _rows: more,
       _no: shipNo(job, item), _sheet: sheetName(job.site_name, 1, job.dest_addr), _warn: warn,
@@ -199,9 +199,16 @@
     return TITLE.test(t) ? t + '님' : /^[가-힣]{2,4}$/.test(t) ? t + ' 님' : t;
   }
   const siteNoOk = s => /^[가-힣A-Za-z0-9 ]*[가-힣]-\d{1,4}$/.test(str(s).trim());
+  /** 도착 시간 글 한 모양(설계 59, 서버 ship_parse_time 과 같은 규칙): '07:30' → '오전 7시 30분'. 뜻이 확실하지 않으면 적힌 그대로 */
+  function timeText(t) {
+    const s = str(t).trim(), m = /^(오전|오후)?\s*(\d{1,2})(?::(\d{2})(?::\d{2})?|\s*시(?:\s*(\d{1,2})\s*분|\s*(반))?)$/.exec(s); if (!m) return s;
+    const h = +m[2], n = +(m[3] || m[4] || (m[5] ? 30 : 0)), sure = m[2].length === 2 && h < 5 || h >= 5 && h < 12 || h > 12 && h < 24 || m[3] && h === 12;   // 오전·오후 없이도 확실한 것(3시·12시는 모름)
+    if (n > 59 || (m[1] ? !(h >= 1 && h <= 12 || m[1] === '오후' && h > 12 && h < 24) : !sure)) return s;
+    return `${m[1] || (h < 12 ? '오전' : '오후')} ${(h + 11) % 12 + 1}시${n ? ` ${n}분` : ''}`;
+  }
   /** '오전 6시 30분' → 칸 두 개. 12시간 표기만 */
   function splitTime(t) {
-    const m = /^(오전|오후)\s*(\d{1,2})\s*시(?:\s*(\d{1,2})\s*분)?$/.exec(str(t).trim());
+    const m = /^(오전|오후)\s*(\d{1,2})\s*시(?:\s*(\d{1,2})\s*분)?$/.exec(timeText(t));
     if (!m || +m[2] < 1 || +m[2] > 12 || +(m[3] || 0) > 59) return null;
     return { ampm: m[1], v: +m[3] ? `${+m[2]}시${m[3]}분` : +m[2], t: +m[3] ? `${+m[2]}시${m[3]}분` : `${+m[2]} 시` };
   }
@@ -276,12 +283,13 @@
   // ---- 내보낸 출고증과 지금 내용 비교(설계 22): 종이에 찍히는 값만 ----
   const flat = v => str(v).replace(/\s+/g, ' ').trim();
   function paperContent(job, items, keyOf, whole) {   // whole: 현장명이 곧 번호인 양식(출고번호 칸을 따로 안 씀)
-    return { site: flat(job.site_name), addr: flat(job.dest_addr), date: str(job.arrive_date), time: flat(job.arrive_time), dang: job.ship_type === '당착', who: flat(job.receiver), tel: flat(job.phone), inv: flat(job.invoice_note), no: whole ? '' : shipNo(job, items[0]),
+    return { site: flat(job.site_name), addr: flat(job.dest_addr), date: str(job.arrive_date), time: flat(timeText(job.arrive_time)), dang: job.ship_type === '당착', who: flat(job.receiver), tel: flat(job.phone), inv: flat(job.invoice_note), no: whole ? '' : shipNo(job, items[0]),
       items: items.map(x => ({ k: str(keyOf(x)), name: flat(printName(x)), qty: Number(x.qty) || 0, unit: str(x.unit), lid: flat(x.lid_color) })) };
   }
   const PAPER = [['site', '현장명'], ['addr', '주소'], ['date', '도착'], ['time', '시간'], ['who', '인수자'], ['tel', '전화'], ['inv', '송장 표기'], ['no', '출고번호']];
   /** 달라진 것 목록(없으면 빈 목록). a=내보낸 것, b=지금 */
   function diffPaper(a, b) {
+    a = { ...a, time: timeText(a.time) }; b = { ...b, time: timeText(b.time) };   // '07:30'으로 내보낸 것도 같은 시각이면 바뀐 것이 아님
     const out = [], day = v => { const m = /^\d{4}-(\d\d)-(\d\d)$/.exec(str(v)); return m ? `${+m[1]}/${+m[2]}` : str(v); }, show = (k, v) => k === 'date' ? day(v) : str(v);
     for (const [k, t] of PAPER) if (str(a[k]) !== str(b[k])) out.push(`${t} ${show(k, a[k]) || '없음'} → ${show(k, b[k]) || '없음'}`);
     if (!!a.dang !== !!b.dang) out.push(b.dang ? '당착으로 바뀜' : '당착 아님으로 바뀜');
@@ -500,6 +508,6 @@
     }
   }
 
-  const api = { SlipStop, hasSido, fillSido, cleanAddr, stripSite, addrSpot, thinAddr, pastAddrs, ROAD, LOT, ymd, regionName, sheetName, breakAddr, longDate, shortDate, values, refineValues, refineFileName, splitTime, whoText, siteNoOk, nextNo, fileName, guessShort, setPrintNames, setSameNames, nameRow, printName, shipNo, paperContent, diffPaper, revTail, extraRow, invoiceTon, noteTon, rowGrid, place, unzip, zip, setCell, makeXlsx, makePdf, drawPreview, NOTE };
+  const api = { SlipStop, hasSido, fillSido, cleanAddr, stripSite, addrSpot, thinAddr, pastAddrs, ROAD, LOT, ymd, regionName, sheetName, breakAddr, longDate, shortDate, values, refineValues, refineFileName, splitTime, timeText, whoText, siteNoOk, nextNo, fileName, guessShort, setPrintNames, setSameNames, nameRow, printName, shipNo, paperContent, diffPaper, revTail, extraRow, invoiceTon, noteTon, rowGrid, place, unzip, zip, setCell, makeXlsx, makePdf, drawPreview, NOTE };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.SlipMake = api;
 })(typeof window !== 'undefined' ? window : globalThis);
