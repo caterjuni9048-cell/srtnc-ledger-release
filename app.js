@@ -62,7 +62,7 @@ function freshJobs(list) {
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.34.1';
+const APP_VERSION = '0.35.0';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -217,6 +217,12 @@ const DemoAPI = {
   async slipFacts() { if (window.__demoFacts instanceof Error) throw window.__demoFacts; return window.__demoFacts || []; },
   async slipAi() { if (window.__demoAi instanceof Error) throw window.__demoAi; return window.__demoAi || { st: '아직' }; },
   async slipAgain() { window.__demoAi = { st: '아직' }; },
+  // 카톡방 바로 보내기(설계 60). 시험용 손잡이: window.__demoTalk { room, note, rows }
+  async talkView(id) { const T = window.__demoTalk; if (T instanceof Error) throw T; if (!T) return { room: null }; return { room: T.room, host: T.note ? { note: T.note } : null, rows: (T.rows || []).filter(x => x.job === id).map(x => ({ ...x })) }; },
+  async talkAdd(o) { const T = window.__demoTalk, was = T.rows.find(x => x.job === o.job_id && x.key === o.item_key && x.kind === o.kind && ['보냄', '확인 필요'].includes(x.status)); (T.adds = T.adds || []).push(o); if (T.fail) throw new Error(T.fail);
+    if (was && !o.again) return { again: was.at, was: was.status }; T.rows.unshift({ id: o.id, job: o.job_id, key: o.item_key, kind: o.kind, rev: o.rev, status: '대기', at: new Date().toISOString(), content: o.content }); return { id: o.id, status: '대기' }; },
+  async talkCancel(id) { const x = window.__demoTalk.rows.find(y => y.id === id); if (x.status === '대기') x.status = '취소'; return x.status; },
+  async talkAnswer(id, yes) { const x = window.__demoTalk.rows.find(y => y.id === id); x.status = yes ? '보냄' : '실패'; return x.status; },
   async slipPass(id, what, why) { (S.passes = S.passes || []).push({ id, what, why }); },
   async pastJobs() { return S.jobs.filter(x => !x.removed).map(x => ({ ...x })); },
   async slipsOfJobs(ids) { return (S.slips || []).filter(x => ids.includes(x.job_id)).map(x => ({ ...x })); },
@@ -325,6 +331,8 @@ const CloudAPI = {
   },
   slipFacts: id => CloudAPI.rpc('ship_check_facts', { p_job: id }),   // 발주 원문(카톡·문자). 서버 036
   slipAi: id => CloudAPI.rpc('ship_check_ai', { p_job: id }), slipAgain: id => CloudAPI.rpc('ship_check_again', { p_job: id }),   // 노트북 AI가 미리 본 답. 서버 037
+  talkView: id => CloudAPI.rpc('ship_talk_view', { p_job: id }), talkCancel: id => CloudAPI.rpc('ship_talk_cancel', { p_id: id }), talkAnswer: (id, yes) => CloudAPI.rpc('ship_talk_answer', { p_id: id, p_sent: yes }),   // 카톡방 바로 보내기. 서버 040
+  talkAdd: o => CloudAPI.rpc('ship_talk_add', { p_id: o.id, p_job: o.job_id, p_key: o.item_key, p_rev: o.rev, p_kind: o.kind, p_name: o.file_name, p_sha: o.sha, p_size: o.size, p_data: o.data, p_content: o.content, p_again: !!o.again }),
   slipPass: (id, what, why) => CloudAPI.rpc('ship_check_pass', { p_job: id, p_what: what, p_why: why }),
   async pastJobs() {   // 같은 현장의 지난 주소 찾기(설계 48). 숨긴 건은 빼고 최근 120일
     const { data, error } = await sb.from('ship_jobs').select('id, company, site_name, dest_addr, receiver, phone, arrive_date').is('hidden_at', null).not('dest_addr', 'is', null).gte('arrive_date', new Date(Date.now() - 120 * 864e5).toISOString().slice(0, 10)).order('arrive_date', { ascending: false }).limit(500);
@@ -1305,7 +1313,7 @@ async function thinFix(b) {   // 누른 뒤 목록을 새로 읽어, 그 사이 
 }
 // ---- 출고증 확인(설계 57): 만들 때 종이에 찍힐 값을 빠진 것·발주 원문과 다른 것으로 한 칸씩 봄(slipcheck.js). 저절로 고치지 않고, 남았으면 내보내기 전에 한 번만 물음 ----
 const CK_F = { site: '현장명', addr: '하차지', item: '제품·수량', who: '받는 분', tel: '전화', date: '도착 날짜', time: '도착 시간', src: '발주 원문' };
-const CK_ACT = { svkakao: '이대로 보내기', svxl: '이대로 보내기', svfax: '이대로 보내기', svcopy: '이대로 복사', svdown: '이대로 받기', sreq: '이대로 만들기', sre: '이대로 만들기' };
+const CK_ACT = { svtalk: '이대로 보내기', svkakao: '이대로 보내기', svxl: '이대로 보내기', svfax: '이대로 보내기', svcopy: '이대로 복사', svdown: '이대로 받기', sreq: '이대로 만들기', sre: '이대로 만들기' };
 const CK_COL = { site: 'site_name', addr: 'dest_addr', name: 'site_name', who: 'receiver', tel: 'phone' };
 const CK_PASS = new Map(), CK_SRC = new Map();   // 건 → '이대로'를 누른 때의 내용 / 건 → 읽어 온 발주 글 { st: 읽는 중|ok|err, msgs }
 const ckOn = () => (((DEMO ? S.settings : SETTINGS) || {}).slip_check || {}).mode !== '끔' && !!window.SlipCheck;
@@ -2546,7 +2554,7 @@ const nosOf = j => jobForm(j) ? [] : [...new Set(tonsOf(j).length ? tonsOf(j).ma
 const sameNo = (j, no) => no && D.jobs.some(x => x.id !== j.id && nosOf(x).includes(no)) ? [`출고번호 ${no}은(는) 다른 건에도 있어요. 확인해 주세요`] : [];
 const isPhone = () => /Android|iPhone|iPad/i.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 const canSend = f => { try { return !!(navigator.canShare && navigator.share && navigator.canShare({ files: [f] })); } catch (e) { return false; } };
-function svDrop() { if (SV && SV.url) URL.revokeObjectURL(SV.url); SV = null; }
+function svDrop() { clearTimeout(TK_T); if (SV && SV.url) URL.revokeObjectURL(SV.url); SV = null; }
 async function openSlipView(j, key, from, okNo, picks, form) {   // key '*' = 건 전체 한 장, '~' = 말통만 있는 건 한 장(form: 고른 양식)
   const whole = key === '*' || key === '~', it = whole ? null : (j.items || []).find((x, i) => itemKey(j, x, i) === key); if (!whole && !it) return;
   svDrop(); const n = ++SV_N; cur = { slipview: j }; SV = { n, j, key, from, okNo, picks, form }; drawSlipView(it, '<div class="lb" id="svwait">만드는 중… 처음 한 번은 글꼴을 받느라 조금 걸려요.</div>');
@@ -2560,11 +2568,13 @@ async function openSlipView(j, key, from, okNo, picks, form) {   // key '*' = �
     drawSlipView(it, `${rv}${r.info ? `<div class="lb" id="svinfo">${esc(r.info)}</div>` : ''}${r.names.length ? `<div class="lb" id="svname">품명은 연결해 둔 정식명으로 찍어요: ${r.names.map(esc).join(' · ')}</div>` : ''}${ckBox(j, true)}${r.warn.filter(x => !thinOf(j).length || !/^주소에 시·도 없음/.test(x)).map(x => `<div class="warn">${esc(x)}</div>`).join('')}
     ${r.ask ? `<div class="warn" id="svask">참조에 송장 ${r.ask}톤이 적혀 있어요. 지금 출고증에는 실제 수량(${esc(it.qty)}톤)만 있어요.<button class="bt sm" data-a="svinv" data-v="${r.ask}톤" style="margin-top:8px">비고에 송장 ${r.ask}톤 기준도 함께 적기</button></div>` : ''}
     <img id="svimg" src="${SV.url}" alt="출고증 미리보기" style="width:100%;background:#fff;border-radius:8px">
+    <div id="svtalk"></div>
     ${phone ? `<button class="bt bp" data-a="svkakao" data-v="pdf">카톡으로 보내기 (PDF)</button>${canSend(r.png) ? '<button class="bt" data-a="svkakao" data-v="png">카톡으로 보내기 (그림)</button>' : ''}<div class="lb">누르면 앱 고르는 창이 떠요. 카카오톡 → 받는 사람을 고르면 보내져요.</div>`
       : '<button class="bt bp" data-a="svcopy">카톡으로 보내기 (그림 복사)</button><div class="lb">누른 뒤 카톡 대화창에서 Ctrl+V 하면 출고증 그림이 들어가요.</div>'}
     <div id="svxl" style="display:flex;flex-direction:column;gap:10px">${xlBox()}</div>
     <div id="svfax" style="display:flex;flex-direction:column;gap:10px">${faxBox()}</div>
     <div class="btns"><button class="bt" data-a="svdown" data-v="pdf">다운로드 PDF</button><button class="bt" data-a="svdown" data-v="xlsx">다운로드 엑셀</button></div>`);
+    talkLoad();
   } catch (e) {
     if (!SV || SV.n !== n) return;
     if (e && e.code === 'newform') { drawSlipView(it, `<div class="warn" id="sverr">${esc(e.message)}</div><button class="bt bp" data-a="fmpick">양식 파일 넣기</button>`); return; }
@@ -2599,6 +2609,47 @@ function drawSlipView(it, body) {
   <div class="lb" id="shMsg" role="status"></div>`;
   $('sheet').classList.add('on');
 }
+// ---- 정해 둔 카톡방으로 바로 보내기(설계 60): 폰·컴퓨터 어디서 눌러도 노트북의 PC 카톡이 대신 보냄. 누른 것만 한 번, 저절로 다시 안 보냄 ----
+let TK_T = 0;
+const TK_N = { pdf: 'PDF', png: '그림', xlsx: '엑셀' }, TK_ON = ['대기', '보내는 중'];
+const TK_WHY = { '노트북 꺼짐': '노트북이 꺼져 있거나 인터넷이 끊겼어요.', '카톡 꺼짐': '노트북에 카카오톡이 꺼져 있어요.', '카톡 로그인 안 됨': '노트북 카카오톡에 로그인이 안 돼 있거나 잠겨 있어요.', '화면 잠김': '노트북 화면이 잠겨 있어요.' };
+const tkMine = v => ((v.talk || {}).rows || []).filter(x => x.key === v.key);
+async function talkLoad() {   // 창이 열려 있는 동안 상태를 봄. 못 읽어도(SQL 040 없음 포함) 다른 보내기는 그대로
+  const v = SV; clearTimeout(TK_T); if (!v || !v.con) return;
+  let t = null; try { t = await API.talkView(v.j.id); } catch (e) { t = v.talk ? { ...v.talk, bad: true } : null; }
+  if (SV !== v) return; const was = tkMine(v).filter(x => TK_ON.includes(x.status)).map(x => x.id); v.talk = t; drawTalk();
+  if (!t || !t.room) return;
+  if (tkMine(v).some(x => was.includes(x.id) && x.status === '보냄')) { await loadOuts([v.j.id]); if (SV !== v) return; if (TAB === 'pending') render(); }
+  clearTimeout(TK_T); TK_T = setTimeout(talkLoad, window.__tkMs || (tkMine(v).some(x => TK_ON.includes(x.status)) ? 2e3 : 8e3));
+}
+function drawTalk() { const e = $('svtalk'), h = talkBox(); if (e && e.dataset.h !== h) { e.dataset.h = h; e.innerHTML = h; }
+  const on = !!$('svtalk') && !!document.querySelector('#svtalk [data-a=svtalk]:not(:disabled)'); document.querySelectorAll('#sh [data-a=svcopy], #sh [data-a=svkakao][data-v=pdf]').forEach(b => b.classList.toggle('bp', !on)); }   // 바뀐 때만 다시 그림(누르는 사이 단추가 사라지지 않게)
+function talkBox() {
+  const v = SV, t = v && v.talk; if (!t || !t.room) return '';
+  const st = (t.host || {}).note || '노트북 꺼짐', ready = st === '준비됨' && !t.bad, xs = tkMine(v), last = ['pdf', 'png', 'xlsx'].map(k => xs.find(x => x.kind === k)).filter(Boolean);
+  const line = x => { const n = TK_N[x.kind], old = canon(x.content) !== canon(v.con) ? ' (고치기 전 내용)' : '';
+    if (x.status === '대기') return `<div class="row"><span>${n} 노트북이 가져가길 기다리는 중…</span><button class="bt sm" data-a="tkcancel" data-i="${esc(x.id)}">취소</button></div>`;
+    if (x.status === '보내는 중') return `<div class="lb"><b>${n} 보내는 중…</b> 노트북 화면에 카톡이 잠깐 떠요.</div>`;
+    if (x.status === '보냄') return `<div class="lb"><span class="chip ok">보냄</span> ${n} ${tm(x.at)}${old}</div>`;
+    if (x.status === '확인 필요') return `<div class="warn"><b>${n}${old}: 갔는지 방에서 봐 주세요.</b><div>${esc(x.reason || '')}</div><div class="btns" style="margin-top:8px"><button class="bt" data-a="tkyes" data-i="${esc(x.id)}">방에 있어요</button><button class="bt" data-a="tkno" data-i="${esc(x.id)}">방에 없어요</button></div></div>`;
+    return x.status === '취소' && x.reason === '취소했어요' ? '' : `<div class="warn">${n}${old} 안 보냈어요. ${esc(x.reason || '')}</div>`; };
+  const btn = k => v[k] ? `<button class="bt bp" data-a="svtalk" data-v="${k}" ${!ready || v.tkBusy || xs.some(x => TK_ON.includes(x.status)) ? 'disabled' : ''}>${v.tkAgain === k ? TK_N[k] + ' 한 번 더' : TK_N[k]}</button>` : '';
+  return `<section class="cd" aria-label="카톡방으로 바로 보내기"><b>'${esc(t.room)}' 방으로 바로 보내기</b>
+  <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:8px">${btn('pdf')}${btn('png')}${btn('xlsx')}</div>
+  ${v.tkAgain ? `<div class="warn" id="tkagain">${TK_N[v.tkAgain]}${v.tkAgain === 'pdf' ? '는' : '은'} 같은 내용으로 이미 보냈어요(${tm(v.tkWas)}). 또 보내려면 [${TK_N[v.tkAgain]} 한 번 더]를 눌러 주세요.</div>` : ''}
+  <div id="tkst" role="status" style="display:flex;flex-direction:column;gap:8px;margin:8px 0">${last.map(line).join('')}</div>
+  <div class="${ready ? 'lb' : 'warn'}">${t.bad ? '상태를 못 읽었어요. 인터넷을 확인해 주세요.' : ready ? '누르면 노트북 카카오톡이 바로 보내요. 받는 사람을 안 골라도 돼요.' : `${TK_WHY[st] || esc(st)} 지금은 아래 방법으로 보내 주세요.`}</div></section>`;
+}
+async function talkSend(k) {
+  const v = SV, f = v && v[k]; if (!f || !v.talk || v.tkBusy) return;
+  const again = v.tkAgain === k; v.tkBusy = true; v.tkAgain = null; drawTalk(); shSay('');
+  try {
+    const raw = await readBytes(f), r = await API.talkAdd({ id: crypto.randomUUID(), job_id: v.j.id, item_key: v.key, rev: v.rev, kind: k, file_name: f.name, sha: await sha256(raw), size: raw.length, data: b64(raw), content: v.con, again });
+    if (r && r.again) { v.tkAgain = k; v.tkWas = r.again; } else svFile(v, t => { if (SV === v) shSay(t); });
+  } catch (e) { if (SV === v) shSay('못 보냈어요: ' + ((e && e.message) || e)); }
+  v.tkBusy = false; if (SV === v) await talkLoad();
+}
+async function talkDo(b, f) { const v = SV; b.disabled = true; try { await f(b.dataset.i); } catch (e) { if (SV === v) shSay('못 했어요: ' + ((e && e.message) || e)); } if (SV !== v) return; await loadOuts([v.j.id]); if (SV === v) { delete ($('svtalk') || { dataset: {} }).dataset.h; await talkLoad(); if (TAB === 'pending') render(); } }
 async function svSend(kind) {   // 받는 사람 고르기·보내기는 카톡에서 준이 직접
   const f = SV && SV[kind]; if (!f) return;
   try { await navigator.share({ files: [f] }); await svRecord({ pdf: '카톡 PDF', png: '카톡 그림', xlsx: '카톡 엑셀' }[kind], f); }
@@ -2736,6 +2787,7 @@ function curSettings() {   // 서버에 있던 설정 그대로 + 화면에 있�
   x.slip = { enabled: false, auto: false, mode: '시험', form_types: '미정', date_style: '미정', nested_copy: '미정', broken_formula: '미정', save_rule: '미정', folder_alias: {}, kg_per_bag: {}, ...(x.slip || {}) };
   x.ledger = { ...(x.ledger || {}) }; if (!['시험', '실제'].includes(x.ledger.mode)) x.ledger.mode = '끔'; if (!Array.isArray(x.ledger.companies)) x.ledger.companies = [];
   x.slip_check = { ...(x.slip_check || {}) }; if (x.slip_check.mode !== '끔') x.slip_check.mode = '켬'; if (x.slip_check.ai !== '켬') x.slip_check.ai = '끔';
+  x.talk = { ...(x.talk || {}) }; if (x.talk.mode !== '켬') x.talk.mode = '끔';
   x.learn = { ...(x.learn || {}) }; if (!['기록만', '씀'].includes(x.learn.mode)) x.learn.mode = '끔';
   return x;
 }
@@ -2753,7 +2805,9 @@ function openSettings() {
   <div class="fm fst">${SEL('slip.enabled', '출고증 만들기', x.slip.enabled ? '켜기' : '끄기', ['끄기', '켜기'])}
   ${SEL('slip.mode', '저장하는 곳 (시험 = 시험 폴더, 실제 = 회사·제품 폴더)', x.slip.mode, ['시험', '실제'])}
   ${SEL('slip_check.mode', '만들 때 출고증 확인', x.slip_check.mode, ['끔', '켬'])}
-  ${SEL('slip_check.ai', '노트북 AI가 미리 한 번 더 보기', x.slip_check.ai, ['끔', '켬'])}</div>
+  ${SEL('slip_check.ai', '노트북 AI가 미리 한 번 더 보기', x.slip_check.ai, ['끔', '켬'])}
+  ${SEL('talk.mode', '카톡방으로 바로 보내기 (노트북 카톡이 보냄)', x.talk.mode, ['끔', '켬'])}
+  ${F('talk.room', '보낼 카톡방 이름 (카톡에 보이는 그대로)', x.talk.room)}</div>
   <details class="more" ${['form_types', 'date_style', 'nested_copy', 'broken_formula', 'save_rule'].some(k => x.slip[k] === '미정') ? 'open' : ''}><summary>출고증 세부 규칙 (처음에 한 번 정하는 것)</summary><div class="fm fst">${SEL('slip.form_types', '쓸 출고증 양식 (지금은 A형만 만들어요)', x.slip.form_types, ['미정', 'A', 'A,B,C'])}
   ${SEL('slip.date_style', '거래일자 모양', x.slip.date_style, ['미정', '날짜값', '글자'])}
   ${SEL('slip.nested_copy', '폴더 안에 또 들어 있는 사본 폴더', x.slip.nested_copy, ['미정', '뺌', '포함'])}
@@ -2795,6 +2849,7 @@ function readSettings() {   // 준이 바꾼 칸만 얹음(나머지는 서버 �
     else if (k === 'ledger.book2.mode') x.ledger.book2 = { ...x.ledger.book2, mode: v };
     else if (k === 'learn.mode') { if (x.learn.mode === '끔') x.learn.since = new Date().toISOString(); x.learn.mode = v; }   // since: 기록을 시작한 때(그 전에 고친 칸은 자동값을 모름)
     else if (k === 'slip_check.mode' || k === 'slip_check.ai') x.slip_check[k.slice(11)] = v;
+    else if (k === 'talk.mode' || k === 'talk.room') x.talk[k.slice(5)] = v;
     else if (k.startsWith('slip.')) x.slip[k.slice(5)] = v;
     else if (k.includes('.')) { const [f, p] = k.split('.'); x.factories[f][p] = p === 'fax' ? faxClean(v) : v; }
   });
@@ -2996,6 +3051,9 @@ document.addEventListener('click', async e => {
   if (a === 'ckagain') { const j = SV ? SV.j : cur && cur.slips; if (!j) return; b.disabled = true; try { await API.slipAgain(j.id); toast('다시 보게 했어요. ' + (laptop() === 'off' ? '노트북이 켜지면 봐요.' : '5분 안에 봐요.')); } catch (e) { toast('못 했어요: ' + ((e && e.message) || e)); } await ckLoad(j); return; }
   if (a === 'ckre') { const j = SV ? SV.j : cur && cur.slips; if (j) { b.disabled = true; await ckLoad(j); } return; }
   if (CK_ACT[a] && ckHold(b)) return;
+  if (a === 'svtalk') { await talkSend(b.dataset.v); return; }
+  if (a === 'tkcancel') { await talkDo(b, i => API.talkCancel(i)); return; }
+  if (a === 'tkyes' || a === 'tkno') { await talkDo(b, i => API.talkAnswer(i, a === 'tkyes')); return; }
   if (a === 'svkakao') { await svSend(b.dataset.v); return; }
   if (a === 'svxl') { await xlSend(); return; }
   if (a === 'adfix') { await thinFix(b); return; }
