@@ -178,7 +178,8 @@
       const sum = (xs, u) => +xs.filter(i => i.unit === u).reduce((n, i) => n + i.qty, 0).toFixed(3), own = list(job), group = own.concat(...sib.map(list)), q = src.map(i => `${i.name ? i.name + ' ' : ''}${i.qty}${i.unit}`).join(', ');
       const bad = [...new Set(src.concat(own).map(i => i.unit))].filter(u => sum(src, u) !== sum(own, u) && sum(src, u) !== sum(group, u));
       const names = new Map(src.map(i => [itemKey(i.name), i])), one = src.length > 1 && own.length === src.length && own.every(i => names.has(itemKey(i.name))) ? own.find(i => names.get(itemKey(i.name)).qty !== i.qty) : null;
-      const word = i => itemKey(i.name).replace(/\(.*$/, '').replace(/(벽체용|바닥용)$/, ''), lost = own.find(i => word(i) && !itemKey(wide(bi.m.text)).includes(word(i)));
+      const word = i => itemKey(i.name).replace(/철근방청제/g, '방청제').replace(/\(.*$/, '').replace(/(벽체용|바닥용)$/, ''), text = itemKey(wide(bi.m.text)).replace(/철근방청제/g, '방청제');
+      const parts = i => str(i.name).trim().split(/\s+/).map(x => word({ name: x === '철근' ? '' : x })).filter(Boolean), lost = own.find(i => word(i) && !text.includes(word(i)) && !(/방청제/.test(i.name) && parts(i).every(x => text.includes(x))));   // 원문은 공법과 '방청제'를 줄을 나눠 적기도 함(설계 68)
       if (bad.length) put('item', '다름', `원문은 ${bad.map(u => sum(src, u) + u).join(', ')}인데 출고증은 ${bad.map(u => sum(own, u) + u).join(', ')}이에요.${sib.length ? ` (같은 날 다른 건까지 더하면 ${bad.map(u => sum(group, u) + u).join(', ')})` : ''}`, bi, q);
       else if (one) put('item', '다름', `원문은 ${one.name} ${names.get(itemKey(one.name)).qty}${one.unit}인데 출고증은 ${one.qty}${one.unit}이에요.`, bi, q);
       else if (lost) put('item', '헷갈림', `원문에서 '${lost.name}' 이름을 못 찾았어요. 제품이 맞는지 봐 주세요.`, bi, q);

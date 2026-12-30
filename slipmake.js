@@ -49,6 +49,7 @@
   /** 출고증에 찍을 하차지에서 빠진 것: ['시·도', '도로명 주소나 번지'] 가운데 */
   function thinAddr(addr, site) {
     if (!str(addr).trim()) return [];
+    if ([...stripSite(addr, site).matchAll(/\(([^()]*)\)/g)].some(m => hasSido(m[1]) && addrSpot(m[1], ''))) return [];   // '○○화물 영업소(시·도 … 번지)'처럼 괄호 안에 온전한 주소(설계 68)
     return [...(hasSido(cleanAddr(addr, site)) ? [] : ['시·도']), ...(addrSpot(addr, site) ? [] : ['도로명 주소나 번지'])];
   }
   /** 덜 적힌 건에 권할 지난 주소(최근 것부터 3개까지). 회사·전화가 같고 구가 다르지 않은 온전한 주소만. 저절로 바꾸지 않음 */
@@ -84,12 +85,13 @@
     return t;
   }
   /** 긴 주소를 칸 높이 안에서 여러 줄로(설계 21). 띄어쓴 곳에서만, 괄호 안은 안 끊음. 못 넣으면 그대로(place 가 멈춤) */
-  function wrapAddr(t, f, notes) {
+  function wrapAddr(t, f, notes, loose) {
     const room = f.w - 3.7, pt = f.sz * 0.996, fit = x => emW(x) * pt <= room, one = t.replace(/\s*\n\s*/g, ' ').replace(/ {2,}/g, ' ').trim();
     if (!f.h || !f.wrap || t.split('\n').every(fit)) return t;
     const max = Math.floor((f.h + 0.5) / (f.sz * 1.2533)) - notes, out = [];
     for (const w of one.match(/\([^()]*\)|[^\s()]+(?:\([^()]*\)[^\s()]*)?/g) || []) { const l = out[out.length - 1]; if (l !== undefined && fit(l + ' ' + w)) out[out.length - 1] = l + ' ' + w; else out.push(w); }
-    return out.length <= max && out.every(fit) && out.join('').replace(/\s/g, '') === one.replace(/\s/g, '') ? out.join('\n') : t;
+    if (out.length <= max && out.every(fit) && out.join('').replace(/\s/g, '') === one.replace(/\s/g, '')) return out.join('\n');
+    return loose || !/[^\s(]\(/.test(one) ? t : (r => r.includes('\n') ? r : t)(wrapAddr(one.replace(/([^\s(])\(/g, '$1 ('), f, notes, true));   // 글자에 붙은 괄호 때문에 안 들어가면 괄호 앞에서도 나눔(설계 68)
   }
   /** 현장명이 한 줄로는 6pt보다 작아지면 두 줄(가장 고르게 나뉘는 빈칸·물결 뒤)로. 엑셀이 한없이 줄이면 4pt대라 못 읽음(설계 25) */
   const SITE = { min: 6, max: 6.5 };
@@ -107,7 +109,7 @@
 
   // ---- 한 장에 여러 품목 + 송장 수량(설계 20) ----
   /** 톤이 아닌 품목 한 줄. 무게를 아는 것만(지난 출고증 기준) */
-  const PACK = { 말: ['20kg/pail', () => true], 세트: ['20kg/set', p => /철근\s*방청제/.test(p)], 포: ['20kg/지대', p => /바탕\s*조정재/.test(p)] };
+  const PACK = { 말: ['20kg/pail', () => true], 세트: ['20kg/set', p => /방청제/.test(p)], 포: ['20kg/지대', p => /바탕\s*조정재/.test(p)] };
   /** 종이에 찍는 이름(설계 28): 준이 정식명에 연결해 둔 말통 이름만 바꿈(건의 글자는 그대로). 표는 앱이 정식명 목록에서 넣어 줌 */
   let PRINT = new Map();
   const setPrintNames = m => { PRINT = new Map(m); };

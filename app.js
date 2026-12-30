@@ -62,7 +62,7 @@ function freshJobs(list) {
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.38.0';
+const APP_VERSION = '0.38.1';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -1156,7 +1156,8 @@ function cardNames() {   // 대기 건의 이름(중복 뺌)
 }
 function nameState(kind, text) {
   if (badName(text)) return { st: 'bad' };
-  const r = NF.m[nfk(kind, text)]; if (r) return r;
+  const r = NF.m[nfk(kind, text)]; if (r && r.st === 'none' && kind === '제품' && /^철근\s*방청제$|^방청제$/.test(splitMethod(text)[1]) && splitMethod(text)[0] && NM.names.some(n => n.name === '철근방청제' && n.kind === '제품' && n.status === '확정')) return { st: 'ok', name: text, status: '확정' };   // 공법을 붙인 방청제(설계 68)
+  if (r) return r;
   return { st: NM.st === 'err' ? 'err' : 'wait' };
 }
 function markHtml(kind, text) {
@@ -2662,7 +2663,7 @@ const wetForms = () => FM.list.filter(f => f.per !== 'job' && Array.isArray(f.al
 const wetJob = j => (j.items || []).length > 0 && !tonsOf(j).length && !jobForm(j) && wetForms().length > 0;
 const wholeJob = j => !!jobForm(j) || wetJob(j);
 const wetBtn = j => jobBtn(j, '~');
-const WET = /^\s*(코트|코팅|프라이머|구체|강화|침투|방청|액상)/;
+const WET = /^\s*(코트|코팅|프라이머|구체|강화|침투|철근\s*방청|방청|액상)/;
 const wetMatch = j => wetForms().filter(f => (j.items || []).some(x => { const p = String(x.product || '').trim().toLowerCase(); return f.alias.some(a => p.startsWith(a.toLowerCase()) && WET.test(p.slice(a.length))); }));
 function formBar() {
   if (FM.busy) return `<div class="warn" id="fmbar" role="status">${esc(FM.say || '양식 넣는 중…')}</div>`;
@@ -2918,10 +2919,32 @@ async function putForms(file) {
   FM.busy = false; drawForms(); toast(FM.say);
 }
 let cur = null;
-const OPT = (list, v) => list.map(x => `<option value="${esc(x)}" ${x === (v ?? '') ? 'selected' : ''}>${x || '고르기'}</option>`).join('');
-function itemRow(x, i) {   // 칸 차례(data-f)는 적던 내용 되살리기(putDraft)가 그대로 씀
-  const C = (n, h, c = '') => `<label class="itc ${c}"><span>${n}</span>${h}</label>`, S = (f, list, v) => `<select data-f="${f}">${OPT(list, v)}</select>`;
-  return `<div class="it" data-i="${i}">${C('제품', `<input data-f="product" value="${esc(x.product || '')}">`, 'itp')}${C('수량', `<input data-f="qty" inputmode="decimal" value="${esc(x.qty ?? '')}">`)}
+const OPT = (list, v) => list.map(x => `<option value="${esc(x)}" ${x === (v ?? '') ? 'selected' : ''}>${esc(x) || '고르기'}</option>`).join('');
+// ---- 공법 고르기(설계 68): 저장은 '공법 제품' 한 이름. 목록은 확정된 정식명('○○ 프라이머'·'○○ 철근방청제')과 양식 이름에서 뽑음(앱 글에는 상표를 안 적음) ----
+function methods() {
+  const has = new Set(FM.list.flatMap(f => f.per === 'job' ? [f.product] : Array.isArray(f.alias) ? [f.product] : []).filter(Boolean)), all = new Set(has);
+  if (NM.st === 'ok') NM.names.forEach(n => { const m = n.kind === '제품' && n.status === '확정' && /^(\S+)\s+(?:철근방청제|(?:구체강화|코트)?프라이머)(?:\(|$)/.exec(n.name); if (m && !/[()\-#]/.test(m[1])) all.add(m[1]); });
+  return [...all].sort((a, b) => has.has(b) - has.has(a) || a.localeCompare(b, 'ko'));
+}
+/** 제품 이름 → [공법, 나머지]. 공법 뒤에 빈칸이 있을 때만 나눔(붙어 있으면 이름의 일부). 뒤에 공법이 또 있으면 안 나눔(그래야 그대로 저장해도 안 바뀌고 안 막힘) */
+function splitMethod(p) { const m = /^(\S+)(\s+)(\S[\s\S]*)$/.exec(p = String(p || '')); return m && m[2] === ' ' && methods().includes(m[1]) && !hasMethod(m[1], m[3]) && !otherMethod(m[1], m[3]) ? [m[1], m[3]] : ['', p]; }
+const hasMethod = (m, p) => p.startsWith(m) && !/[A-Za-z0-9]/.test(p[m.length] || '');   // 'W'를 골랐을 때 'WJ…'은 다른 이름
+const joinMethod = (m, p) => !m || !p || hasMethod(m, p) ? p : `${m} ${p}`;
+/** 고른 공법과 제품 칸에 적힌 공법이 다르면 그 이름 */
+const otherMethod = (m, p) => m && !hasMethod(m, p) && methods().find(x => x !== m && p.startsWith(x + ' ')) || '';
+const methodOpts = v => OPT([...new Set(['', ...(v ? [v] : []), ...methods()])], v);
+const plainForm = t => { const [k, its] = JSON.parse(t); return JSON.stringify([k, its.map(x => { const o = Object.fromEntries(x); o.product = joinMethod(o.method, o.product || ''); delete o.method; return o; })]); };   // 공법 목록이 늦게 와서 나눠 보인 모양만 다른 것은 같은 내용
+function fillMethods() {   // 정식명·양식 목록이 창을 연 뒤에 오면 고를 것만 채움. 적던 값은 안 건드림
+  if (!cur || !cur.edit || !sheetOpen()) return; const was = dirty();
+  $('sh').querySelectorAll('.it').forEach(r => {
+    const m = r.querySelector('[data-f=method]'), p = r.querySelector('[data-f=product]'), s = !was && !m.value ? splitMethod(p.value) : [m.value, p.value];
+    m.innerHTML = methodOpts(s[0]); m.value = s[0]; p.value = s[1];
+  });
+  if (!was) cur.snap = formNow();
+}
+function itemRow(x, i) {   // 이름표(data-f)는 적던 내용 되살리기(putDraft)가 그대로 씀
+  const C = (n, h, c = '') => `<label class="itc ${c}"><span>${n}</span>${h}</label>`, S = (f, list, v) => `<select data-f="${f}">${OPT(list, v)}</select>`, [me, pr] = x.method === undefined ? splitMethod(x.product) : [x.method, x.product || ''];
+  return `<div class="it" data-i="${i}">${C('공법', `<select data-f="method">${methodOpts(me)}</select>`, 'itm')}${C('제품', `<input data-f="product" value="${esc(pr)}">`, 'itp')}${C('수량', `<input data-f="qty" inputmode="decimal" value="${esc(x.qty ?? '')}">`)}
   ${C('단위', S('unit', ['톤', '포', '말', '세트'], x.unit || '톤'))}${C('빠렛', `<input data-f="pallets" inputmode="decimal" value="${esc(x.pallets ?? '')}">`)}
   ${C('용도', S('use_type', ['', '벽체', '바닥', '없음'], x.use_type))}${C('뚜껑색', S('lid_color', ['', '백색', '황색', '청색', '녹색', '회색', '적색'], x.lid_color))}
   ${C('라벨', S('label', ['', '있음', '무지'], x.label))}<button class="bt br itx" data-a="idel" data-i="${i}">이 품목 빼기</button>
@@ -2947,8 +2970,9 @@ function openEdit(j) {
   <button class="bt" data-a="iadd">품목 더하기</button>
   <div class="sbar"><div class="lb" id="shMsg" role="status"></div><div class="btns"><button class="bt" data-a="close">닫기</button><button class="bt bp" data-a="esave">저장</button></div></div>`;
   $('sheet').classList.add('on'); cur.snap = formNow();
-  const d = draftOf(j.id); if (!d) return; if (d.now === cur.snap) { dropDraft(); return; }   // 이미 저장된 내용
-  const same = d.base === cur.snap; if (same) putDraft(d.now); else dropDraft();   // 그 사이 건이 바뀌었으면 적던 글로 덮지 않음
+  if (NM.st !== 'ok') { const me = cur; loadNames().then(() => { if (cur === me) fillMethods(); }); }
+  const d = draftOf(j.id); if (!d) return; const base = plainForm(cur.snap); if (plainForm(d.now) === base) { dropDraft(); return; }   // 이미 저장된 내용
+  const same = plainForm(d.base) === base; if (same) putDraft(d.now); else dropDraft();   // 그 사이 건이 바뀌었으면 적던 글로 덮지 않음
   $('shT').insertAdjacentHTML('afterend', `<div class="warn" id="eddraft">${same ? '저장 안 한 내용을 이어서 보여 드려요. 저장하려면 [저장]을 눌러 주세요.<button class="bt sm" data-a="edfirst" style="margin-top:8px">처음 내용으로</button>' : '저장 안 한 내용이 있었지만 그 사이 이 건이 바뀌어 넣지 않았어요. 지금 내용을 보고 다시 고쳐 주세요.'}</div>`);
 }
 // ---- 동 찾기(우편번호 서비스, 열쇠 없음). 고르면 하차지 끝에 (동)만 붙임. 찾을 주소만 보내고 회사·사람 이름은 안 보냄 ----
@@ -2995,10 +3019,10 @@ async function openDong(j) {
 function readEdit() {
   const patch = {};
   $('sh').querySelectorAll('[data-k]').forEach(e => { patch[e.dataset.k] = e.value.trim() || null; });
-  const items0 = [...$('sh').querySelectorAll('.it')].map(r => { const o = {}; r.querySelectorAll('[data-f]').forEach(e => o[e.dataset.f] = e.value.trim()); o.row = r; return o; })
-    .filter(o => o.product || o.qty), rows = items0.map(o => o.row), items = items0.map(o => ({ id: o.id || undefined, product: o.product, qty: Number(o.qty), unit: o.unit, pallets: o.pallets === '' ? null : Number(o.pallets), use_type: o.use_type || null, lid_color: o.lid_color || null, label: o.label || null }));
+  const items0 = [...$('sh').querySelectorAll('.it')].map(r => { const o = {}; r.querySelectorAll('[data-f]').forEach(e => o[e.dataset.f] = e.value.trim()); o.row = r; o.two = otherMethod(o.method, o.product); o.product = joinMethod(o.method, o.product); return o; })
+    .filter(o => o.product || o.qty || o.method), rows = items0.map(o => o.row), items = items0.map(o => ({ id: o.id || undefined, product: o.product, qty: Number(o.qty), unit: o.unit, pallets: o.pallets === '' ? null : Number(o.pallets), use_type: o.use_type || null, lid_color: o.lid_color || null, label: o.label || null }));
   const bad = items.find(i => !i.product || !(i.qty > 0) || (i.pallets != null && !(i.pallets >= 0)));
-  return { patch: { ...patch, ...timeOf(patch) }, items, bad, rows };
+  return { patch: { ...patch, ...timeOf(patch) }, items, bad, rows, two: items0.find(o => o.two) };
 }
 function curSettings() {   // 서버에 있던 설정 그대로 + 화면에 있는 칸(공장 이름·출고증). 없앤 문자 설정값도 지우지 않고 보존
   const x = JSON.parse(JSON.stringify((DEMO ? S.settings || DEMO_CFG : SETTINGS) || {})), F = Ship.CFG.FACTORY;
@@ -3300,7 +3324,7 @@ document.addEventListener('click', async e => {
   if (a === 'iadd') { $('items').insertAdjacentHTML('beforeend', itemRow({}, $('items').children.length)); askOff(); keepDraft(); return; }
   if (a === 'idel') { b.closest('.it').remove(); askOff(); keepDraft(); return; }
   if (a === 'esave') {
-    const r = readEdit(); if (r.bad) { $('shMsg').textContent = '품목은 제품 이름과 0보다 큰 수량이 있어야 해요.'; return; }
+    const r = readEdit(); if (r.two) { $('shMsg').textContent = `공법이 두 가지예요(고른 것 ${r.two.method}, 제품 칸 ${r.two.two}). 하나로 맞춰 주세요.`; return; } if (r.bad) { $('shMsg').textContent = '품목은 제품 이름과 0보다 큰 수량이 있어야 해요.'; return; }
     const j = cur.edit; if (await saveSheet(() => API.saveJob(j, r.patch, r.items, j.version), () => r.items.forEach((o, i) => { if (o.id) r.rows[i].querySelector('[data-f=id]').value = o.id; })) && !msg && !cur) { const j2 = job(j.id); if (j2 && needRemake(j2)) { openSlips(j2, '저장했어요. 앞서 만든 출고증과 내용이 달라졌어요.'); $('sh').scrollTop = 0; $('sheet').scrollTop = 0; } }   // 고친 뒤 할 일을 바로 보임
     return;
   }
