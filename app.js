@@ -62,7 +62,7 @@ function freshJobs(list) {
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.41.0';
+const APP_VERSION = '0.41.1';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -1474,10 +1474,11 @@ const CK_COL = { site: 'site_name', addr: 'dest_addr', name: 'site_name', who: '
 const CK_PASS = new Map(), CK_SRC = new Map();   // 건 → '이대로'를 누른 때의 내용 / 건 → 읽어 온 발주 글 { st: 읽는 중|ok|err, msgs }
 const ckOn = () => (((DEMO ? S.settings : SETTINGS) || {}).slip_check || {}).mode !== '끔' && !!window.SlipCheck;
 const ckOff = j => !ckOn() || (arrived(j) && j.arrive_date >= kstToday());   // 오늘 이미 도착한 건은 안 물음
-const ckSee = j => { const s = CK_SRC.get(String(j.id)); return SlipCheck.checkSlip(j, [...new Map(PAST.concat(D.jobs).map(x => [String(x.id), x])).values()], kstToday(), s && s.st === 'ok' ? s.msgs : null); };
+const ownSite = j => !!jobForm(j) && !!String(j.site_name || '').trim();   // 가로형: 현장명은 준이 정해 붙이는 이름이라 원문·지난 건·AI 와 안 견줌(설계 74)
+const ckSee = j => { const s = CK_SRC.get(String(j.id)); return SlipCheck.checkSlip(ownSite(j) ? { ...j, own_site: true } : j, [...new Map(PAST.concat(D.jobs).map(x => [String(x.id), x])).values()], kstToday(), s && s.st === 'ok' ? s.msgs : null); };
 const CK_AI = new Map(), ckAiOn = () => (((DEMO ? S.settings : SETTINGS) || {}).slip_check || {}).ai === '켬';   // 건 → 노트북 AI의 답 { st, cells, note, by, at, stop }
 // AI가 문제로 본 칸. 이 건의 글로 '다름·빠짐'이라 한 것만 확인할 것에 세고, 헷갈림과 주변 대화에서만 나온 것은 참고로만 보임
-const ckAi = j => { const a = ckAiOn() && CK_AI.get(String(j.id)); return a && a.st === '끝' ? (a.cells || []).filter(x => CK_F[x.f] && x.st !== '맞음').map(x => ({ ...x, ask: !x.near && x.st !== '헷갈림' })) : []; };
+const ckAi = j => { const a = ckAiOn() && CK_AI.get(String(j.id)); return a && a.st === '끝' ? (a.cells || []).filter(x => CK_F[x.f] && x.st !== '맞음' && !(x.f === 'site' && ownSite(j))).map(x => ({ ...x, ask: !x.near && x.st !== '헷갈림' })) : []; };
 const ckTodo = j => { if (ckOff(j)) return []; const s = CK_SRC.get(String(j.id)), xs = ckSee(j).cells.filter(x => x.st !== '참고').concat(ckAi(j).filter(x => x.ask)); return s && s.st === '읽는 중' ? xs.concat({ f: 'src', st: '헷갈림', why: '발주 원문을 아직 읽는 중이에요.' }) : xs; };
 async function ckLoad(j) {   // 창을 열 때마다 새로 읽음. 못 읽어도 나머지 확인과 만들기는 그대로
   if (ckOff(j)) return; const k = String(j.id), me = { st: '읽는 중' }; CK_SRC.set(k, me);
@@ -1513,7 +1514,7 @@ function ckAiBox(j, xs) {
   const WHY = { 로그인: '노트북에서 로그인이 풀렸어요.', 사용량: '요금제 사용량을 다 썼어요.', 시간: '너무 오래 걸려서 멈췄어요.', 모양: '답을 알아볼 수 없었어요.', 없음: '노트북에서 AI 프로그램을 못 찾았어요.' };
   const later = off ? '노트북이 켜지면 봐요.' : '노트북이 5분마다 새로 봐요.';
   // 답에 없는 칸은 '맞음'이 아니라 근거를 못 찾은 것. 현장명이 '동네-6' 같은 관리 번호면 AI에게 안 묻는 칸이라 뺌
-  const none = a.st === '끝' ? ['site', 'addr', 'item', 'who', 'date', 'time'].filter(f => !(a.cells || []).some(x => x.f === f) && !(f === 'site' && /^[가-힣]+-\d+$/.test(String(j.site_name || '').trim()))).map(f => CK_F[f]) : [];
+  const none = a.st === '끝' ? ['site', 'addr', 'item', 'who', 'date', 'time'].filter(f => !(a.cells || []).some(x => x.f === f) && !(f === 'site' && (ownSite(j) || SlipMake.siteNoOk(j.site_name)))).map(f => CK_F[f]) : [];
   const line = a.st === '끝' ? (xs.length ? '' : `${tm(a.at)}에 원문과 견줬고 다르게 본 것이 없어요.`) : a.st === '보는 중' ? '지금 보고 있어요. 1분쯤 뒤에 다시 열면 보여요.' : a.st === '바뀜' ? `내용이 바뀌어서 다시 봐야 해요. ${later}` : a.st === '못함' ? `못 봤어요. ${WHY[a.note] || '노트북에서 오류가 났어요.'}` : `아직 안 봤어요. ${later}`;
   return `<div class="ckr" id="svai"><div><b>노트북 ${esc(by)}</b>${xs.length ? ` <span class="chip ${xs.some(x => x.ask) ? 'am' : ''}">다르게 본 것 ${xs.length}가지</span>` : ''}</div>${line ? `<div class="lb">${esc(line)}</div>` : ''}${xs.map(x => `<div style="margin-top:8px"><b>${CK_F[x.f]}</b> <span class="chip ${x.ask ? 'am' : ''}">${x.ask ? x.st : '참고'}</span><div>${esc(x.why || (x.st === '빠짐' ? '원문에 있는 내용이 빠진 것 같아요.' : '원문과 다른 것 같아요.'))}</div><div class="ckq">${x.near ? '앞뒤 대화 · ' : ''}${x.mine ? '보낸 글' : '받은 글'} ${esc(at(x.at))}<br>${esc(x.quote)}</div></div>`).join('')}${xs.length ? '<div class="lb">AI가 본 것이라 틀릴 수 있어요. 맞으면 [수정]에서 고쳐 주세요.</div>' : ''}${none.length ? `<div class="lb">글에서 근거를 못 찾은 칸: ${none.join(', ')}</div>` : ''}${a.st === '못함' ? again : ''}</div>`;
 }
@@ -2935,7 +2936,7 @@ async function makeSlip(j, it, okNo, picks, wet) {   // wet: 말통만 있는 �
   if ((lay.only_for || []).length && !lay.only_for.some(x => String(j.company || '').includes(x))) throw new SlipMake.SlipStop('이 회사는 이 양식을 쓰는 회사가 아니에요. 회사 이름을 확인해 주세요');
   if (!it && (lay.per !== 'job' || canon(lay.names) !== canon(d.names))) throw new Error('양식 이름표가 안 맞아요. 만들지 않았어요');
   const vals = it ? SlipMake.values(j, it, lay, extra, { own }) : SlipMake.refineValues(j, lay);
-  if (!it && okNo !== vals.site.v && siteNames(j).includes(vals.site.v)) { const e = new SlipMake.SlipStop(`${vals.site.v}은(는) 다른 건에도 있는 번호예요`); e.code = 'no'; throw e; }
+  if (!it && okNo !== vals.site.v && SlipMake.siteNoOk(vals.site.v) && siteNames(j).includes(vals.site.v)) { const e = new SlipMake.SlipStop(`${vals.site.v}은(는) 다른 건에도 있는 현장명이에요. 그대로 써도 되면 아래를 눌러 주세요`); e.code = 'no'; throw e; }
   const items = SlipMake.place(vals, lay), gulim = items.some(x => x.font === 'g'), [L, G] = await Promise.all([slipLibs(), gulim ? gulimFont() : null]);
   const img = await createImageBitmap(new Blob([unb64(d.png)], { type: 'image/png' })), c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
   SlipMake.drawPreview(c.getContext('2d'), img, items, lay, { d: 'SlipDotum', g: gulim ? 'SlipGulim' : '' });
@@ -2963,6 +2964,7 @@ async function openSlipView(j, key, from, okNo, picks, form) {   // key '*' = �
       : D.outsErr ? '<div class="warn" id="svrev">전에 보낸 기록을 못 읽어서 변경본인지 확인하지 못했어요. 파일 이름에 _변경이 안 붙었을 수 있어요.</div>' : '';
     drawSlipView(it, `${rv}${r.info ? `<div class="lb" id="svinfo">${esc(r.info)}</div>` : ''}${r.names.length ? `<div class="lb" id="svname">품명은 연결해 둔 정식명으로 찍어요: ${r.names.map(esc).join(' · ')}</div>` : ''}${ownLine(j, it)}${ckBox(j, true)}${r.warn.filter(x => !thinOf(j).length || !/^주소에 시·도 없음/.test(x)).map(x => `<div class="warn">${esc(x)}</div>`).join('')}
     ${r.ask ? `<div class="warn" id="svask">참조에 송장 ${r.ask}톤이 적혀 있어요. 지금 출고증에는 실제 수량(${esc(it.qty)}톤)만 있어요.<button class="bt sm" data-a="svinv" data-v="${r.ask}톤" style="margin-top:8px">비고에 송장 ${r.ask}톤 기준도 함께 적기</button></div>` : ''}
+    <div id="svsite" style="display:flex;justify-content:space-between;align-items:center;gap:8px"><div style="min-width:0;overflow-wrap:anywhere"><span class="lb">현장명</span> <b>${esc(String(j.site_name || '').trim() || '없음')}</b></div><button class="bt sm" data-a="svsite" style="width:auto;flex:none">현장명 고치기</button></div>
     <img id="svimg" src="${SV.url}" alt="출고증 미리보기" style="width:100%;background:#fff;border-radius:8px">
     <div id="svsend" style="display:flex;flex-direction:column;gap:10px"></div>
     <div id="svfax" style="display:flex;flex-direction:column;gap:10px"></div>`);
@@ -2983,16 +2985,21 @@ async function openSlipView(j, key, from, okNo, picks, form) {   // key '*' = �
       <button class="bt bp" data-a="svpick">고른 대로 만들기</button><div class="lb">안 고른 품목은 이 장에 안 적혀요. 고른 것은 저장되지 않아서 다시 열면 또 물어요.</div>`);
       return;
     }
-    if (e && e.code === 'no') {   // 현장명(지역-번호)을 준이 정함. 저절로 저장하지 않음
-      const ns = siteNames(j), want = SlipMake.nextNo(SlipMake.fillSido(j.dest_addr, j.dest_addr), ns);
-      drawSlipView(it, `<div class="warn" id="sverr">${esc(e.message)}</div>
-      <label class="lb" for="svno">현장명(지역-번호)</label><input id="svno" value="${esc(want)}" placeholder="예: 가상-3" autocomplete="off" style="width:100%">
-      <button class="bt bp" data-a="svno">이 번호로 만들기</button>
-      <div class="lb">${/\d$/.test(want) ? '앱에 보이는 건 가운데 가장 큰 번호의 다음이에요. ' : '앱에는 이 지역 번호가 아직 없어요. '}폴더에만 있는 파일 번호는 앱이 몰라요. 누르면 이 건의 현장명으로 저장돼요.</div>`);
-      return;
-    }
+    if (e && e.code === 'no') { drawSite(j, it, e.message); return; }
     drawSlipView(it, `${ckBox(j, true)}<div class="warn" id="sverr">${esc(e && e.name === 'SlipStop' ? '만들지 않았어요 · ' + e.message : '못 만들었어요 · ' + ((e && e.message) || e))}</div>${ownLine(j, it)}`);
   }
+}
+/** 현장명 적기(설계 74): 비었거나 다른 건과 번호가 같을 때, 또는 [현장명 고치기]. 모양은 안 따지고 누르기 전에는 저장 안 함 */
+function drawSite(j, it, why) {
+  const was = String(j.site_name || '').trim(), next = SlipMake.nextNo(SlipMake.fillSido(j.dest_addr, j.dest_addr), siteNames(j)), sure = /\d$/.test(next);
+  cur = { slipview: j, site: true };
+  drawSlipView(it, `${why ? `<div class="warn" id="sverr">${esc(why)}</div>` : ''}
+  <label class="lb" for="svno">현장명 (출고증에 적은 그대로 찍혀요)</label><input id="svno" data-s="svno" value="${esc(was || next)}" maxlength="100" placeholder="예: 가상-3, 가상(바닥)-1" autocomplete="off" style="width:100%">
+  ${was && why && sure ? `<button class="bt sm" data-a="svnext" data-v="${esc(next)}" style="width:auto">다음 번호 ${esc(next)} 넣기</button>` : ''}
+  <button class="bt bp" data-a="svno">이 현장명으로 만들기</button>
+  ${why ? '' : '<button class="bt" data-a="svkeep">그대로 두기</button>'}
+  <div class="lb">${!was ? `${sure ? '넣어 둔 것은 앱에 보이는 건 가운데 가장 큰 번호의 다음이에요. ' : ''}마음대로 바꿔 적어도 돼요. ` : ''}누르면 이 건의 현장명으로 저장돼요.</div>`);
+  cur.snap = formNow();
 }
 // ---- 양식에 없는 제품 직접 적기(설계 65): 제품명·규격·한 포 무게. 내 계정 설정에 기억하고 다음부터 안 물음 ----
 const ownIn = (j, it) => (it ? [it] : j.items || []).filter(x => ownUsed(j, x));
@@ -3323,9 +3330,9 @@ function readSettings() {   // 준이 바꾼 칸만 얹음(나머지는 서버 �
   });
   return x;
 }
-// ---- 적는 창 지키기(설계 26): 수정·설정 창은 바깥 누름·Esc·뒤로 가기로 안 닫히고, 적던 내용은 이 기기에 잠시 보관. 직접 적은 제품(설계 65)은 적기 시작한 뒤부터 ----
+// ---- 적는 창 지키기(설계 26): 수정·설정 창은 바깥 누름·Esc·뒤로 가기로 안 닫히고, 적던 내용은 이 기기에 잠시 보관. 직접 적은 제품(설계 65)과 현장명(설계 74)은 적기 시작한 뒤부터 ----
 const DRAFT = DEMO ? 'ledger_edit_draft_demo' : 'ledger_edit_draft', DRAFT_MS = 24 * 3600e3;
-const writing = () => !!(cur && (cur.edit || cur.settings || (cur.own && cur.snap !== undefined && formNow() !== cur.snap))) && sheetOpen();
+const writing = () => !!(cur && (cur.edit || cur.settings || ((cur.own || cur.site) && cur.snap !== undefined && formNow() !== cur.snap))) && sheetOpen();
 const formNow = () => JSON.stringify([[...$('sh').querySelectorAll('[data-k],[data-s]')].map(e => [e.dataset.k || e.dataset.s, e.value]), [...$('sh').querySelectorAll('.it')].map(r => [...r.querySelectorAll('[data-f]')].map(e => [e.dataset.f, e.value]))]);
 const dirty = () => writing() && cur.snap !== undefined && formNow() !== cur.snap;
 const draftOf = id => { try { const d = JSON.parse(localStorage.getItem(DRAFT) || 'null'); return d && String(d.id) === String(id) && d.uid === (uid || null) && Date.now() - d.at < DRAFT_MS ? d : null; } catch (e) { return null; } };
@@ -3502,14 +3509,17 @@ document.addEventListener('click', async e => {
   if (a === 'fmpick') { if (!FM.busy) $('fmFile').click(); return; }
   if (a === 'fmre') { await needForms(); toast(FM.st === 'ok' ? '양식 목록을 다시 확인했어요.' : '아직 못 불러왔어요. 잠시 뒤 다시 눌러 주세요.'); return; }
   if (a === 'svno') {
-    const j = SV && job(SV.j.id), v = $('svno').value.trim(), from = SV && SV.from, key = SV && SV.key; if (!j) return;
-    if (!SlipMake.siteNoOk(v)) { $('shMsg').textContent = "'지역-번호' 모양으로 적어 주세요. 예: 가상-3"; return; }
+    const j = SV && job(SV.j.id), v = $('svno').value.replace(/\s+/g, ' ').trim(), { from, key, picks, form } = SV || {}; if (!j) return;
+    if (!v) { $('shMsg').textContent = '현장명을 적어 주세요.'; $('svno').focus(); return; }
     b.disabled = true; $('shMsg').textContent = '저장 중…';
     if (j.site_name !== v) await act(() => API.saveJob(j, { site_name: v }));
     if (!SV || SV.key !== key || String(SV.j.id) !== String(j.id)) return;
     const j2 = job(j.id); if (msg || !j2 || j2.site_name !== v) { b.disabled = false; if ($('shMsg')) $('shMsg').textContent = msg || '저장을 확인하지 못했어요. 다시 눌러 주세요.'; return; }
-    await openSlipView(j2, key, from, v); return;
+    await openSlipView(j2, key, from, v, picks, form); return;
   }
+  if (a === 'svsite') { const j = SV && job(SV.j.id); if (j) drawSite(j, /^[*~]$/.test(SV.key) ? null : j.items.find((x, i) => itemKey(j, x, i) === SV.key)); return; }
+  if (a === 'svnext') { $('svno').value = b.dataset.v; $('svno').focus(); return; }
+  if (a === 'svkeep') { const j = SV && job(SV.j.id); if (j) await openSlipView(j, SV.key, SV.from, SV.okNo, SV.picks, SV.form); return; }
   if (a === 'svpick') { const j = SV && job(SV.j.id); if (j) await openSlipView(j, SV.key, SV.from, SV.okNo, [...document.querySelectorAll('.svpk')].filter(x => x.checked).map(x => x.value)); return; }
   if (a === 'svown') { const j = SV && job(SV.j.id); if (!j) return; const it = /^[*~]$/.test(SV.key) ? null : j.items.find((x, i) => itemKey(j, x, i) === SV.key), xs = [...new Set(ownIn(j, it).map(x => String(x.product).trim()))], f = jobForm(j);
     if (xs.length) drawOwn(j, it, xs, f && j.items.some(x => inNames(f, x.product)) ? f.product : '', true); return; }

@@ -35,7 +35,7 @@
     const mix = addr ? splitSite(addr, site) : null;
     if (!site) add('site', '빠짐', '현장명(공사명)이 비어 있어요.');
     else if (addrSpot(site, '') && !WORK.test(site)) add('site', '헷갈림', '현장명 칸에 주소가 적혀 있는 것 같아요.');
-    if (site && !siteNoOk(site)) {
+    if (site && !siteNoOk(site) && !job.own_site) {   // own_site: 현장명을 우리가 정해 붙이는 양식(설계 74)
       const was = kin.find(x => str(x.site_name).trim() && !siteNoOk(x.site_name));
       if (was && siteKey(was.site_name) !== siteKey(site)) add('site', '헷갈림', `같은 회사·같은 전화의 지난 건(${str(was.arrive_date) ? shortDate(was.arrive_date) + ' 도착' : '날짜 모름'}) 현장명과 달라요: ${str(was.site_name).trim()}`, { site: str(was.site_name).trim() }, true);
     }
@@ -159,9 +159,9 @@
     if (d0.dow && d0.dow !== dow) put('date', '헷갈림', `원문의 요일(${d0.dow})이 날짜와 안 맞아요. ${shortDate(arr)}은 ${dow}요일이에요.`, hit[0], `${shortDate(arr)} ${d0.dow}`); else put('date', '맞음', '', hit[0], longDate(arr));
     const bt = pick(b => (day(b).min ?? b.min) !== null), jm = minutes(job.arrive_time), hm = n => `${n < 720 ? '오전' : '오후'} ${n % 720 < 60 ? 12 : Math.floor(n % 720 / 60)}시${n % 60 ? ` ${n % 60}분` : ''}`;
     if (bt && job.ship_type !== '당착') { const n = day(bt).min ?? bt.min; if (jm === null) put('time', '빠짐', `원문에는 ${hm(n)}이에요.`, bt, hm(n)); else put('time', jm === n ? '맞음' : '다름', jm === n ? '' : `원문은 ${hm(n)}인데 출고증은 ${str(job.arrive_time).trim()}이에요.`, bt, hm(n)); }
-    // 현장명: 지역-번호로 쓰는 회사는 원문에 없음
+    // 현장명: 우리가 붙이는 이름(관리 번호, own_site)은 원문에 없음
     const bs = pick(b => b.site);
-    if (bs && !siteNoOk(site)) {
+    if (bs && !siteNoOk(site) && !(job.own_site && site)) {
       if (siteKey(bs.site) === siteKey(site)) put('site', '맞음', '', bs, bs.site);
       else put('site', site ? '다름' : '빠짐', site ? '원문의 공사명과 달라요.' : '원문에는 공사명이 적혀 있어요.', bs, bs.site, { site: bs.site });
     }
