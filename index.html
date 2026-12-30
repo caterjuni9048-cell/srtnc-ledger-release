@@ -194,6 +194,18 @@ body.pc #frlist,body.pc #pllist,body.pc #jnlist{display:grid;grid-template-colum
 @media(max-width:1119px){body.pc[data-tab=home] .tbl.hm{font-size:13px}body.pc[data-tab=home] .tbl.hm td,body.pc[data-tab=home] .tbl.hm th{padding-left:4px;padding-right:4px}body.pc[data-tab=home] .tbl.hm td.wrap{min-width:60px}body.pc[data-tab=home] .tbl.hm .chip{font-size:11.5px;padding-left:6px;padding-right:6px}}
 body.pc #toast{left:calc(50% + 104px);bottom:24px}
 @media(min-width:1000px){.sheet{align-items:center;padding:24px}.sheet .sh{border-radius:20px;max-width:720px;max-height:calc(100vh - 48px)}.sheet .sh:has(#xlpic){max-width:1280px}.sheet .xlpic{max-height:calc(100vh - 330px)}}
+/* ---- [장부] 탭(설계 72) ---- */
+#bkb{display:flex;flex-direction:column;gap:12px;min-width:0}.bxs,.bxl,.bxo{gap:10px;min-width:0}.bxst{display:flex;flex-wrap:wrap;gap:2px 10px;align-items:baseline;font-size:15px}.bxe{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.bxe .bt,.bxm{width:auto;align-self:flex-start}
+.bxl input{width:100%;min-height:46px;border:1px solid #52525B;border-radius:12px;background:#18181B;color:var(--t);padding:0 14px;font-size:16px}.bxl input:focus-visible,.pi:focus-visible{outline:3px solid var(--am);outline-offset:-1px}
+#bxlist{display:flex;flex-direction:column}.pg{display:flex;justify-content:space-between;gap:8px;padding:10px 4px 4px;font-size:13px;color:#D4D4D8}.pg b{font-size:14px;color:var(--t)}
+.pi{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 10px;align-items:center;width:100%;min-height:48px;padding:4px 8px;border:0;border-top:1px solid var(--line);background:none;color:var(--t);font-size:16.5px;text-align:left;cursor:pointer}.pi b{font-size:17px;font-variant-numeric:tabular-nums}.pi b i{font-style:normal;font-weight:400;font-size:13px;color:var(--t2);margin-left:3px}.pi em{grid-column:1/-1;font-style:normal;font-size:13.5px;color:var(--t2)}.pi em .am{color:var(--am)}.pi.z b{color:var(--t2)}.pi span{overflow-wrap:anywhere}
+.ph{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px}.ph h2{margin:0;font-size:21px}.ph .r{display:flex;flex-wrap:wrap;gap:8px;margin-left:auto}.ph .bt{width:auto;padding:0 16px;font-size:14px}
+.nums{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px}.nm{background:#0C0C0E;border:1px solid var(--line);border-radius:12px;padding:8px 12px}.nm span{display:block;font-size:13px;color:var(--t2)}.nm b{font-size:20px;font-variant-numeric:tabular-nums}.nm b i{font-style:normal;font-weight:400;font-size:14px;color:var(--t2)}
+.lt{width:100%;border-collapse:collapse;font-size:14.5px;font-variant-numeric:tabular-nums}.lt th{font-weight:400;font-size:13px;color:var(--t2);text-align:right;padding:6px 10px;border-bottom:1px solid #3F3F46;white-space:nowrap}.lt td{padding:6px 10px;height:35px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}.lt .l{text-align:left}.lt .w{white-space:normal;word-break:keep-all;overflow-wrap:anywhere}.lt td.w{min-width:84px}.lt .i,.phl .i{color:#6EE7B7}.lt .m{color:#B4B4BC}.lt .sep{border-left:1px solid #3F3F46}.lt .no{color:var(--t2);font-size:12px}.lt tbody tr:hover td{background:#18181B}
+.phl{display:flex;flex-direction:column;gap:2px;border-bottom:1px solid var(--line);padding:9px 4px;font-size:14px;color:#D4D4D8;overflow-wrap:anywhere}.phl .t{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;font-size:16px;color:var(--t);font-variant-numeric:tabular-nums}.phl .t b:last-child{margin-left:auto}
+.bxf{align-self:flex-start;max-width:100%;flex-wrap:wrap}body:not(.pc) .bxf{align-self:stretch}body:not(.pc) .ph .r{margin-left:0;width:100%}body:not(.pc) .ph .r .bt{width:100%}
+body.pc .bxg{display:grid;grid-template-columns:minmax(270px,330px) minmax(0,1fr);gap:16px;align-items:start}body.pc .pi{min-height:34px;padding:2px 10px;font-size:15px}body.pc .pi b{font-size:16px}body.pc .pi em{font-size:12.5px;padding-bottom:3px}body.pc .pi:hover{background:#1C1C20}body.pc .pi.on{background:#14203A;box-shadow:inset 0 0 0 2px #60A5FA;border-radius:10px}body.pc .bxl .dys button{min-height:38px;font-size:15px}body.pc .bxs>.dys{align-self:flex-start}
+@media(max-width:1599px){.lt th,.lt td{padding-left:6px;padding-right:6px}.lt{font-size:13.5px}.lt td.m{min-width:190px}body.pc .bxg{grid-template-columns:260px minmax(0,1fr);gap:12px}}
 </style>
 </head>
 <body>
@@ -210,6 +222,7 @@ body.pc #toast{left:calc(50% + 104px);bottom:24px}
 <script src="slipmake.js"></script>
 <script src="slipcheck.js"></script>
 <script src="xlread.js"></script>
+<script src="bookread.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

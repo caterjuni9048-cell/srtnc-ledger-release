@@ -75,8 +75,8 @@
       for (const m of body.matchAll(/<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g)) {
         const ra = at(m[1]); if (yes(ra.hidden)) hideR.add(+ra.r); if (ra.ht) high[+ra.r] = +ra.ht;
         for (const q of (m[2] || '').matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
-          const a = at(q[1]), p = pos(a.r), vm = /<v\b[^>]*>([\s\S]*?)<\/v>/.exec(q[2] || ''), fm = /<f\b[^>]*?(?:\/>|>([\s\S]*?)<\/f>)/.exec(q[2] || ''), raw = vm ? un(vm[1]) : '';
-          const x = { r: p.r, c: p.c, s: +a.s || 0, k: '', v: '', f: fm ? un(fm[1] || '') || '?' : '' };   // '?' = 묶음 식의 뒤쪽 칸(식 글이 없음)
+          const a = at(q[1]), p = pos(a.r), vm = /<v\b[^>]*>([\s\S]*?)<\/v>/.exec(q[2] || ''), fm = /<f\b([^>]*?)(?:\/>|>([\s\S]*?)<\/f>)/.exec(q[2] || ''), fa = fm ? at(fm[1]) : {}, raw = vm ? un(vm[1]) : '';
+          const x = { r: p.r, c: p.c, s: +a.s || 0, k: '', v: '', f: fm ? un(fm[2] || '') || '?' : '' }; if (fa.t === 'shared') x.si = fa.si;   // '?' = 묶음 식의 뒤쪽 칸(식 글이 없음). si = 같은 묶음의 번호
           if (a.t === 's') { x.k = 's'; x.v = S()[+raw] ?? ''; } else if (a.t === 'inlineStr') { x.k = 's'; x.v = texts(q[2]); } else if (a.t === 'str') { x.k = 's'; x.v = raw; } else if (a.t === 'b') { x.k = 'b'; x.v = raw === '1'; } else if (a.t === 'e') { x.k = 'e'; x.v = raw; } else if (a.t === 'd') { x.k = 's'; x.v = raw; } else if (raw !== '') { x.k = 'n'; x.v = +raw; }
           if (x.k === 's' && x.v === '') x.k = ''; out.set(a.r, x);
         }

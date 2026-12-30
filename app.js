@@ -14,7 +14,7 @@ const itemKey = (j, it, i) => it.id || `${j.id}:${i}`;
 let msg = '';
 const ST_WORD = { 사본만: '시험(사본에만)', 교체중: '넣는 중', 처리중: '넣는 중', 대기: '기다림', '생산 대기': '생산 기다림' }, stWord = s => ST_WORD[s] || s;   // 화면에 찍는 말만 바꿈. 판정은 원래 이름으로(설계 45)
 // ---- 5탭 (v0.5.0) ----
-const TABS = [['home', '홈'], ['pending', '대기'], ['input', '입력'], ['history', '기록'], ['settings', '설정']];
+const TABS = [['home', '홈'], ['pending', '대기'], ['input', '입력'], ['book', '장부'], ['history', '기록'], ['settings', '설정']];
 const TAB_OK = t => TABS.some(x => x[0] === t);
 let TAB = TAB_OK(location.hash.slice(1)) ? location.hash.slice(1) : 'home';
 // ---- 컴퓨터용·모바일용 화면(설계 51): 너비 1000px 이상이면 컴퓨터용. 그릴 때 정함. 창이 열린 동안 너비가 바뀌면 닫은 뒤에 바뀜 ----
@@ -22,7 +22,7 @@ const WIDE = window.matchMedia ? window.matchMedia('(min-width:1000px)') : null;
 let LAY = false, JV = false, TODO_ALL = false, FLOWO = null, HF = 'all';   // LAY 컴퓨터용 · JV 모바일에서 건 하나를 보는 중 · FLOWO '장부 반영'을 펼쳤는지 · HF 기록 거르기
 const wide = () => LAY, jobView = () => !LAY && TAB === 'pending' && !!PV && PV.open != null;
 if (WIDE && WIDE.addEventListener) WIDE.addEventListener('change', () => { if (!sheetOpen() && (DEMO || uid)) render(); });
-const ICON = { home: 'M3 11l9-8 9 8v10h-6v-6H9v6H3z', pending: 'M4 5h16v15H4zM4 10h16M8 3v4M16 3v4', input: 'M4 20h4L19 9l-4-4L4 16zM13 7l4 4', history: 'M12 3a9 9 0 100 18 9 9 0 000-18zM12 7v5l3 2', settings: 'M4 7h10M18 7h2M4 17h2M10 17h10M14 4v6M8 14v6',
+const ICON = { home: 'M3 11l9-8 9 8v10h-6v-6H9v6H3z', pending: 'M4 5h16v15H4zM4 10h16M8 3v4M16 3v4', input: 'M4 20h4L19 9l-4-4L4 16zM13 7l4 4', book: 'M4 4h16v16H4zM4 9h16M4 14.5h16M10 9v11', history: 'M12 3a9 9 0 100 18 9 9 0 000-18zM12 7v5l3 2', settings: 'M4 7h10M18 7h2M4 17h2M10 17h10M14 4v6M8 14v6',
   biseo: 'M4 5h16v11H9l-5 4z', get: 'M12 4v11M7 11l5 5 5-5M4 20h16', xl: 'M4 4h16v16H4zM4 10h16M4 15h16M10 4v16' };
 const icon = k => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[k]}"/></svg>`;
 let FILTER = '전체', SERVER = DEMO ? 'demo' : 'wait', TREE = false, toastTimer = null;
@@ -62,7 +62,7 @@ function freshJobs(list) {
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.40.0';
+const APP_VERSION = '0.41.0';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -775,7 +775,7 @@ function pill() {
   if (!LAY && !DEMO) { const [c, t] = SERVER === 'err' ? ['dr', '서버 끊김'] : SERVER !== 'ok' ? ['dx', '연결 중'] : laptop() === 'on' ? ['dg', '연결됨'] : lp; return `<span class="${c}" id="lpstate">● ${t}</span>`; }   // 모바일은 한마디로
   return `<span class="${sv[0]}">● ${sv[1]}</span><span class="${lp[0]}" id="lpstate">● ${lp[1]}</span>${DEMO ? '<span class="dx">● 드라이브 준비 중</span>' : ''}`;
 }
-function go(t, show) { if (!TAB_OK(t)) return; TAB = t; if (t === 'pending') { markSeen(); pvReset(); if (show) show(); } if (t === 'home') HD = HD0(); MC = null; try { history.replaceState(history.state, '', '#' + t); } catch (e) {} REJ = null; render(); try { window.scrollTo(0, 0); } catch (e) {} }
+function go(t, show) { if (!TAB_OK(t)) return; TAB = t; if (t === 'pending') { markSeen(); pvReset(); if (show) show(); } if (t === 'home') HD = HD0(); if (t === 'book') BX.open = false; MC = null; try { history.replaceState(history.state, '', '#' + t); } catch (e) {} REJ = null; render(); try { window.scrollTo(0, 0); } catch (e) {} }
 function toast(text, backId) {
   const el = $('toast'); el.innerHTML = `<span style="flex:1">${esc(text)}</span>${backId ? `<button class="bt sm" data-a="jback" data-j="${esc(backId)}">되살리기</button>` : ''}`;
   el.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(hideToast, 5000);
@@ -1389,10 +1389,11 @@ function render() {
   if (TAB === 'pending') h += (DEMO ? demoBar() : '') + renderPending();
   else if (TAB === 'home') h += renderHome();
   else if (TAB === 'input') h += renderInput();
+  else if (TAB === 'book') h += renderBook();
   else if (TAB === 'history') h += renderHistory();
   else h += renderSettingsTab();
-  const f = TAB === 'input' && document.activeElement && /^in_/.test(document.activeElement.id) ? document.activeElement : null, fs = f && f.tagName === 'INPUT' && f.type !== 'date' ? f.selectionStart : null;   // 입력 중 다시 그려도 커서 그대로
-  const drop = DY.open; $('app').innerHTML = h; DY.open = false; todoFold(); drawHead(); skDraw();
+  const f = ['input', 'book'].includes(TAB) && document.activeElement && /^in_/.test(document.activeElement.id) ? document.activeElement : null, fs = f && f.tagName === 'INPUT' && f.type !== 'date' ? f.selectionStart : null;   // 입력 중 다시 그려도 커서 그대로
+  const drop = DY.open; $('app').innerHTML = h; DY.open = false; todoFold(); drawHead(); bxDraw(); skDraw();
   document.querySelectorAll('#app .scr').forEach(e => { if (scr[e.dataset.scr]) e.scrollTop = scr[e.dataset.scr]; });
   JV = jobView(); if (JV !== was) { if (JV && PV) PV.y = y; try { window.scrollTo(0, JV || TAB !== 'pending' ? 0 : (PV && PV.y) || 0); } catch (e) {} }   // 건을 열면 맨 위로, 목록으로 돌아오면 누르기 전 자리로
   if (f) { const e = $(f.id); if (e) { e.focus({ preventScroll: true }); if (fs != null) e.setSelectionRange(fs, fs); if (drop && f.id === 'in_dprod') dyDrop(true); } }
@@ -1403,7 +1404,7 @@ function render() {
 function drawHead() {   // 위 줄과(모바일에서 건 하나를 볼 때) 아래 고정 단추
   const jv = jobView(), l = jv ? pvItems() : [], j = jv && l.find(x => String(x.id) === String(PV.open)), on = DEMO || uid, t = (TABS.find(x => x[0] === TAB) || [])[1] || '', d = kstToday(), c = document.body.classList;
   c.toggle('pc', LAY); c.toggle('jv', !!j); document.body.dataset.tab = TAB;
-  $('hback').hidden = !j; $('httl').textContent = j ? jobName(j) : LAY ? t : '준의 장부정리'; $('sub').textContent = j ? `${l.length}건 중 ${l.indexOf(j) + 1}번째` : LAY ? Ship.md(d) : t; $('pill').innerHTML = j || LAY ? '' : pill();
+  const bv = bookView(); $('hback').hidden = !j && !bv; $('httl').textContent = j ? jobName(j) : bv ? BX.sel[BX.co].slice(2) : LAY ? t : '준의 장부정리'; $('sub').textContent = j ? `${l.length}건 중 ${l.indexOf(j) + 1}번째` : bv ? bxName() : LAY ? Ship.md(d) : t; $('pill').innerHTML = j || bv || LAY ? '' : pill();
   $('hact').innerHTML = !on ? '' : LAY ? `<button class="bt" data-a="xl">${icon('xl')}엑셀 보기</button>${biseoLink()}${importBtn('bp')}` : `<button class="bt sm" data-a="xl" aria-label="엑셀 장부 보기">${icon('xl')}엑셀</button>`;
   const bs = j ? [...document.querySelectorAll('.pvo [data-a=sview]')] : [], b = bs.length === 1 ? bs[0] : null, bar = $('jobbar'); c.toggle('jb', !!b); bar.hidden = !b; bar.innerHTML = '';
   if (b) { const e = b.cloneNode(false); e.textContent = `${b.textContent.startsWith('고친') ? '고친 출고증' : '출고증'} 보기 · 보내기`; bar.append(e); b.hidden = true; }   // 차가 여러 대면 어느 장인지 골라야 해서 카드 안 단추로
@@ -1804,7 +1805,7 @@ function setDayFix(t) {
 const DY0 = () => ({ date: '', oth: false, book: '', fac: '', text: '', pick: '', qty: '', open: false, hi: -1, ids: {}, more: false, ship: false, row: null, off: null, said: null, from: null, busy: false, day: null });   // day: 왼쪽 달력으로 거른 날(컴퓨터용)
 let DAY_WAIT = 20e3, DY = DY0();   // 생산 입력 한 줄(설계 54): text = 제품 칸 글자, pick = 고른 제품, row = 펼친 줄, said = 방금 적은 줄
 const dyIn2 = x => !!x.book && !!book2() && x.book === book2().name, dyMode = x => (dyIn2(x) ? D.dayMode2 : D.dayMode) || '끔';
-const dayMode = () => [D.dayMode, D.dayMode2].find(m => m && m !== '끔') || '끔', dayItems = (f, b = DY.book) => (((b ? (book2() || {}).items : putCfg().day_items) || {})[f] || []);   // day_items: {공장: [[제품, 단위, '더'?], …]} 생산일보에 시트가 있는 것만(서버 설정). '더' = 찾을 때 뒤로
+const dayMode = () => [D.dayMode, D.dayMode2].find(m => m && m !== '끔') || '끔', dayItems = (f, b = DY.book) => (((b ? (book2() || {}).items : putCfg().day_items) || {})[f] || []);   // day_items: {공장: [[제품, 단위, '더'?], …]} 생산일보에 시트가 있는 것만(서버 설정). '더' = 글자로 찾을 때 뒤로
 const newId = () => window.crypto && crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace(/x/g, () => (Math.random() * 16 | 0).toString(16));
 const DAY_KG = { 톤: 1000, 말: 20, 세트: 20, 포: 20 }, DAY_ST = ['확인 필요', '실패', '생산 대기', '교체중', '처리중', '대기'];
 const kgText = kg => kg >= 1000 ? `${kg / 1000}톤` : `${kg}kg`;
@@ -1824,12 +1825,11 @@ function nameRank(p, text) {   // 0 이름 첫머리, 1 낱말 첫머리, 2·3 �
   at.forEach((i, n) => { const t = p.slice(i).replace(/\s/g, ''); best = Math.min(best, (t.toLowerCase().startsWith(q) ? 0 : hanKeys(t).startsWith(k) || (cho && hanKeys(t, true).startsWith(k)) ? 2 : 9) + (n ? 1 : 0)); });
   return best > 3 ? ((q.length > 1 || hanAt(q) >= 0) && p.replace(/\s/g, '').toLowerCase().includes(q) ? 4 : 9) : best;
 }
-function dyAll() {   // 켜진 장부·공장의 제품 모두. 자주 만드는 것(최근 기록의 생산일 수)부터
-  const made = new Map(); D.days.forEach(y => { if (y.kind !== '생산' || y.status === '취소') return; const k = dyIn2(y) + y.factory + y.product; made.set(k, (made.get(k) || new Set()).add(y.day)); });
-  return dayBooks().flatMap(([b]) => dayFacs(b).flatMap(f => dayItems(f, b).map(([p, u, more], i) => ({ b, f, p, u, i, more: more ? 1 : 0, n: (made.get(!!b + f + p) || { size: 0 }).size })))).sort((x, y) => y.n - x.n || x.more - y.more || x.i - y.i);
+function dyAll() {   // 켜진 장부·공장의 제품 모두. 차례 = 서버 설정의 차례 = 재고 총괄표의 차례(설계 72)
+  return dayBooks().flatMap(([b]) => dayFacs(b).flatMap(f => dayItems(f, b).map(([p, u, more], i) => ({ b, f, p, u, i, more: more ? 1 : 0 }))));
 }
 function dyFind(text = DY.text) {   // 고른 곳 것만. 거기 없으면 다른 곳 것(away)
-  let l = dyAll().map(x => ({ ...x, r: nameRank(x.p, text) })).filter(x => x.r < 9).sort((x, y) => x.r - y.r);   // 같은 등급은 자주 만드는 순 그대로
+  let l = dyAll().map(x => ({ ...x, r: nameRank(x.p, text) })).filter(x => x.r < 9); if (text.trim()) l.sort((x, y) => x.r - y.r || x.more - y.more);   // 같은 등급은 총괄표 차례 그대로
   if (/[a-z0-9]/i.test(text) && l.some(x => x.r < 2)) l = l.filter(x => x.r < 2 || x.r === 4);   // 영문이 그대로 맞으면 한/영 안 바꾼 것으로는 안 봄
   const here = l.filter(x => x.b === DY.book && x.f === DY.fac); return here.length || !text.trim() ? { l: here } : { l, away: l.length > 0 };
 }
@@ -2361,13 +2361,13 @@ async function copySheet(btn, b, s, list, say) {
 }
 // ---- 재고 총괄표 늘 보기(설계 71): 입력 > 생산에서 고른 회사의 생산일보 재고 시트 ----
 const SK_SHEET = '재고총괄', SK_KEY = 'ledger_stock_off', SK_AGE = 300e3, SK = { list: null, at: 0, err: '', busy: false, off: (() => { try { return localStorage.getItem(SK_KEY) === '1'; } catch (e) { return false; } })(), pic: {}, msg: {} };
-const skTag = () => DY.book ? 'b2' : 'a2', skName = () => { const x = dayBooks().find(y => y[0] === DY.book); return x ? bookShort(x[1]) : DY.book ? bookShort(DY.book) : bookShort((putCfg().companies || [])[0] || ''); };
+const skTag = () => TAB === 'book' ? bxTag() : DY.book ? 'b2' : 'a2', skShut = () => SK.off && TAB !== 'book', skName = () => { if (TAB === 'book') return bxName(); const x = dayBooks().find(y => y[0] === DY.book); return x ? bookShort(x[1]) : DY.book ? bookShort(DY.book) : bookShort((putCfg().companies || [])[0] || ''); };
 const skFind = tag => { const l = (SK.list || []).filter(x => x.tag === tag), b = l.length === 1 ? l[0] : null; return { b, s: b && b.sheets.find(x => x.sheet.replace(/\s/g, '') === SK_SHEET) }; };
 const stockBox = () => `<section id="stk" class="stk" aria-label="재고 총괄표"></section>`;
-const skOn = () => TAB === 'input' && !!$('stk') && !SK.off && (DEMO || !!uid) && document.visibilityState !== 'hidden';
+const skOn = () => ['input', 'book'].includes(TAB) && !!$('stk') && !skShut() && (DEMO || !!uid) && document.visibilityState !== 'hidden';
 function skDraw() {   // 화면을 다시 그릴 때마다. 그림은 들고 있던 것을 다시 붙임
   const box = $('stk'); if (!box) return; const tag = skTag(), { b, s } = skFind(tag), p = SK.pic[tag], say = SK.msg[tag] || '', f = box.contains(document.activeElement) ? document.activeElement.dataset : null;
-  let st = ''; if (!SK.off) {
+  let st = ''; if (!skShut()) {
     const again = '<button class="bt sm" data-a="skre">다시</button>';
     if (SK.err && !SK.list) st = `<div class="warn" role="alert">재고표를 못 불러왔어요 · ${esc(SK.err)}</div>${again}`;
     else if (!SK.list) st = '<div class="lb">재고표를 불러오는 중…</div>';
@@ -2380,18 +2380,20 @@ function skDraw() {   // 화면을 다시 그릴 때마다. 그림은 들고 있
     }
     if (SK.err && SK.list) st = `<div class="lb">새로 저장했는지 확인하지 못했어요. 조금 뒤 다시 봐요.</div>` + st;
   }
-  box.innerHTML = `<div class="skh"><b>${esc(skName())} 재고 총괄표</b><span class="lb">${!SK.off && b && b.file_at ? `${tm(b.file_at)}에 저장한 장부` : ''}</span><span class="skb">${SK.off ? '' : `${cpBtns('skcp', b, s)}<button class="bt" data-a="skbig" ${b ? '' : 'disabled'}>크게 보기</button>`}<button class="bt" data-a="skoff" aria-expanded="${!SK.off}">${SK.off ? '펼치기 ▾' : '접기 ▴'}</button></span></div>${SK.off ? '' : `<div class="lb" id="skmsg" role="status" ${say ? '' : 'hidden'}>${esc(say)}</div><div id="skst">${st}</div>`}`;
-  if (SK.off) return;
+  box.innerHTML = `<div class="skh"><b>${esc(skName())} 재고 총괄표</b><span class="lb">${!skShut() && b && b.file_at ? `${tm(b.file_at)}에 저장한 장부` : ''}</span><span class="skb">${skShut() ? '' : `${cpBtns('skcp', b, s)}<button class="bt" data-a="skbig" ${b ? '' : 'disabled'}>크게 보기</button>`}${TAB === 'book' ? '' : `<button class="bt" data-a="skoff" aria-expanded="${!skShut()}">${skShut() ? '펼치기 ▾' : '접기 ▴'}</button>`}</span></div>${skShut() ? '' : `<div class="lb" id="skmsg" role="status" ${say ? '' : 'hidden'}>${esc(say)}</div><div id="skst">${st}</div>`}`;
+  if (skShut()) return;
   if (p && p.el && s && s.key) { box.append(p.el); p.el.scrollLeft = p.x; p.el.scrollTop = p.y; }
   if (f && f.a) { const e = [...box.querySelectorAll(`[data-a="${f.a}"]`)].find(x => x.dataset.v === f.v); if (e) e.focus({ preventScroll: true }); }
   if (skOn()) skLoad();
 }
 const skWide = () => { const w = ($('stk') || {}).clientWidth || 360; return isPhone() || !LAY ? Math.max(w, 1100) : w; };
+const skStale = age => !SK.busy && Date.now() - SK.at > age;
+async function skList() {   // 장부 목록. 재고표와 [장부] 탭이 함께 씀
+  SK.busy = true; SK.at = Date.now();
+  try { SK.list = await API.shotList() || []; SK.err = ''; Object.values(SK.pic).forEach(p => { p.err = ''; }); } catch (e) { SK.err = /PGRST202|could not find/i.test(`${e && e.code} ${e && e.message}`) ? '서버에 엑셀 보기가 아직 안 들어갔어요' : (e && e.message) || String(e); } SK.busy = false;
+}
 async function skLoad(age = SK_AGE) {   // 목록은 오래됐을 때만, 그림은 지문이 바뀌었을 때만
-  if (!SK.busy && Date.now() - SK.at > age) {
-    SK.busy = true; SK.at = Date.now();
-    try { SK.list = await API.shotList() || []; SK.err = ''; Object.values(SK.pic).forEach(p => { p.err = ''; }); } catch (e) { SK.err = /PGRST202|could not find/i.test(`${e && e.code} ${e && e.message}`) ? '서버에 엑셀 보기가 아직 안 들어갔어요' : (e && e.message) || String(e); } SK.busy = false; if ($('stk')) skDraw(); return;
-  }
+  if (skStale(age)) { await skList(); if ($('stk')) skDraw(); return; }
   const tag = skTag(), { b, s } = skFind(tag); if (!s || !s.key) return; const w = skWide(), p = SK.pic[tag] = SK.pic[tag] || { key: '', el: null, x: 0, y: 0, w: 0, err: '', busy: '' };
   const want = s.key + '|' + Math.round(w / 100); if (p.busy === want || p.err || (p.key === s.key && Math.abs(p.w - w) < 100)) return; p.busy = want;
   try {
@@ -2408,8 +2410,110 @@ async function skClick(a, b) {
   if (a === 'skbig') { await openXl({ rel: x.b.rel, sheet: x.s && x.s.sheet }); return; }
   if (a === 'skcp' && x.s) await copySheet(b, x.b, x.s, SK.list, t => { SK.msg[tag] = t; const e = $('skmsg'); if (e && skTag() === tag) { e.textContent = t; e.hidden = !t; } });
 }
-setInterval(() => { if (skOn() && !sheetOpen()) skLoad(); }, 60e3);
-document.addEventListener('visibilitychange', () => { if (skOn()) skLoad(120e3); });
+// ---- [장부] 탭 1단계(설계 72): 서버에 올라온 생산일보 엑셀을 그대로 읽어 제품·줄로 보임. 보기만, 쓰기 없음 ----
+const BX_TABS = [['stock', '재고'], ['day', '생산일보'], ['out', '출고내역'], ['fr', '운반비'], ['jn', '일지']], BX_BOOKS = { out: ['a0', 'a1', 'b0', 'b1', 'p'], fr: ['f0', 'f1'], jn: ['d0', 'd1'] }, BX_N = 22;
+const BX = { tab: 'day', co: 'a', open: false, sel: { a: '', b: '' }, fac: {}, all: false, more: false, q: '', y: 0, bk: {} };   // open 폰에서 제품 하나를 보는 중 · sel 'd:이름'(분말)·'w:이름'(액상)·'o:시트'(총괄표에 없음) · bk 회사별 읽은 장부
+const bxCos = () => [['a', bookShort((putCfg().companies || [])[0] || '첫 회사')], ...(book2() ? [['b', bookShort(book2().name)]] : [])];
+const bxTag = () => BX.co === 'b' ? 'b2' : 'a2', bxName = () => (bxCos().find(x => x[0] === BX.co) || bxCos()[0])[1];
+const bookView = () => !LAY && TAB === 'book' && BX.tab === 'day' && BX.open && !!BX.sel[BX.co];
+const bxOn = () => TAB === 'book' && !!$('bkb') && (DEMO || !!uid) && document.visibilityState !== 'hidden';
+const bxKey = b => [b.rel, ...['a2', 'b2'].map(t => (skFind(t).b || {}).file_at || '')].join('|');   // 이어진 다른 회사 장부만 바뀌어도 다시 읽음
+const bxN = v => v == null || v === '' ? '' : Number(v).toLocaleString('ko-KR', { maximumFractionDigits: 3 });
+const bxDay = d => (d.slice(0, 4) === kstToday().slice(0, 4) ? '' : `'${d.slice(2, 4)} `) + Ship.md(d);
+function renderBook() {
+  if (!bxCos().some(x => x[0] === BX.co)) BX.co = 'a';
+  return `${bookView() ? '' : `<div class="chips intabs" role="group" aria-label="장부 고르기">${BX_TABS.map(([k, n]) => `<button class="fc ${k === BX.tab ? 'on' : ''}" data-a="bxtab" data-v="${k}" aria-pressed="${k === BX.tab}">${n}</button>`).join('')}</div>`}<div id="bkb"></div>`;
+}
+const bxSeg = () => bxCos().length < 2 ? '' : `<div class="dys" role="group" aria-label="회사">${bxCos().map(([k, n]) => `<button data-a="bxco" data-v="${k}" class="${k === BX.co ? 'on' : ''}" aria-pressed="${k === BX.co}">${esc(n)}</button>`).join('')}</div>`;
+const bxRe = '<button class="bt sm" data-a="bxre">다시</button>';
+function bxDraw() {   // 화면을 다시 그릴 때와 장부를 새로 읽었을 때
+  const box = $('bkb'); if (!box) return; const f = box.contains(document.activeElement) ? document.activeElement : null, fd = f && { ...f.dataset }, old = box.querySelector('.scr'), y = old ? old.scrollTop : null;
+  if (BX.tab === 'stock') { if (!$('stk') || !box.contains($('stk'))) { box.innerHTML = `<div class="cd bxs">${bxSeg()}${stockBox()}</div>`; } return; }
+  box.innerHTML = BX.tab === 'day' ? bxDayHtml() : bxListHtml();
+  const now = box.querySelector('.scr'); if (now && y != null) now.scrollTop = y;
+  if (fd && fd.a) { const e = [...box.querySelectorAll(`[data-a="${fd.a}"]`)].find(x => x.dataset.v === fd.v); if (e) e.focus({ preventScroll: true }); }
+  if (f && f.id === 'in_bxq') { const e = $('in_bxq'), n = f.selectionStart; if (e) { e.focus({ preventScroll: true }); try { e.setSelectionRange(n, n); } catch (x) {} } }
+  if (bxOn()) bxLoad();
+}
+async function bxLoad(age = SK_AGE) {   // 목록은 오래됐을 때만, 엑셀은 저장한 때가 바뀌었을 때만
+  if (!bxOn() || BX.tab === 'stock') return; if (skStale(age)) { await skList(); Object.values(BX.bk).forEach(m => { m.bad = ''; }); if ($('bkb')) bxDraw(); return; }
+  if (BX.tab !== 'day' || !SK.list) return; const tag = bxTag(), { b } = skFind(tag); if (!b || !b.has) return;
+  const m = BX.bk[tag] = BX.bk[tag] || { key: '', bad: '', busy: '', err: '', b: null, book: null, s: null, rows: new Map() }, key = bxKey(b); if ([m.key, m.bad, m.busy].includes(key)) return; m.busy = key;
+  try {
+    const nm = t => String(t).normalize('NFC').replace(/\s/g, ''), book = await xlBook(b); await new Promise(r => setTimeout(r, 0));   // 읽기 전에 화면이 먼저 그려지게
+    const s = await BookRead.join(BookRead.stock(book), async f => { const l = SK.list.filter(x => nm(x.name) === nm(f) && x.has); return l.length === 1 ? xlBook(l[0]) : null; });
+    if (m.busy === key) Object.assign(m, { key, b, book, s, err: '', bad: '', rows: new Map(), others: null });
+  } catch (e) { if (m.busy === key) { m.err = (e && e.message) || String(e); m.bad = key; } }
+  if (m.busy !== key) return; m.busy = ''; if ($('bkb') && BX.tab === 'day' && bxTag() === tag) { bxDraw(); drawHead(); }
+}
+function bxRows(m, sheet) { if (!m.rows.has(sheet)) m.rows.set(sheet, BookRead.rows(m.book, sheet)); return m.rows.get(sheet); }
+function bxItem(m) {   // 고른 제품 → {name, u, kg, places: [{f, v, sheet}], link}
+  const k = BX.sel[BX.co], n = k.slice(2), S = m.s;
+  if (k[0] === 'o') return m.book.names.includes(n) ? { name: n, u: '', kg: false, places: [{ f: '', v: null, sheet: n }] } : null;
+  if (k[0] === 'w') { const w = S.wet.find(x => x.name === n); return w && { ...w, places: w.sheet ? [{ f: '', v: w.v, sheet: w.sheet }] : [] }; }
+  const d = S.dry.find(x => x.name === n); return d && { ...d, u: 'kg', kg: true, places: d.fs.filter(x => x.sheet && (x.v || (bxRows(m, x.sheet) || { rows: [] }).rows.length)) };
+}
+const bxPlace = (it, k = BX.co + BX.sel[BX.co]) => it.places.find(x => x.sheet === BX.fac[k]) || it.places.slice().sort((a, b) => (b.v || 0) - (a.v || 0))[0] || null;
+function bxDayHtml() {
+  const tag = bxTag(), { b } = skFind(tag), m = BX.bk[tag], S = m && m.s; let st = '';
+  if (SK.err) st += `<div class="${SK.list ? 'lb' : 'warn'}">${SK.list ? '새로 저장했는지 확인하지 못했어요' : '장부 목록을 못 불러왔어요'} · ${esc(SK.err)}</div>${bxRe}`; else if (!SK.list) st += '<div class="lb">장부를 불러오는 중…</div>';
+  else if (!b) st += '<div class="lb">노트북이 이 회사 생산일보를 아직 안 올렸어요.</div>'; else if (!b.has) st += `<div class="warn">${esc(b.why || '엑셀 파일이 아직 안 올라왔어요.')}</div>`;
+  if (m && m.err) st += `<div class="warn" role="alert">${esc(m.err)}${S ? ' · 아래는 앞서 읽은 장부예요.' : ''}</div><div class="bxe">${bxRe}${b ? '<button class="bt sm" data-a="bxshot" data-v="재고총괄">엑셀 모양으로 보기</button>' : ''}</div>`;
+  else if (b && b.has && (!m || m.key !== bxKey(b))) st += `<div class="lb">${S ? '새로 저장한 장부를 읽는 중…' : '장부를 읽는 중…'}</div>`;
+  if (!S) return `<div class="cd bxs">${bxSeg()}<div role="status">${st}</div></div>`;
+  const line = `<div class="bxst"><b>${tm(m.b.file_at)}에 저장한 장부</b><span class="lb">${esc(m.b.name)} · 보기만 해요</span></div>${st ? `<div role="status" class="bxe">${st}</div>` : ''}`;
+  if (LAY && !BX.sel[BX.co]) BX.sel[BX.co] = 'd:' + S.dry[0].name;
+  if (bookView()) return bxOne(m);
+  const left = `<div class="cd bxl ${LAY ? 'scr' : ''}">${bxSeg()}<input id="in_bxq" autocomplete="off" aria-label="제품 찾기" placeholder="제품 앞글자 (레, v)" value="${esc(BX.q)}"><div id="bxlist">${bxListOf(m)}</div></div>`;
+  return LAY ? `${line}<div class="bxg">${left}${bxOne(m)}</div>` : line + left;
+}
+function bxListOf(m) {
+  const S = m.s, cur = BX.sel[BX.co], hit = n => !BX.q.trim() || nameRank(n, BX.q) < 9, V = (v, u) => v ? `${bxN(v)}<i>${u}</i>` : '-';
+  const row = (k, n, v, u, sub) => `<button class="pi ${k === cur && LAY ? 'on' : ''} ${v ? '' : 'z'}" data-a="bxsel" data-v="${esc(k)}" ${k === cur && LAY ? 'aria-current="true"' : ''}><span>${esc(n)}</span><b>${V(v, u)}</b>${sub ? `<em>${sub}</em>` : ''}</button>`;
+  const d = S.dry.filter(x => hit(x.name)).map(x => { const l = x.fs.filter(f => f.v); return row('d:' + x.name, x.name, x.v, 'kg', [l.length > 1 ? l.map(f => `${esc(f.f)} ${bxN(f.v)}`).join(' · ') : '', x.odd ? '<span class="am">공장을 더한 값과 합계 칸이 달라요</span>' : ''].filter(Boolean).join('<br>')); });
+  const w = S.wet.filter(x => hit(x.name)).map(x => row('w:' + x.name, x.name, x.v, x.u, x.link ? x.lost ? '<span class="am">이어진 장부를 못 읽어 저장된 값이에요</span>' : '다른 회사 장부와 이어진 값' : ''));
+  const o = BX.more || BX.q.trim() ? (m.others = m.others || BookRead.others(m.book, S.used)).filter(hit).map(n => `<button class="pi z ${'o:' + n === cur && LAY ? 'on' : ''}" data-a="bxsel" data-v="${esc('o:' + n)}"><span>${esc(n)}</span><b></b></button>`) : [];
+  return `${d.length ? `<div class="pg"><b>1. 분말제품</b><span>${S.total == null || BX.q.trim() ? '' : `총 합계 ${bxN(S.total)} kg`}</span></div>${d.join('')}` : ''}${w.length ? `<div class="pg"><b>2. 액상제품</b><span>개수</span></div>${w.join('')}` : ''}${BX.q.trim() ? (o.length ? `<div class="pg"><b>총괄표에 없는 제품</b></div>${o.join('')}` : '') : `<button class="bt sm bxm" data-a="bxmore" aria-expanded="${BX.more}">총괄표에 없는 제품 ${BX.more ? `${o.length}개 ▴` : '보기 ▾'}</button>${o.join('')}`}${!d.length && !w.length && !o.length ? '<div class="lb">그런 제품이 없어요.</div>' : ''}`;
+}
+function bxOne(m) {   // 제품 하나의 줄
+  const it = bxItem(m); if (!it) return `<div class="cd bxo"><div class="lb">이 제품이 새 장부의 총괄표에 없어요. 목록에서 다시 골라 주세요.</div></div>`;
+  const p = bxPlace(it), q = p && bxRows(m, p.sheet), head = `${LAY ? `<h2>${esc(it.name)}</h2>` : ''}<span class="lb">${[bxName(), p && p.f ? facName(p.f) : '', p ? `시트 이름 ${p.sheet}` : ''].filter(Boolean).map(esc).join(' · ')}</span>`;
+  if (it.link) return `<div class="cd bxo"><div class="ph">${head}</div><div class="nums"><div class="nm"><span>지금 재고</span><b>${bxN(it.v)} <i>${it.u}</i></b></div></div><div class="lb">${it.lost ? '이어진 장부를 못 읽어 이 장부에 저장된 값이에요.' : '다른 회사 생산일보와 함께 쓰는 재고예요. 줄은 그 장부에 있어요.'}</div>${it.link.name ? `<button class="bt bp" data-a="bxlink" data-v="${esc(it.link.name)}">${esc((bxCos().find(x => x[0] !== BX.co) || ['', '다른 회사'])[1])} ${esc(it.link.name)} 보기</button>` : ''}</div>`;
+  if (!q) return `<div class="cd bxo"><div class="ph">${head}</div><div class="lb">${p ? '이 시트는 모양이 달라 줄로 못 보여요.' : '재고 총괄표가 이 제품의 시트를 가리키지 않아요.'}</div>${p ? `<button class="bt" data-a="bxshot" data-v="${esc(p.sheet)}">엑셀 모양으로</button>` : ''}</div>`;
+  const u = it.kg ? 'kg' : it.u, mo = BookRead.month(q, kstToday().slice(0, 7)), mm = +kstToday().slice(5, 7), bag = m.s.bag.get(p.sheet) ?? q.bagNow, seen = q.rows.filter(x => !x.hide), L = BX.all ? seen : seen.slice(-BX_N), nm = (l, v, x) => `<div class="nm"><span>${l}</span><b>${v == null ? '-' : bxN(v)} <i>${x}</i></b></div>`;
+  const now = p.v == null ? q.now : p.v, note = [q.hidden ? `엑셀에서 숨긴 줄 ${q.hidden}개는 안 보여요` : '', mo.loose ? `${mm}월 수량은 날짜 없는 줄을 뺀 값이에요` : '', q.now != null && q.last != null && Math.abs(q.now - q.last) > .01 ? `합계 줄의 재고(${bxN(q.now)})와 마지막 줄의 재고(${bxN(q.last)})가 달라요` : ''].filter(Boolean);
+  const unit = u ? `(${u})` : '', bagU = q.bag;
+  const table = () => `<div class="tblw"><table class="lt"><thead><tr><th class="l">줄</th><th class="l">날짜</th><th>${q.put}${unit}</th><th>출고${unit}</th><th>재고${unit}</th><th class="l">번호 · 메모</th><th class="l">내용</th>${q.more.map((h, i) => `<th class="${i ? '' : 'sep'} ${bagU || h !== '제품명' ? '' : 'l'}">${esc(h)}</th>`).join('')}</tr></thead><tbody>${L.map(x => `<tr><td class="l no">${x.r}</td><td class="l">${x.day ? bxDay(x.day) : esc(x.label)}</td><td class="i">${x.i ? bxN(x.i) : ''}</td><td>${x.o ? bxN(x.o) : ''}</td><td><b>${bxN(x.s)}</b></td><td class="l w">${esc(x.a)}</td><td class="l w m">${esc(x.b)}</td>${x.more.map((v, i) => `<td class="${i ? '' : 'sep'} ${typeof v === 'string' ? 'l w' : ''}">${typeof v === 'number' ? (v || i === 2 ? bxN(v) : '') : esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+  const cards = () => L.slice().reverse().map(x => { const t = bagU ? [x.more[0] ? `지대 ${bxN(x.more[0])}장 입고` : '', x.more[1] ? `지대 ${bxN(x.more[1])}장 사용` : ''] : [q.more.map((h, i) => x.more[i] === '' || x.more[i] === 0 ? '' : typeof x.more[i] === 'number' ? bxN(x.more[i]) : x.more[i]).filter(Boolean).join(' ')];
+    return `<div class="phl"><div class="t"><b>${x.day ? bxDay(x.day) : esc(x.label) || '날짜 없음'}</b>${x.i ? `<span class="i">${q.put} +${bxN(x.i)}</span>` : ''}${x.o ? `<span>출고 -${bxN(x.o)}</span>` : ''}<b>${bxN(x.s)}</b></div><div>${[x.a, x.b, ...t].filter(Boolean).map(esc).join(' · ')}</div></div>`; }).join('');
+  const more = seen.length > BX_N ? `<button class="bt sm bxm" data-a="bxall">${BX.all ? `마지막 ${BX_N}줄만 보기` : `앞 줄 ${seen.length - BX_N}개 더 보기`}</button>` : '';
+  return `<div class="cd bxo"><div class="ph">${head}<span class="r"><button class="bt" data-a="bxshot" data-v="${esc(p.sheet)}">엑셀 모양으로</button>${openBtn('book', m.b.rel, '노트북 엑셀로 열기')}</span></div>
+  ${it.places.length > 1 ? `<div class="dys bxf" role="group" aria-label="공장">${it.places.map(x => `<button data-a="bxfac" data-v="${esc(x.sheet)}" class="${x === p ? 'on' : ''}" aria-pressed="${x === p}">${esc(x.f)} ${bxN(x.v)}</button>`).join('')}</div>` : ''}
+  <div class="nums">${nm('지금 재고', now, it.places[0].f ? 'kg' : it.u)}${bag || q.bag ? nm('지대 재고', bag, '장') : ''}${nm(`${mm}월 ${q.put}`, mo.i, u)}${nm(`${mm}월 출고`, mo.o, u)}</div>${note.map(t => `<div class="warn">${t}</div>`).join('')}
+  ${!seen.length ? '<div class="lb">아직 적은 줄이 없어요.</div>' : LAY ? more + table() : cards() + more}</div>`;
+}
+function bxListHtml() {   // 출고내역·운반비·일지: 지금의 엑셀 보기 창으로
+  const l = SK.list && BX_BOOKS[BX.tab].map(t => SK.list.find(x => x.tag === t)).filter(Boolean);
+  return `<div class="cd bxs">${SK.err ? `<div class="warn" role="alert">장부 목록을 못 불러왔어요 · ${esc(SK.err)}</div>${bxRe}` : ''}${!SK.list ? (SK.err ? '' : '<div class="lb">장부를 불러오는 중…</div>') : !l.length ? '<div class="lb">노트북이 이 장부를 아직 안 올렸어요.</div>' : `<div class="lb">누르면 실제 엑셀 모양으로 열려요.</div>${l.map(b => `<button class="pkrow" data-a="bxbook" data-v="${esc(b.rel)}"><b>${esc(xlName(b))}</b><span class="lb" style="display:block">${esc(xlFolder(b))}${b.file_at ? ` · ${tm(b.file_at)} 저장` : ''}</span></button>`).join('')}`}</div>`;
+}
+function bxShut() { BX.open = false; render(); try { window.scrollTo(0, BX.y); } catch (e) {} const e = [...document.querySelectorAll('[data-a=bxsel]')].find(x => x.dataset.v === BX.sel[BX.co]); if (e) e.focus({ preventScroll: true }); }
+function bxPick(k) { BX.sel[BX.co] = k; BX.all = false; if (!LAY) { if (!BX.open) BX.y = window.scrollY || 0; BX.open = true; } render(); if (!LAY) { try { window.scrollTo(0, 0); } catch (e) {} } }
+async function bxClick(a, b) {
+  const v = b.dataset.v;
+  if (a === 'bxtab') { BX.tab = v; BX.open = false; render(); const e = document.querySelector(`[data-a=bxtab][data-v="${v}"]`); if (e) e.focus({ preventScroll: true }); }
+  else if (a === 'bxco') { if (v === BX.co) return; BX.co = v; BX.all = false; BX.q = ''; render(); const e = document.querySelector(`[data-a=bxco][data-v="${v}"]`); if (e) e.focus({ preventScroll: true }); }
+  else if (a === 'bxsel') bxPick(v);
+  else if (a === 'bxlink') { BX.co = BX.co === 'a' ? 'b' : 'a'; BX.q = ''; bxPick('w:' + v); }
+  else if (a === 'bxfac') { BX.fac[BX.co + BX.sel[BX.co]] = v; BX.all = false; bxDraw(); }
+  else if (a === 'bxall') { BX.all = !BX.all; bxDraw(); }
+  else if (a === 'bxmore') { BX.more = !BX.more; bxDraw(); }
+  else if (a === 'bxre') { SK.at = 0; SK.err = ''; Object.values(BX.bk).forEach(m => { m.bad = m.err = ''; }); bxDraw(); }
+  else if (a === 'bxbook') await openXl({ rel: v });
+  else if (a === 'bxshot') { const x = skFind(bxTag()).b, s = x && x.sheets.find(y => y.sheet === v || y.sheet.replace(/\s/g, '') === v); if (x) await openXl({ rel: x.rel, sheet: s ? s.sheet : v }); }
+}
+document.addEventListener('input', e => { if (!e.target || e.target.id !== 'in_bxq') return; BX.q = e.target.value; const m = BX.bk[bxTag()], l = $('bxlist'); if (m && m.s && l) l.innerHTML = bxListOf(m); });
+setInterval(() => { if (sheetOpen()) return; if (bxOn()) bxLoad(); if (skOn()) skLoad(); }, 60e3);
+document.addEventListener('visibilitychange', () => { if (bxOn()) bxLoad(120e3); if (skOn()) skLoad(120e3); });
 { let t = 0; window.addEventListener('resize', () => { clearTimeout(t); t = setTimeout(() => { if (skOn()) skLoad(); }, 400); }); }
 async function getPutFile(b) {
   const me = LV, i = +b.dataset.v, say = t => { if (LV === me && $('shMsg')) $('shMsg').textContent = t; }; if (!me || !me.files || !me.files[i]) return;
@@ -3244,7 +3348,7 @@ const askOff = () => { const e = $('shask'); if (e) e.remove(); };
 let HW = 0, HT = false, HN = 0;   // HW 칸을 빼는 중 · HT 뒤로 가기를 받은 뒤 아직 안 누름(이때 넣은 칸은 크롬이 건너뛰어서 누를 때까지 기다림) · HN 빼기 되풀이 수
 const histNow = () => { const x = history.state; return (x && x.sheet) || 0; };
 const innerView = () => SV && SV.from === 'slips' ? 'slips' : cur && cur.link && LK && LK.pick ? 'link' : cur && cur.books && BK.open ? 'books' : cur && cur.xl && XV && XV.book ? 'xl' : '';
-const sheetDepth = () => (jobView() ? 1 : 0) + (!sheetOpen() ? 0 : writing() ? 3 : innerView() ? 2 : 1);   // 모바일에서 건 하나를 보는 화면도 한 칸.   // 적는 창은 연달아 눌러도 묻기에 머물게 셋
+const sheetDepth = () => (jobView() || bookView() ? 1 : 0) + (!sheetOpen() ? 0 : writing() ? 3 : innerView() ? 2 : 1);   // 모바일에서 건 하나를 보는 화면도 한 칸.   // 적는 창은 연달아 눌러도 묻기에 머물게 셋
 function histSync() {
   if (HW) return;
   const want = sheetDepth(), n = histNow(); if (!want) HT = false; if (n === want) { HN = 0; return; }
@@ -3254,7 +3358,7 @@ function histSync() {
   } catch (e) {}
 }
 function stepBack() {   // 화면의 [뒤로]·[취소]·[← 목록]·[닫기]와 같은 동작
-  if (!sheetOpen()) { if (jobView()) { PV.open = null; render(); } return; }
+  if (!sheetOpen()) { if (jobView()) { PV.open = null; render(); } else if (bookView()) bxShut(); return; }
   const v = innerView();
   if (v === 'slips') { const j = D.jobs.find(x => String(x.id) === String(SV.j.id)); svDrop(); if (j) openSlips(j); else closeSheet(); }
   else if (v === 'link') { if (!LK.saving) { LK.pick = null; drawLink(); } }
@@ -3302,6 +3406,7 @@ document.addEventListener('click', async e => {
   if (/^cg/.test(a)) { await chgClick(a, b); return; }
   if (a === 'dong') { const j = job(b.dataset.j); if (j) await openDong(j); else await lost(); return; }
   if (a === 'filter') { FILTER = b.dataset.v; PV.open = null; render(); return; }
+  if (a === 'pvback' && bookView()) { bxShut(); return; }
   if (a.startsWith('pv')) { pvAct(a, b); return; }
   if (a === 'tree') { TREE = !TREE; render(); return; }
   if (a === 'dtog') { if (b.dataset.v === 'laptop') DEMO_LAPTOP = !DEMO_LAPTOP; if (b.dataset.v === 'schema') DEMO_SCHEMA = !DEMO_SCHEMA; if (b.dataset.v === 'reject') { DEMO_REJECT = !DEMO_REJECT; REJ = null; } render(); return; }
@@ -3314,6 +3419,7 @@ document.addEventListener('click', async e => {
   if (a === 'hf') { HF = b.dataset.v; render(); const e = document.querySelector(`[data-a=hf][data-v=${HF}]`); if (e) e.focus({ preventScroll: true }); return; }
   if (a.startsWith('xl')) { await xlClick(a, b); return; }
   if (a.startsWith('sk')) { await skClick(a, b); return; }
+  if (a.startsWith('bx')) { await bxClick(a, b); return; }
   if (a === 'reset') { S = SEED(); demoSave(); DEMO_LAPTOP = DEMO_SCHEMA = DEMO_REJECT = false; REJ = null; clearTimeout(sigTimer); DEFER = AGAIN = false; setSeen(new Date().toISOString()); try { localStorage.removeItem(FRESH_KEY); } catch (e) {} await refresh(); return; }
   if (a === 'import') { await runImport(false); return; }
   if (a === 'newgo') { FILTER = '전체'; go('pending', () => { PV.chk = 'fresh'; }); return; }
