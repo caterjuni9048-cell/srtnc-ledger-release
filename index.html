@@ -133,6 +133,11 @@ summary{list-style:none;cursor:pointer}summary::-webkit-details-marker{display:n
 .xlbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.xlbar select{flex:1;min-width:140px}.xlz{display:flex;gap:6px;align-items:center}
 .xlb{grid-template-columns:repeat(auto-fit,minmax(130px,1fr))}#xlst{display:flex;flex-direction:column;gap:8px}#xlst:empty{display:none}#xlst .bt{align-self:flex-start}
 .xlpic{flex:none;overflow:auto;scrollbar-gutter:stable;max-height:62vh;background:#fff;border-radius:8px;border:1px solid #bbb}.xlpic:empty{height:0;border-width:0 1px;border-color:transparent}.xlpic>div{width:var(--w)}.xlpic canvas{display:block}.xlpic .lb{color:#333;padding:8px}
+/* ---- 재고 총괄표(설계 71) ---- */
+.stk{display:flex;flex-direction:column;gap:10px;min-width:0;border-top:1px solid var(--line);padding-top:12px}.skh{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}.skh>b{font-size:17px}.skb{margin-left:auto;display:flex;flex-wrap:wrap;gap:8px}.skb .bt{width:auto;min-height:40px!important;padding:6px 14px;font-size:14px}#skst{display:flex;flex-direction:column;gap:8px}#skst:empty{display:none}#skst .bt{align-self:flex-start}
+.skpic{overflow:auto;background:#fff;border:1px solid #bbb;border-radius:8px;overscroll-behavior-x:contain}.skc{display:block;width:100%;min-width:1100px;height:auto}body.pc .skc{min-width:0}.skpic:focus-visible{outline:3px solid var(--am);outline-offset:-3px}
+body.pc .stk{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px}.cpb{grid-template-columns:1fr 1fr}
+@media(max-width:999px){.skb{margin-left:0;width:100%;display:grid;grid-template-columns:1fr 1fr}.skb .bt{width:100%;min-height:44px!important}}
 /* ---- 모바일용 ---- */
 body:not(.pc) header{padding:10px 16px}body:not(.pc) header>b{font-size:19px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}body:not(.pc) .pill{padding:3px 8px;border:0}body:not(.pc) #hact .bt{padding:4px 12px}body.jv #httl{flex:1 1 0}body.jv header .sub{white-space:nowrap}
 body.jv .pvo>.cd>.top>b{display:none}body.jv .pvo>.cd{border:0;background:none;padding:0;border-radius:0}
@@ -204,6 +209,7 @@ body.pc #toast{left:calc(50% + 104px);bottom:24px}
 <script src="ship.js"></script>
 <script src="slipmake.js"></script>
 <script src="slipcheck.js"></script>
+<script src="xlread.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

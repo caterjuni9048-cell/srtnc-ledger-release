@@ -62,7 +62,7 @@ function freshJobs(list) {
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.39.0';
+const APP_VERSION = '0.40.0';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -1392,7 +1392,7 @@ function render() {
   else if (TAB === 'history') h += renderHistory();
   else h += renderSettingsTab();
   const f = TAB === 'input' && document.activeElement && /^in_/.test(document.activeElement.id) ? document.activeElement : null, fs = f && f.tagName === 'INPUT' && f.type !== 'date' ? f.selectionStart : null;   // 입력 중 다시 그려도 커서 그대로
-  const drop = DY.open; $('app').innerHTML = h; DY.open = false; todoFold(); drawHead();
+  const drop = DY.open; $('app').innerHTML = h; DY.open = false; todoFold(); drawHead(); skDraw();
   document.querySelectorAll('#app .scr').forEach(e => { if (scr[e.dataset.scr]) e.scrollTop = scr[e.dataset.scr]; });
   JV = jobView(); if (JV !== was) { if (JV && PV) PV.y = y; try { window.scrollTo(0, JV || TAB !== 'pending' ? 0 : (PV && PV.y) || 0); } catch (e) {} }   // 건을 열면 맨 위로, 목록으로 돌아오면 누르기 전 자리로
   if (f) { const e = $(f.id); if (e) { e.focus({ preventScroll: true }); if (fs != null) e.setSelectionRange(fs, fs); if (drop && f.id === 'in_dprod') dyDrop(true); } }
@@ -1965,8 +1965,8 @@ function dayList2(need, now, ships, old, when, fold) {   // 컴퓨터용(설계 
   <div>${show.map(x => dayRow(x, true)).join('') || `<div class="lb">${d ? '이날은 다른 기록이 없어요.' : '아직 지난 기록이 없어요.'}</div>`}</div>${rest > 0 ? `<button class="dyf" data-a="dymore" aria-expanded="${DY.more}">${DY.more ? '접기' : `${rest}건 더 보기`} <span aria-hidden="true">${DY.more ? '▴' : '▾'}</span></button>` : ''}</div>`;
 }
 function dayCard() {
-  if (D.daysBad) return '<div class="cd" id="daycard"><b>오늘 생산</b><div class="lb">생산일보 상태를 못 읽었어요. 잠시 뒤 다시 열어 주세요.</div></div>';
-  return `<div class="cd" id="daycard" role="group" aria-label="생산 적기">${dayForm()}<div id="daylist">${dayList()}</div></div>`;
+  if (D.daysBad) return '<div class="cd" id="daycard"><b>오늘 생산</b><div class="lb">생산일보 상태를 못 읽었어요. 잠시 뒤 다시 열어 주세요.</div>' + stockBox() + '</div>';
+  return `<div class="cd" id="daycard" role="group" aria-label="생산 적기">${dayForm()}${stockBox()}<div id="daylist">${dayList()}</div></div>`;
 }
 const dayHome = () => { const n = dayShort().length, k = dayStuck().length, at = 'data-a="ingo" data-v="make"'; return !n && !k ? '' : `<div id="homeday">${k ? tdl(at, `생산일보에 적기 전에 확인할 줄 ${k}건`) : ''}${n ? tdl(at, `생산이 안 적혀서 기다리는 출고 ${n}건${dayShort().some(dayLate) ? ' · 이틀 넘음' : ''}`, dayShort().some(dayLate)) : ''}</div>`; };
 const dayOfJob = j => { const x = D.daysBad ? null : D.days.find(y => y.job_id === j.id); return x && dyMode(x) !== '끔' ? `<div class="lb dyj">생산일보: ${x.status === '들어감' ? '적음' : x.status === '대기' && !dayReady(x) ? '상차일 저녁 6시 뒤에 적음' : esc(stWord(x.status))}</div>` : ''; };
@@ -2217,14 +2217,15 @@ const xlName = b => b.name.replace(/\.xlsx$/, ''), xlFolder = b => b.rel.split('
 const sha256 = async raw => [...new Uint8Array(await crypto.subtle.digest('SHA-256', raw))].map(c => c.toString(16).padStart(2, '0')).join('');
 const xlMine = (me, k) => XV === me && cur && cur.xl && (k == null || me.k === k);
 function xlDrop() { if (!XV) return; XV.k++; XV.tasks.forEach(t => t.cancel()); if (XV.doc) XV.doc.destroy(); XV = null; }
-async function openXl(want) {   // want {j 건 | name 파일 이름}. 그 장부를 못 찾으면 목록
+async function openXl(want) {   // want {j 건 | name 파일 이름 | rel 장부 자리, sheet}. 그 장부를 못 찾으면 목록
   if (!DEMO && !uid) return;
   xlDrop(); svDrop(); LV = null; cur = { xl: true };
   const me = XV = { n: ++XV_N, k: 0, list: null, err: '', book: null, sheet: null, zoom: LAY ? 0 : 2, doc: null, tasks: [], got: {} }; drawShots(); $('sheet').classList.add('on'); $('sh').scrollTop = 0;
   if (!isPhone() && BK.st !== 'ok') loadBooks();   // [장부 열기]에 쓰는 자리
   await xlLoad(me); if (!xlMine(me) || !me.list || !want) return;
   let b, sheet;
-  if (want.name) b = me.list.filter(x => x.name === want.name);
+  if (want.rel) { b = me.list.filter(x => x.rel === want.rel); sheet = want.sheet; }
+  else if (want.name) b = me.list.filter(x => x.name === want.name);
   else { const x = putOf(want.j), row = x && x.result && (x.result.rows || {})['월별']; b = me.list.filter(y => y.tag === (in2(want.j) ? 'b0' : 'a0')); sheet = row && row[0]; if (!putOn(want.j) && !x) b = []; }
   if (b.length === 1) xlOpen(b[0].rel, sheet);
 }
@@ -2247,6 +2248,7 @@ function drawShots() {
   <div class="lb">${b.file_at ? `${tm(b.file_at)}에 저장한 장부예요.` : ''} 보기만 해요. 고치는 것은 노트북 엑셀에서 해요.</div>
   <div class="xlbar"><select id="xlsheet" aria-label="시트 고르기">${b.sheets.map(s => `<option value="${esc(s.sheet)}" ${s.sheet === me.sheet ? 'selected' : ''}>${esc(s.sheet)}</option>`).join('')}</select><span class="xlz" role="group" aria-label="크기"><button class="pvn" data-a="xlz" data-v="-1" aria-label="작게">−</button><button class="fc" data-a="xlz" data-v="0">한눈에</button><button class="pvn" data-a="xlz" data-v="1" aria-label="크게">+</button></span></div>
   <div id="xlst" role="status"></div><div id="xlpic" class="xlpic" tabindex="0" aria-label="엑셀 그림"></div>
+  <div class="btns cpb">${cpBtns('xlcp', b, b.sheets.find(s => s.sheet === me.sheet))}</div>
   <div class="btns xlb">${b.has ? '<button class="bt bp" data-a="xlget">엑셀 파일 받기</button>' : ''}${openBtn('book', b.rel, '노트북 엑셀로 열기')}<button class="bt" data-a="close">닫기</button></div>
   <div class="lb">${b.has ? '받은 파일은 지금 장부와 같은 사본이에요. 고쳐도 장부에는 안 들어가요.' : esc(b.why || '엑셀 파일이 아직 안 올라왔어요.')}${isPhone() ? '' : ' [노트북 엑셀로 열기]는 ' + OPEN_HERE}</div><div class="lb" id="shMsg" role="status"></div>`;
 }
@@ -2255,7 +2257,7 @@ function xlOpen(rel, sheet) {
   me.book = b; const s = b.sheets.find(x => x.sheet === sheet) || b.sheets.find(x => x.on && x.key) || b.sheets.find(x => x.key) || b.sheets[0]; me.sheet = s ? s.sheet : null; drawShots(); $('sh').scrollTop = 0; return xlPic();
 }
 function xlBack() { XV.k++; XV.tasks.forEach(t => t.cancel()); XV.tasks = []; if (XV.doc) { XV.doc.destroy(); XV.doc = null; } XV.book = null; drawShots(); }
-function xlSheet(v) { if (!XV || !XV.book) return; XV.sheet = v; return xlPic(); }
+function xlSheet(v) { if (!XV || !XV.book) return; XV.sheet = v; const c = document.querySelector('#sh .cpb'); if (c) c.innerHTML = cpBtns('xlcp', XV.book, XV.book.sheets.find(s => s.sheet === v)); shSay(''); return xlPic(); }
 const pdfjs = () => PDFJS = PDFJS || (window.__pdfjs ? Promise.resolve(window.__pdfjs) : import('./vendor/pdf.min.js').then(m => { m.GlobalWorkerOptions.workerSrc = new URL('vendor/pdf.worker.min.js', location.href).href; return m; })).catch(() => { PDFJS = null; throw new Error('그림 보는 프로그램을 못 받았어요. 인터넷을 확인해 주세요'); });   // 처음 볼 때만 읽음
 async function xlPic() {
   const me = XV, k = ++me.k, s = me.book.sheets.find(x => x.sheet === me.sheet), st = $('xlst'), pic = $('xlpic');
@@ -2300,8 +2302,115 @@ async function xlClick(a, b) {
   else if (a === 'xlback') xlBack();
   else if (a === 'xlagain') await xlPic();
   else if (a === 'xlget') await xlGet(b);
+  else if (a === 'xlcp') { const me = XV, k = me.k, book = me.book, s = book && book.sheets.find(x => x.sheet === me.sheet); if (s) await copySheet(b, book, s, me.list, t => { if (xlMine(me) && me.book === book && me.sheet === s.sheet) shSay(t); }); }
   else if (a === 'xlz') { const v = +b.dataset.v, z = v ? Math.max(0, Math.min(XL_ZOOM.length - 1, XV.zoom + v)) : 0; if (z === XV.zoom || !XV.doc) return; XV.zoom = z; XV.tasks.forEach(t => t.cancel()); XV.tasks = []; const me = XV, k = ++me.k; try { await xlDraw(me, k); } catch (e) { if (xlMine(me, k)) shSay('그림을 다시 못 그렸어요. 시트를 다시 골라 주세요.'); } }
 }
+// ---- 시트 복사(설계 71): 그림 = 뽑아 둔 PDF를 PNG로, 표 = 엑셀 파일의 값으로 ----
+const CP_W = 2200, CP_MAX = 14e6, CP = new Map();   // CP: 준비된 것(지문별). 막혔을 때 한 번 더 누르면 바로 넣음
+const cpKeep = (k, v) => { CP.delete(k); CP.set(k, v); while (CP.size > 6) CP.delete(CP.keys().next().value); return v; };
+const cpBtns = (a, b, s) => `<button class="bt" data-a="${a}" data-v="png" ${b && s && s.key ? '' : 'disabled'}>그림 복사</button><button class="bt" data-a="${a}" data-v="table" ${b && s && b.has ? '' : 'disabled'}>표 복사</button>`;
+async function shotPdf(rel, key) { const r = await API.shotGet(rel, key); if (!r || !r.data) throw new Error('그 사이 새 그림으로 바뀌었어요. 잠시 뒤 다시 눌러 주세요'); const lib = await pdfjs(); return lib.getDocument({ data: unb64(r.data), isEvalSupported: false }).promise; }
+function inkBox(c) {   // 글자나 선이 있는 자리. 못 재면 null(통째로)
+  let d; try { d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; } catch (e) { return null; } if (!d) return null;
+  let x0 = c.width, x1 = -1, y0 = c.height, y1 = -1;
+  for (let y = 0, i = 0; y < c.height; y++) for (let x = 0; x < c.width; x++, i += 4) if (d[i] < 245 || d[i + 1] < 245 || d[i + 2] < 245) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; y1 = y; }
+  return x1 < 0 ? null : { x0, x1: x1 + 1, y0, y1: y1 + 1 };
+}
+async function pdfShot(doc, w, max) {   // PDF → 그림 하나: 흰 가장자리를 자르고 여러 쪽은 아래로 이음. w = 그림 너비(점)
+  const n = Math.min(doc.numPages, XL_PAGES), P = [], draw = async (page, vp, W, H) => { const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(W)); c.height = Math.max(1, Math.round(H)); const g = c.getContext('2d'); if (g.fillRect) { g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); } await page.render({ canvasContext: g, viewport: vp }).promise; return c; };
+  for (let i = 1; i <= n; i++) { const page = await doc.getPage(i), v = page.getViewport({ scale: 1 }), c = await draw(page, v, v.width, v.height), b = inkBox(c) || { x0: 0, x1: v.width, y0: 0, y1: v.height }; P.push({ page, y0: Math.max(0, b.y0 - 3), y1: Math.min(v.height, b.y1 + 3), x0: Math.max(0, b.x0 - 3), x1: Math.min(v.width, b.x1 + 3) }); }
+  const x0 = Math.min(...P.map(p => p.x0)), x1 = Math.max(...P.map(p => p.x1)), tall = P.reduce((t, p) => t + p.y1 - p.y0, 0), sc = Math.min(w / (x1 - x0), Math.sqrt(max / ((x1 - x0) * tall)), 16000 / tall), parts = [];
+  for (const p of P) parts.push(await draw(p.page, p.page.getViewport({ scale: sc, offsetX: -x0 * sc, offsetY: -p.y0 * sc }), (x1 - x0) * sc, (p.y1 - p.y0) * sc));
+  let out = parts[0]; if (parts.length > 1) { out = document.createElement('canvas'); out.width = parts[0].width; out.height = parts.reduce((t, c) => t + c.height, 0); const g = out.getContext('2d'); let y = 0; for (const c of parts) { g.drawImage(c, 0, y); y += c.height; } }
+  out.cut = doc.numPages - n; return out;
+}
+async function cpPng(b, s) {
+  const k = 'p|' + s.key; if (CP.has(k)) return CP.get(k); const doc = await shotPdf(b.rel, s.key);
+  try { const c = await pdfShot(doc, CP_W, CP_MAX), blob = await new Promise(r => c.toBlob(r, 'image/png')); if (!blob) throw new Error('그림을 못 만들었어요'); return cpKeep(k, { png: blob, note: c.cut > 0 ? ` 앞 ${XL_PAGES}쪽만 들어 있어요.` : '' }); } finally { doc.destroy(); }
+}
+async function xlBook(b) {   // 서버의 엑셀 파일을 읽어 둔 것
+  const k = 'x|' + b.rel + '|' + b.file_at; if (CP.has(k)) return CP.get(k); const r = await API.shotGet(b.rel, null); if (!r || !r.data) throw new Error('엑셀 파일이 아직 안 올라왔어요');
+  const raw = unb64(r.data); if (r.sha && window.crypto && crypto.subtle && await sha256(raw) !== r.sha) throw new Error('엑셀이 받는 중에 깨졌어요. 다시 눌러 주세요');
+  return cpKeep(k, XlRead.book(await SlipMake.unzip(raw)));
+}
+const cpKey = (b, s, list) => ['t', s.sheet, b.rel, b.file_at, ...list.map(x => x.file_at)].join('|');
+async function cpTable(b, s, list) {
+  const k = cpKey(b, s, list); if (CP.has(k)) return CP.get(k);
+  const x = await xlBook(b), f = await XlRead.follow(x, s.sheet, async n => { const l = list.filter(y => y.name === n && y.has); return l.length === 1 ? xlBook(l[0]) : null; }), t = XlRead.table(x, s.sheet); if (!t) throw new Error('빈 시트예요');
+  const odd = f.unknown.length + f.stale.length; return cpKeep(k, { html: t.html, text: t.text, note: odd ? ` 다른 장부와 이어진 칸 ${odd}개(${f.unknown.concat(f.stale).slice(0, 5).join(', ')})는 저장된 값이라 옛 숫자일 수 있어요.` : '' });
+}
+function cpEvent(t) {   // 준비가 끝난 표를 바로 넣음. 엑셀 서식이 안 지워지는 길
+  let ok = false; const h = e => { e.clipboardData.setData('text/html', t.html); e.clipboardData.setData('text/plain', t.text); e.preventDefault(); e.stopImmediatePropagation(); ok = true; };
+  document.addEventListener('copy', h, true); try { document.execCommand('copy'); } catch (e) {} finally { document.removeEventListener('copy', h, true); } return ok;
+}
+async function copySheet(btn, b, s, list, say) {
+  const png = btn.dataset.v === 'png', name = png ? '그림' : '표', was = btn.textContent; if (btn.disabled) return; btn.disabled = true; btn.textContent = '복사 중…'; say('');
+  const made = png ? cpPng(b, s) : cpTable(b, s, list); made.catch(() => {}); let bad = null; made.catch(e => { bad = e; });
+  try {
+    const quick = png ? null : CP.get(cpKey(b, s, list)) || await Promise.race([made, new Promise(r => setTimeout(r, 2500))]);   // 표: 빨리 준비되면 서식까지 들어가는 길로
+    if (!(quick && cpEvent(quick))) {
+      if (!navigator.clipboard || !window.ClipboardItem) { await made; throw new Error('이 브라우저는 복사를 막아 놓았어요'); }
+      const as = (t, f) => made.then(m => new Blob([f(m)], { type: t }));
+      await navigator.clipboard.write([new ClipboardItem(png ? { 'image/png': made.then(m => m.png) } : { 'text/html': as('text/html', m => m.html), 'text/plain': as('text/plain', m => m.text) })]);
+    }
+    const m = await made; say(`${name}${png ? '을' : '를'} 복사했어요. ${isPhone() ? '붙여넣을 곳을 길게 눌러 붙여넣으세요.' : png ? '카톡이나 엑셀에서 Ctrl+V 하세요.' : '엑셀에서 Ctrl+V 하세요.'}${m.note}`);
+  } catch (e) {
+    await Promise.race([made.catch(() => {}), new Promise(r => setTimeout(r, 15e3))]); const k = CP.has(png ? 'p|' + s.key : cpKey(b, s, list));
+    say(bad ? `${name}${png ? '을' : '를'} 복사하지 못했어요 · ${(bad && bad.message) || bad}` : k && !btn.dataset.again ? `${name} 준비가 끝났어요. 한 번 더 누르면 복사돼요.` : `브라우저가 복사를 막았어요. [크게 보기]의 [엑셀 파일 받기]로 받아 주세요.`); if (!bad) btn.dataset.again = '1';
+  } finally { btn.disabled = false; btn.textContent = was; }
+}
+// ---- 재고 총괄표 늘 보기(설계 71): 입력 > 생산에서 고른 회사의 생산일보 재고 시트 ----
+const SK_SHEET = '재고총괄', SK_KEY = 'ledger_stock_off', SK_AGE = 300e3, SK = { list: null, at: 0, err: '', busy: false, off: (() => { try { return localStorage.getItem(SK_KEY) === '1'; } catch (e) { return false; } })(), pic: {}, msg: {} };
+const skTag = () => DY.book ? 'b2' : 'a2', skName = () => { const x = dayBooks().find(y => y[0] === DY.book); return x ? bookShort(x[1]) : DY.book ? bookShort(DY.book) : bookShort((putCfg().companies || [])[0] || ''); };
+const skFind = tag => { const l = (SK.list || []).filter(x => x.tag === tag), b = l.length === 1 ? l[0] : null; return { b, s: b && b.sheets.find(x => x.sheet.replace(/\s/g, '') === SK_SHEET) }; };
+const stockBox = () => `<section id="stk" class="stk" aria-label="재고 총괄표"></section>`;
+const skOn = () => TAB === 'input' && !!$('stk') && !SK.off && (DEMO || !!uid) && document.visibilityState !== 'hidden';
+function skDraw() {   // 화면을 다시 그릴 때마다. 그림은 들고 있던 것을 다시 붙임
+  const box = $('stk'); if (!box) return; const tag = skTag(), { b, s } = skFind(tag), p = SK.pic[tag], say = SK.msg[tag] || '', f = box.contains(document.activeElement) ? document.activeElement.dataset : null;
+  let st = ''; if (!SK.off) {
+    const again = '<button class="bt sm" data-a="skre">다시</button>';
+    if (SK.err && !SK.list) st = `<div class="warn" role="alert">재고표를 못 불러왔어요 · ${esc(SK.err)}</div>${again}`;
+    else if (!SK.list) st = '<div class="lb">재고표를 불러오는 중…</div>';
+    else if (!b) st = '<div class="lb">노트북이 이 회사 생산일보를 아직 안 올렸어요.</div>';
+    else if (!s) st = `<div class="warn">생산일보에서 '${SK_SHEET}' 시트를 못 찾았어요.</div>`;
+    else if (!s.key) st = `<div class="${s.why ? 'warn' : 'lb'}">${s.why ? `그림이 없어요: ${esc(s.why)}` : '노트북이 재고표 그림을 뽑는 중이에요. 몇 분 뒤 저절로 보여요.'}</div>`;
+    else {
+      if (!s.fresh) st = `<div class="warn">${s.why ? `새 그림을 못 뽑았어요: ${esc(s.why)}` : '장부가 바뀌어서 새 그림을 뽑는 중이에요.'} 아래는 앞서 뽑은 그림이에요${s.at ? `(${tm(s.at)})` : ''}.</div>`;
+      if (p && p.err) st += `<div class="warn" role="alert">그림을 못 불러왔어요 · ${esc(p.err)}</div>${again}`; else if (!p || !p.key) st += '<div class="lb">그림을 불러오는 중…</div>';
+    }
+    if (SK.err && SK.list) st = `<div class="lb">새로 저장했는지 확인하지 못했어요. 조금 뒤 다시 봐요.</div>` + st;
+  }
+  box.innerHTML = `<div class="skh"><b>${esc(skName())} 재고 총괄표</b><span class="lb">${!SK.off && b && b.file_at ? `${tm(b.file_at)}에 저장한 장부` : ''}</span><span class="skb">${SK.off ? '' : `${cpBtns('skcp', b, s)}<button class="bt" data-a="skbig" ${b ? '' : 'disabled'}>크게 보기</button>`}<button class="bt" data-a="skoff" aria-expanded="${!SK.off}">${SK.off ? '펼치기 ▾' : '접기 ▴'}</button></span></div>${SK.off ? '' : `<div class="lb" id="skmsg" role="status" ${say ? '' : 'hidden'}>${esc(say)}</div><div id="skst">${st}</div>`}`;
+  if (SK.off) return;
+  if (p && p.el && s && s.key) { box.append(p.el); p.el.scrollLeft = p.x; p.el.scrollTop = p.y; }
+  if (f && f.a) { const e = [...box.querySelectorAll(`[data-a="${f.a}"]`)].find(x => x.dataset.v === f.v); if (e) e.focus({ preventScroll: true }); }
+  if (skOn()) skLoad();
+}
+const skWide = () => { const w = ($('stk') || {}).clientWidth || 360; return isPhone() || !LAY ? Math.max(w, 1100) : w; };
+async function skLoad(age = SK_AGE) {   // 목록은 오래됐을 때만, 그림은 지문이 바뀌었을 때만
+  if (!SK.busy && Date.now() - SK.at > age) {
+    SK.busy = true; SK.at = Date.now();
+    try { SK.list = await API.shotList() || []; SK.err = ''; Object.values(SK.pic).forEach(p => { p.err = ''; }); } catch (e) { SK.err = /PGRST202|could not find/i.test(`${e && e.code} ${e && e.message}`) ? '서버에 엑셀 보기가 아직 안 들어갔어요' : (e && e.message) || String(e); } SK.busy = false; if ($('stk')) skDraw(); return;
+  }
+  const tag = skTag(), { b, s } = skFind(tag); if (!s || !s.key) return; const w = skWide(), p = SK.pic[tag] = SK.pic[tag] || { key: '', el: null, x: 0, y: 0, w: 0, err: '', busy: '' };
+  const want = s.key + '|' + Math.round(w / 100); if (p.busy === want || p.err || (p.key === s.key && Math.abs(p.w - w) < 100)) return; p.busy = want;
+  try {
+    const doc = await shotPdf(b.rel, s.key); let c; try { c = await pdfShot(doc, w * Math.min(Math.max(window.devicePixelRatio || 1, 1.5), 2), 12e6); } finally { doc.destroy(); }
+    if (p.busy !== want) return; c.className = 'skc'; if (!p.el) { p.el = document.createElement('div'); p.el.className = 'skpic'; p.el.tabIndex = 0; p.el.setAttribute('role', 'img'); p.el.addEventListener('scroll', () => { if (p.el.isConnected) { p.x = p.el.scrollLeft; p.y = p.el.scrollTop; } }, { passive: true }); }
+    p.el.setAttribute('aria-label', `${skName()} 재고 총괄표 그림`); p.el.innerHTML = ''; p.el.append(c); p.key = s.key; p.w = w; p.err = '';
+  } catch (e) { if (p.busy === want) p.err = (e && e.message) || String(e); } finally { if (p.busy === want) p.busy = ''; }
+  if ($('stk') && skTag() === tag) skDraw();
+}
+async function skClick(a, b) {
+  const tag = skTag(), x = skFind(tag);
+  if (a === 'skoff') { SK.off = !SK.off; try { if (SK.off) localStorage.setItem(SK_KEY, '1'); else localStorage.removeItem(SK_KEY); } catch (e) {} skDraw(); return; }
+  if (a === 'skre') { SK.at = 0; SK.err = ''; const p = SK.pic[tag]; if (p) p.err = ''; skDraw(); return; }
+  if (a === 'skbig') { await openXl({ rel: x.b.rel, sheet: x.s && x.s.sheet }); return; }
+  if (a === 'skcp' && x.s) await copySheet(b, x.b, x.s, SK.list, t => { SK.msg[tag] = t; const e = $('skmsg'); if (e && skTag() === tag) { e.textContent = t; e.hidden = !t; } });
+}
+setInterval(() => { if (skOn() && !sheetOpen()) skLoad(); }, 60e3);
+document.addEventListener('visibilitychange', () => { if (skOn()) skLoad(120e3); });
+{ let t = 0; window.addEventListener('resize', () => { clearTimeout(t); t = setTimeout(() => { if (skOn()) skLoad(); }, 400); }); }
 async function getPutFile(b) {
   const me = LV, i = +b.dataset.v, say = t => { if (LV === me && $('shMsg')) $('shMsg').textContent = t; }; if (!me || !me.files || !me.files[i]) return;
   b.disabled = true; say('엑셀을 받는 중…');
@@ -3204,6 +3313,7 @@ document.addEventListener('click', async e => {
   if (a === 'todoall') { TODO_ALL = !TODO_ALL; render(); const e = document.querySelector('.tdmore'); if (e) e.focus({ preventScroll: true }); return; }
   if (a === 'hf') { HF = b.dataset.v; render(); const e = document.querySelector(`[data-a=hf][data-v=${HF}]`); if (e) e.focus({ preventScroll: true }); return; }
   if (a.startsWith('xl')) { await xlClick(a, b); return; }
+  if (a.startsWith('sk')) { await skClick(a, b); return; }
   if (a === 'reset') { S = SEED(); demoSave(); DEMO_LAPTOP = DEMO_SCHEMA = DEMO_REJECT = false; REJ = null; clearTimeout(sigTimer); DEFER = AGAIN = false; setSeen(new Date().toISOString()); try { localStorage.removeItem(FRESH_KEY); } catch (e) {} await refresh(); return; }
   if (a === 'import') { await runImport(false); return; }
   if (a === 'newgo') { FILTER = '전체'; go('pending', () => { PV.chk = 'fresh'; }); return; }
