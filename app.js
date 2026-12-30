@@ -62,7 +62,7 @@ function freshJobs(list) {
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.36.2';
+const APP_VERSION = '0.37.0';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -137,9 +137,9 @@ const demoPutView = id => { const t = (r, a, n) => ({ r, new: n || 0, t: a }), H
 const demoPick = (x, ask, v) => { const r = (x && x.result) || {}; if (!x || x.status !== '확인 필요') throw new Error('고를 것이 없습니다'); if (r.ask_id !== ask) throw new Error('물음이 바뀌었어요. 화면을 새로 열고 다시 골라 주세요');
   if (!r.ask.every(a => a.options.includes(v[a.key]))) throw new Error('보기에서 모두 골라 주세요'); Object.assign(x, { status: '대기', picks: { ...(x.picks || {}), ...v }, reasons: [], look: [], result: null, updated_at: new Date().toISOString() }); };
 const DemoAPI = {
-  async load() { Ship.setConfig(S.settings || DEMO_CFG); demoLoad(); D.slips = (S.slips || []).map(x => ({ ...x })); D.devices = S.devices || []; await loadOuts(D.jobs.concat(D.removed).map(j => j.id)); D.slips = D.slips.filter(x => !slipDone(x)); await loadPuts(); await loadFixes(); await loadDays(); await loadJournals(); await loadFreights(), loadPlants(); await loadLearn(); await loadPast(); await loadWait(); await loadChg(); },
+  async load() { Ship.setConfig(S.settings || DEMO_CFG); setOwn(S.settings); demoLoad(); D.slips = (S.slips || []).map(x => ({ ...x })); D.devices = S.devices || []; await loadOuts(D.jobs.concat(D.removed).map(j => j.id)); D.slips = D.slips.filter(x => !slipDone(x)); await loadPuts(); await loadFixes(); await loadDays(); await loadJournals(); await loadFreights(), loadPlants(); await loadLearn(); await loadPast(); await loadWait(); await loadChg(); },
   async saveSettings(x) { S.settings = x; demoSave(); await DemoAPI.recheck(); },
-  async freshSettings() {},
+  async freshSettings() {}, async saveOwn(x) { if (window.__demoOwnFail) throw new Error('시험: 저장 실패'); S.settings = x; demoSave(); },   // 시험용 손잡이: window.__demoOwnFail
   async outsOfJobs(ids) { if (window.__demoOutsFail) throw new Error('시험: 기록 실패'); return (S.outs || []).filter(x => ids.includes(x.job_id)).map(x => ({ ...x })); },   // 시험용 손잡이: window.__demoOutsFail
   async outAdd(o) {   // 서버 ship_slip_out_add 와 같은 규칙
     if (window.__demoOutsFail) throw new Error('시험: 기록 실패');
@@ -355,7 +355,7 @@ const CloudAPI = {
     for (const r of [jobs, batches, texts, stage, st, slips, devs, gone]) if (r.error) throw r.error;
     const mine = await CloudAPI.slipsOfJobs(jobs.data.map(j => j.id)), has = new Set(mine.map(x => x.id));   // 보이는 건의 출고증은 요청한 날과 상관없이(안 읽으면 '요청 전'으로 잘못 보임)
     D.slips = mine.concat(slips.data.filter(x => !has.has(x.id)).map(slipRow)); D.devices = devs.data;
-    SETTINGS = (st.data && st.data[0] && st.data[0].data) || {}; Ship.setConfig(SETTINGS);
+    SETTINGS = (st.data && st.data[0] && st.data[0].data) || {}; Ship.setConfig(SETTINGS); setOwn(SETTINGS);
     D.jobs = jobs.data.map(j => ({ ...j, ...timeOf(j), items: (j.ship_items || []).sort((a, b) => a.line_no - b.line_no) }));
     D.removed = gone.data.map(j => ({ ...j, removed: j.hidden_at, items: (j.ship_items || []).sort((a, b) => a.line_no - b.line_no) }));
     D.batches = Object.fromEntries(batches.data.map(b => [b.id, b]));
@@ -475,6 +475,7 @@ const CloudAPI = {
   async taskChanges() { return CloudAPI.rpc('ship_task_changes', {}); },   // 가져온 뒤 업무비서에서 바뀐 것(SQL 041)
   async taskAnswer(id, how, sig) { return CloudAPI.rpc('ship_task_answer', { p_job: id, p_how: how, p_sig: sig }); },
   async checkSeen(id) { return CloudAPI.rpc('ship_check_seen', { p_job: id }); },
+  async saveOwn(x) { const { error } = await sb.from('ship_settings').upsert({ owner_id: uid, data: x }); if (error) throw error; },   // 직접 적은 제품만 바뀜: 노트북 요청을 다시 볼 까닭이 없음
   async saveSettings(x) { const { error } = await sb.from('ship_settings').upsert({ owner_id: uid, data: x }); if (error) throw error; await CloudAPI.rpc('ship_slip_recheck', {}); },
   async slipRequest(job, force, itemId) { await CloudAPI.rpc('ship_slip_request', { p_job: job.id, p_force: !!force, p_item: itemId || null }); },
   async forms() { const { data, error } = await sb.from('ship_slip_forms').select('product, ver, created_at, names:data->names, per:data->>per, alias:data->alias').order('created_at', { ascending: false }); if (error) throw error; return data; },
@@ -2385,7 +2386,7 @@ const keyIn = j => x => itemKey(j, x, j.items.indexOf(x));
 const paperKeys = j => wholeJob(j) ? [jobForm(j) ? '*' : '~'] : (j.items || []).map(keyIn(j));
 function paperNow(j, key, ks) {   // 지금 그 출고증에 찍힐 값. ks = 전에 그 장에 넣은 품목(차가 여러 대일 때)
   const its = j.items || [], it = its.find(x => keyIn(j)(x) === key), more = looseOf(j).filter(x => x !== it);
-  return SlipMake.paperContent(j, key === '*' || key === '~' ? its : [it, ...(tonsOf(j).length < 2 ? more : more.filter(x => ks.includes(keyIn(j)(x))))], keyIn(j), key === '*');
+  return SlipMake.paperContent(j, key === '*' || key === '~' ? its : [it, ...(tonsOf(j).length < 2 ? more : more.filter(x => ks.includes(keyIn(j)(x))))], keyIn(j), key === '*', x => ownText(ownUsed(j, x)));
 }
 function outStates(j) {   // 내보낸 출고증마다 마지막 것 [{key, out, diff}]
   if (FM.st !== 'ok' || !FM.list.length || !outsOf(j).length) return [];   // 양식 목록을 알아야 한 장 단위를 앎
@@ -2571,14 +2572,20 @@ function formBtn(j, it, i, many) {
   if (formOf(it)) return `<button class="bt bp" data-a="sview" data-j="${esc(j.id)}" data-i="${esc(itemKey(j, it, i))}">${many ? `${esc(it.product)} ${esc(it.qty)}${esc(it.unit)}<br>` : ''}${viewWord(j, itemKey(j, it, i))}${loose && one ? `<br><span style="font-weight:400">${loose + 1}품목 한 장</span>` : ''}</button>`;
   const why = !isTon(it) && FM.st === 'ok' && FM.list.length && !tonsOf(j).length ? `${qtyName(it)}: 말통만 나가는 출고증은 새 양식 파일을 한 번 넣으면 돼요`
     : FM.st === 'err' ? '양식 목록을 못 불러왔어요' : FM.st !== 'ok' ? '출고증 양식 확인 중…' : !FM.list.length ? '양식 파일을 넣으면 [미리보기 · 카톡 · 다운로드]가 나와요'
-    : nearJob(it) ? `${it.product}: ${nearJob(it).product} 양식은 있는데 이 이름을 몰라서 미리보기가 안 돼요. 이 양식이 아는 이름: ${Object.keys(nearJob(it).names).join(', ')}. 같은 제품이면 [내용 수정]에서 그 이름으로 바꾸고, 다른 제품이면 바꾸지 말고 알려 주세요`
-    : `${it.product || '이 제품'}: 앱용 출고증 양식이 아직 없어서 미리보기가 안 돼요${isTon(it) ? `(있는 양식: ${[...new Set(FM.list.filter(x => x.per !== 'job').map(x => x.product))].join(', ')}). 이 가운데 하나면 설정의 [폴더 별칭]에 '${it.product}=양식 이름'으로 적어 주세요` : ''}`;
-  return `<div class="lb fmwhy">${esc(why)}</div>`;
+    : nearJob(it) ? `${it.product}: ${nearJob(it).product} 양식은 있는데 이 이름을 몰라서 미리보기가 안 돼요. 이 양식이 아는 이름: ${Object.keys(nearJob(it).names).join(', ')}. 같은 제품이면 [내용 수정]에서 그 이름으로 바꾸고, 다른 제품이면 아래에서 직접 적어 주세요`
+    : `${it.product || '이 제품'}: 앱용 출고증 양식이 아직 없어서 미리보기가 안 돼요${isTon(it) ? `(있는 양식: ${[...new Set(FM.list.filter(x => x.per !== 'job').map(x => x.product))].join(', ')}). 이 가운데 하나면 설정의 [폴더 별칭]에 '${it.product}=양식 이름'으로, 새 제품이면 아래에서 직접 적어 주세요` : ''}`;
+  return `<div class="lb fmwhy">${esc(why)}</div>${FM.st === 'ok' && FM.list.length && isTon(it) && String(it.product || '').trim() ? `<button class="bt bp" data-a="ownask" data-j="${esc(j.id)}" data-i="${esc(itemKey(j, it, i))}">${many ? `${esc(it.product)} ` : ''}제품·규격·무게 직접 적기</button>` : ''}`;
 }
 // 건 하나가 한 장인 양식(설계 18): 이름표에 있는 품목이 하나라도 있으면 건 전체를 그 양식으로. 나머지 품목이 안 맞으면 만들 때 이유를 보이고 멈춤
 const inNames = (f, p) => !!f.names && !!window.SlipMake && !!SlipMake.nameRow(f.names, p);
 const nearJob = it => FM.list.find(f => f.per === 'job' && f.names && latestForm(f.product) === f && String(it.product || '').trim().startsWith(f.product));   // 양식은 있는데 이름만 모르는 것: 폴더 별칭으로는 안 풀림(설계 53)
-const jobForm = j => FM.list.filter(f => f.per === 'job' && latestForm(f.product) === f).find(f => (j.items || []).some(x => inNames(f, x.product)));
+const jobForms = () => FM.list.filter(f => f.per === 'job' && latestForm(f.product) === f);
+const jobForm = j => jobForms().find(f => (j.items || []).some(x => inNames(f, x.product))) || jobForms().find(f => (j.items || []).some(x => (ownOf(x) || {}).form === f.product));
+// 준이 직접 적은 제품(설계 65). 진짜 양식이나 이름표에 있는 이름이면 안 씀
+const setOwn = x => { if (window.SlipMake) SlipMake.setOwnItems((x || {}).own_items); };
+const ownOf = it => window.SlipMake && isTon(it) && !realForm(it) && !jobForms().some(f => inNames(f, it.product)) ? SlipMake.ownItem(it.product) : undefined;
+const ownUsed = (j, it) => { const f = jobForm(j), o = window.SlipMake && isTon(it) ? f ? inNames(f, it.product) ? null : SlipMake.ownItem(it.product) : ownOf(it) : null; return o && (!f || o.form === f.product) ? o : undefined; };   // 이 건의 출고증에 정말 쓰이는 것
+const ownText = o => o ? `${o.name} · ${o.spec} · 1포 ${o.kg}kg · ${o.form} 양식` : '';
 const jobBtn = (j, key = '*') => `<button class="bt bp" data-a="sview" data-j="${esc(j.id)}" data-i="${key}">${viewWord(j, key)}${j.items.length > 1 ? `<br><span style="font-weight:400">${j.items.length}품목 한 장</span>` : ''}</button>`;
 const noForm = j => FM.st === 'ok' && FM.list.length && (tonsOf(j).some(x => !formOf(x)) || (!tonsOf(j).length && !jobForm(j) && !wetForms().length));
 // 톤 제품 없이 말통만 나가는 건(설계 21): 건 전체를 한 장으로. 어느 제품 양식인지는 품명('제품 이름 + 코트·프라이머…')으로 찾고, 모르거나 섞이면 미리보기에서 고름
@@ -2595,7 +2602,8 @@ function formBar() {
   return `<div class="warn" id="fmbar" role="status">출고증 양식이 아직 없어서 [미리보기 · 카톡 · 다운로드] 버튼을 못 보여 줘요. 받아 둔 양식 파일(출고증양식_….json)을 한 번만 넣으면 돼요.${FM.say ? `<br><b>${esc(FM.say)}</b>` : ''}<button class="bt bp" data-a="fmpick" style="margin-top:8px">양식 파일 넣기</button></div>`;
 }
 const latestForm = p => FM.list.filter(x => x.product === p).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0];
-const formOf = it => { const a = ((Ship.CFG.SLIP || {}).folder_alias || {})[it.product], f = latestForm(a || it.product) || (!a && isTon(it) && window.SlipMake ? latestForm(SlipMake.guessShort(it.product)) : undefined); return f && f.per === 'job' ? undefined : f; };   // 이름 연결은 노트북 프로그램과 같은 규칙(폴더 별칭 → 같은 이름 → '이름 몰탈'이면 '이름', 설계 25)
+const formOf = it => realForm(it) || (ownOf(it) ? latestForm(ownOf(it).form) : undefined);
+const realForm = it => { const a = ((Ship.CFG.SLIP || {}).folder_alias || {})[it.product], f = latestForm(a || it.product) || (!a && isTon(it) && window.SlipMake ? latestForm(SlipMake.guessShort(it.product)) : undefined); return f && f.per === 'job' ? undefined : f; };   // 이름 연결은 노트북 프로그램과 같은 규칙(폴더 별칭 → 같은 이름 → '이름 몰탈'이면 '이름', 설계 25)
 const canon = v => v && typeof v === 'object' ? '{' + Object.keys(v).sort().map(k => JSON.stringify(k) + ':' + canon(v[k])).join(',') + '}' : JSON.stringify(v) || '';   // 서버 jsonb 는 열쇠 순서를 바꾸므로 순서와 상관없이 비교
 const unb64 = t => Uint8Array.from(atob(t), c => c.charCodeAt(0));
 const formHash = async d => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode([d.layout, d.xlsx, d.pdf, d.png].join('\n'))))].map(x => x.toString(16).padStart(2, '0')).join('');
@@ -2629,7 +2637,9 @@ async function makeSlip(j, it, okNo, picks, wet) {   // wet: 말통만 있는 �
       const inThis = x => picks.includes(itemKey(j, x, j.items.indexOf(x))); extra = looseOf(j).filter(inThis); left = looseOf(j).filter(x => !inThis(x));
     }
   }
-  const f = wf || (it ? formOf(it) : jobForm(j)); if (!f) throw new SlipMake.SlipStop('이 제품은 아직 앱용 양식이 없어요');
+  const f = wf || (it ? formOf(it) : jobForm(j)), own = it && !wet ? ownOf(it) : null;
+  if (!f && it && isTon(it) && String(it.product || '').trim()) { const e = new SlipMake.SlipStop(`양식에 없는 제품: ${String(it.product).trim()}`); e.code = 'own'; e.items = [String(it.product).trim()]; throw e; }
+  if (!f) throw new SlipMake.SlipStop('이 제품은 아직 앱용 양식이 없어요');
   const d = FM.full[f.ver] || await API.form(f.product, f.ver);
   if (!d || await formHash(d) !== f.ver) throw new Error('양식 파일이 깨졌어요. 만들지 않았어요');
   FM.full[f.ver] = d;
@@ -2637,18 +2647,18 @@ async function makeSlip(j, it, okNo, picks, wet) {   // wet: 말통만 있는 �
   if ((lay.not_for || []).some(x => x && String(j.company || '').includes(x))) throw new SlipMake.SlipStop('이 회사 출고증은 양식이 달라 아직 앱에서 못 만들어요');   // 회사 이름은 양식 묶음(비공개)에만
   if ((lay.only_for || []).length && !lay.only_for.some(x => String(j.company || '').includes(x))) throw new SlipMake.SlipStop('이 회사는 이 양식을 쓰는 회사가 아니에요. 회사 이름을 확인해 주세요');
   if (!it && (lay.per !== 'job' || canon(lay.names) !== canon(d.names))) throw new Error('양식 이름표가 안 맞아요. 만들지 않았어요');
-  const vals = it ? SlipMake.values(j, it, lay, extra) : SlipMake.refineValues(j, lay);
+  const vals = it ? SlipMake.values(j, it, lay, extra, { own }) : SlipMake.refineValues(j, lay);
   if (!it && okNo !== vals.site.v && siteNames(j).includes(vals.site.v)) { const e = new SlipMake.SlipStop(`${vals.site.v}은(는) 다른 건에도 있는 번호예요`); e.code = 'no'; throw e; }
   const items = SlipMake.place(vals, lay), gulim = items.some(x => x.font === 'g'), [L, G] = await Promise.all([slipLibs(), gulim ? gulimFont() : null]);
   const img = await createImageBitmap(new Blob([unb64(d.png)], { type: 'image/png' })), c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
   SlipMake.drawPreview(c.getContext('2d'), img, items, lay, { d: 'SlipDotum', g: gulim ? 'SlipGulim' : '' });
   const png = await new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(new Error('미리보기 그림을 못 만들었어요')), 'image/png'));
   const pdf = await SlipMake.makePdf(unb64(d.pdf), { d: L.font, g: G }, items, L.lib, L.fk), xlsx = await SlipMake.makeXlsx(unb64(d.xlsx), lay, vals, `app:${j.id}`);
-  const key = wet ? '~' : it ? keyIn(j)(it) : '*', R = outRev(j, key, SlipMake.paperContent(j, wet || !it ? j.items : [it, ...extra], keyIn(j), !it));
-  const name = (it ? SlipMake.fileName(lay.maker, f.product, it, j, extra, lay.alias) : SlipMake.refineFileName(lay, j)) + SlipMake.revTail(R.rev), F = (b, ext, type) => new File([b], `${name}.${ext}`, { type });
+  const key = wet ? '~' : it ? keyIn(j)(it) : '*', R = outRev(j, key, SlipMake.paperContent(j, wet || !it ? j.items : [it, ...extra], keyIn(j), !it, x => ownText(ownUsed(j, x))));
+  const name = (it ? SlipMake.fileName(lay.maker, own ? own.name : f.product, it, j, extra, own ? [] : lay.alias) : SlipMake.refineFileName(lay, j)) + SlipMake.revTail(R.rev), F = (b, ext, type) => new File([b], `${name}.${ext}`, { type });
   const ton = it && !wet ? SlipMake.noteTon(j) : null;
   const on = (wet || !it ? j.items : [it, ...extra]).filter(x => x.unit !== '톤'), re = on.filter(x => SlipMake.printName(x) !== String(x.product || '').trim());
-  return { product: f.product, keys: (wet || !it ? j.items : [it, ...extra]).map(keyIn(j)), names: (it ? re.map(x => `${String(x.product).trim()} → ${SlipMake.printName(x)}`) : j.items.filter(x => !Object.prototype.hasOwnProperty.call(lay.names, String(x.product || '').trim())).map(x => `${String(x.product).trim()} → ${SlipMake.nameRow(lay.names, x.product).name}`)), warn: [...(on.length && NM.st !== 'ok' ? ['정식명 목록을 못 읽어서 품명을 건에 적힌 그대로 찍었어요. 닫고 다시 열면 또 읽어요'] : []), ...vals._warn, ...sameNo(j, vals._no), ...(left.length ? [`이 장에 안 넣은 품목: ${left.map(qtyName).join(', ')} — 다른 장에 넣었는지 확인해 주세요`] : [])], info: vals._no && !wet && tonsOf(j).length > 1 ? `차가 ${tonsOf(j).length}대라 출고번호를 나눠 찍어요: ${tonsOf(j).map(x => SlipMake.shipNo(j, x)).join(' · ')} (이 장은 ${vals._no})` : '', ask: ton && ton !== Number(it.qty) ? ton : null, name, rev: R.rev, con: R.con, chg: R.diff, was: R.last, png: F(png, 'png', 'image/png'), pdf: F(pdf, 'pdf', 'application/pdf'), xlsx: F(xlsx, 'xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') };
+  return { product: own ? own.name : f.product, keys: (wet || !it ? j.items : [it, ...extra]).map(keyIn(j)), names: (it ? re.map(x => `${String(x.product).trim()} → ${SlipMake.printName(x)}`) : j.items.filter(x => !ownUsed(j, x) && !Object.prototype.hasOwnProperty.call(lay.names, String(x.product || '').trim())).map(x => `${String(x.product).trim()} → ${SlipMake.jobRow(lay, x.product).name}`)), warn: [...(on.length && NM.st !== 'ok' ? ['정식명 목록을 못 읽어서 품명을 건에 적힌 그대로 찍었어요. 닫고 다시 열면 또 읽어요'] : []), ...vals._warn, ...sameNo(j, vals._no), ...(left.length ? [`이 장에 안 넣은 품목: ${left.map(qtyName).join(', ')} — 다른 장에 넣었는지 확인해 주세요`] : [])], info: vals._no && !wet && tonsOf(j).length > 1 ? `차가 ${tonsOf(j).length}대라 출고번호를 나눠 찍어요: ${tonsOf(j).map(x => SlipMake.shipNo(j, x)).join(' · ')} (이 장은 ${vals._no})` : '', ask: ton && ton !== Number(it.qty) ? ton : null, name, rev: R.rev, con: R.con, chg: R.diff, was: R.last, png: F(png, 'png', 'image/png'), pdf: F(pdf, 'pdf', 'application/pdf'), xlsx: F(xlsx, 'xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') };
 }
 const nosOf = j => jobForm(j) ? [] : [...new Set(tonsOf(j).length ? tonsOf(j).map(x => SlipMake.shipNo(j, x)) : [SlipMake.shipNo(j)])].filter(Boolean);
 const sameNo = (j, no) => no && D.jobs.some(x => x.id !== j.id && nosOf(x).includes(no)) ? [`출고번호 ${no}은(는) 다른 건에도 있어요. 확인해 주세요`] : [];
@@ -2665,7 +2675,7 @@ async function openSlipView(j, key, from, okNo, picks, form) {   // key '*' = �
     const phone = isPhone() && canSend(r.pdf);
     const rv = r.rev > 1 ? `<div class="${r.chg.length ? 'warn' : 'lb'}" id="svrev">변경본이에요(파일 이름 끝 ${esc(SlipMake.revTail(r.rev))}).${r.chg.length ? ` ${outWord(r.was)} 출고증(${tm(r.was.created_at)})에서 바뀌었어요.${chgList(r.chg)}받는 분께 앞의 출고증 대신 이것을 쓰라고 알려 주세요.` : ''}</div>`
       : D.outsErr ? '<div class="warn" id="svrev">전에 보낸 기록을 못 읽어서 변경본인지 확인하지 못했어요. 파일 이름에 _변경이 안 붙었을 수 있어요.</div>' : '';
-    drawSlipView(it, `${rv}${r.info ? `<div class="lb" id="svinfo">${esc(r.info)}</div>` : ''}${r.names.length ? `<div class="lb" id="svname">품명은 연결해 둔 정식명으로 찍어요: ${r.names.map(esc).join(' · ')}</div>` : ''}${ckBox(j, true)}${r.warn.filter(x => !thinOf(j).length || !/^주소에 시·도 없음/.test(x)).map(x => `<div class="warn">${esc(x)}</div>`).join('')}
+    drawSlipView(it, `${rv}${r.info ? `<div class="lb" id="svinfo">${esc(r.info)}</div>` : ''}${r.names.length ? `<div class="lb" id="svname">품명은 연결해 둔 정식명으로 찍어요: ${r.names.map(esc).join(' · ')}</div>` : ''}${ownLine(j, it)}${ckBox(j, true)}${r.warn.filter(x => !thinOf(j).length || !/^주소에 시·도 없음/.test(x)).map(x => `<div class="warn">${esc(x)}</div>`).join('')}
     ${r.ask ? `<div class="warn" id="svask">참조에 송장 ${r.ask}톤이 적혀 있어요. 지금 출고증에는 실제 수량(${esc(it.qty)}톤)만 있어요.<button class="bt sm" data-a="svinv" data-v="${r.ask}톤" style="margin-top:8px">비고에 송장 ${r.ask}톤 기준도 함께 적기</button></div>` : ''}
     <img id="svimg" src="${SV.url}" alt="출고증 미리보기" style="width:100%;background:#fff;border-radius:8px">
     <div id="svtalk"></div>
@@ -2678,6 +2688,7 @@ async function openSlipView(j, key, from, okNo, picks, form) {   // key '*' = �
   } catch (e) {
     if (!SV || SV.n !== n) return;
     if (e && e.code === 'newform') { drawSlipView(it, `<div class="warn" id="sverr">${esc(e.message)}</div><button class="bt bp" data-a="fmpick">양식 파일 넣기</button>`); return; }
+    if (e && e.code === 'own') { drawOwn(j, it, e.items, e.form || ''); return; }
     if (e && e.code === 'form') {   // 저절로 정하지 않음. 고른 것은 저장 안 함
       drawSlipView(it, `<div class="warn" id="sverr">${esc(e.message)}</div>
       <div class="btns">${wetForms().map(x => `<button class="bt svfm" data-a="svform" data-v="${esc(x.product)}">${esc(x.product)} 양식</button>`).join('')}</div><div class="lb">공급자 이름·도장이 그 양식의 것으로 찍혀요. 고른 것은 저장되지 않아서 다시 열면 또 물어요.</div>`);
@@ -2697,8 +2708,47 @@ async function openSlipView(j, key, from, okNo, picks, form) {   // key '*' = �
       <div class="lb">${/\d$/.test(want) ? '앱에 보이는 건 가운데 가장 큰 번호의 다음이에요. ' : '앱에는 이 지역 번호가 아직 없어요. '}폴더에만 있는 파일 번호는 앱이 몰라요. 누르면 이 건의 현장명으로 저장돼요.</div>`);
       return;
     }
-    drawSlipView(it, `${ckBox(j, true)}<div class="warn" id="sverr">${esc(e && e.name === 'SlipStop' ? '만들지 않았어요 · ' + e.message : '못 만들었어요 · ' + ((e && e.message) || e))}</div>`);
+    drawSlipView(it, `${ckBox(j, true)}<div class="warn" id="sverr">${esc(e && e.name === 'SlipStop' ? '만들지 않았어요 · ' + e.message : '못 만들었어요 · ' + ((e && e.message) || e))}</div>${ownLine(j, it)}`);
   }
+}
+// ---- 양식에 없는 제품 직접 적기(설계 65): 제품명·규격·한 포 무게. 내 계정 설정에 기억하고 다음부터 안 물음 ----
+const ownIn = (j, it) => (it ? [it] : j.items || []).filter(x => ownUsed(j, x));
+const ownLine = (j, it) => { const xs = ownIn(j, it); return xs.length ? `<div class="cd" id="svown"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b>직접 적은 제품</b><button class="bt sm" data-a="svown" style="width:auto">고치기</button></div>${xs.map(x => `<div>${esc(ownText(ownUsed(j, x)))}</div>`).join('')}</div>` : ''; };
+function drawOwn(j, it, names, form, back) {   // form 이 있으면 그 양식으로 고정(아는 제품과 한 장), 없으면 준이 고름
+  const was = names.map(n => SlipMake.ownItem(n) || {}), forms = [...jobForms(), ...wetForms()].map(f => f.product), pick = (was.find(x => forms.includes(x.form)) || {}).form || '';
+  cur = { slipview: j, own: { names, form, back: !!back } };
+  const F = (k, i, label, v, more) => `<label for="ow_${k}${i}">${label}</label><input id="ow_${k}${i}" data-s="own.${k}.${i}" value="${esc(v)}" autocomplete="off" ${more}>`;
+  drawSlipView(it, `<div class="warn" id="ownask">${back ? '직접 적은 값을 고쳐요. 이 제품이 들어가는 다음 출고증에도 똑같이 바뀌어요.' : `<b>${names.map(esc).join(', ')}</b>: 출고증 양식에 없는 제품이에요. 아래에 한 번 적으면 기억해 두고 다음부터는 안 물어요.`}</div>
+  ${names.map((n, i) => `<section class="cd fm fst ownit" aria-label="${esc(n)}">${names.length > 1 || n !== (was[i].name || n) ? `<b>${esc(n)}</b>` : ''}
+    ${F('name', i, '제품명 (출고증에 찍을 이름)', was[i].name || n, 'maxlength="40"')}
+    ${F('spec', i, '규격', was[i].spec || '', 'maxlength="30" placeholder="예: 25KG"')}
+    ${F('kg', i, '한 포 무게 (kg)', was[i].kg || '', 'inputmode="decimal" maxlength="6" placeholder="예: 25"')}
+    <div class="lb" data-own="${i}" role="status"></div></section>`).join('')}
+  ${form ? `<div class="lb">${esc(form)} 양식으로 만들어요. 공급자 이름·도장도 그 양식의 것이 찍혀요.</div>` : `<div class="fm fst"><label for="ow_form">어느 양식으로 만들까요?</label><select id="ow_form" data-s="own.form"><option value="">골라 주세요</option>${forms.map(f => `<option value="${esc(f)}" ${f === pick ? 'selected' : ''}>${esc(f)} 양식</option>`).join('')}</select></div><div class="lb">공급자 이름·도장이 고른 양식의 것으로 찍혀요.</div>`}
+  <button class="bt bp" data-a="ownsave">저장하고 출고증 만들기</button>
+  ${back ? '' : '<div class="lb">이미 있는 제품인데 이름만 다르게 적힌 것이면 여기 적지 말고 [내용 수정]에서 이름을 바꿔 주세요.</div>'}`);
+  cur.snap = formNow(); ownCount();
+}
+function ownCount() {   // 적는 동안 포 수를 바로 보여 줌
+  const o = cur && cur.own; if (!o) return;
+  o.names.forEach((n, i) => { const e = document.querySelector(`[data-own="${i}"]`), kg = $('ow_kg' + i).value.trim(); if (!e) return;
+    e.textContent = !/^\d{1,4}(\.\d)?$/.test(kg) || !(+kg > 0) ? '' : (cur.slipview.items || []).filter(x => isTon(x) && SlipMake.ownKey(x.product) === SlipMake.ownKey(n)).map(x => { const g = Math.round(Number(x.qty) * 1e6), p = Math.round(+kg * 1000); return g % p ? `${x.qty}톤은 ${kg}kg 포로 나누어 떨어지지 않아요` : `${x.qty}톤 ÷ ${kg}kg = ${(g / p).toLocaleString('ko-KR')}포`; }).join(' · '); });
+}
+async function ownSave(b) {
+  const o = cur && cur.own, v = SV; if (!o || !v) return;
+  const val = id => $(id).value.trim(), form = o.form || val('ow_form'), rows = o.names.map((n, i) => ({ n, v: { name: val('ow_name' + i), spec: val('ow_spec' + i), kg: val('ow_kg' + i), form } }));
+  for (const [i, x] of rows.entries()) { const bad = SlipMake.ownBad(x.v); if (bad) { shSay((rows.length > 1 ? x.n + ': ' : '') + bad); const e = $(/^제품명/.test(bad) ? 'ow_name' + i : /^규격/.test(bad) ? 'ow_spec' + i : /^한 포/.test(bad) ? 'ow_kg' + i : 'ow_form'); if (e) e.focus(); return; } }
+  const me = cur; b.disabled = true; shSay('저장 중…'); let x;
+  try {
+    await API.freshSettings(); x = JSON.parse(JSON.stringify((DEMO ? S.settings || DEMO_CFG : SETTINGS) || {}));   // 다른 설정은 서버에 있는 그대로 두고 이 제품만 바꿈
+    x.own_items = Object.fromEntries(Object.entries(x.own_items || {}).filter(([k]) => !rows.some(r => SlipMake.ownKey(k) === SlipMake.ownKey(r.n))));
+    for (const r of rows) x.own_items[SlipMake.ownKey(r.n)] = { ...r.v, kg: +r.v.kg };
+    await API.saveOwn(x);
+  } catch (e) { b.disabled = false; if (cur === me) shSay('저장하지 못했어요: ' + ((e && e.message) || e) + ' · 적은 내용은 그대로 있어요. 다시 눌러 주세요.'); return; }
+  if (!DEMO) SETTINGS = x; setOwn(x);
+  if (cur !== me || SV !== v) { render(); return; }
+  const j = D.jobs.find(y => String(y.id) === String(v.j.id)); cur = { slipview: v.j }; render(); if (!j) { closeSheet(); return; }
+  await openSlipView(j, jobForm(j) ? '*' : v.key === '*' ? itemKey(j, j.items.find(isTon), j.items.indexOf(j.items.find(isTon))) : v.key, v.from, v.okNo, v.picks);
 }
 function drawSlipView(it, body) {
   const j = SV.j;
@@ -2955,9 +3005,9 @@ function readSettings() {   // 준이 바꾼 칸만 얹음(나머지는 서버 �
   });
   return x;
 }
-// ---- 적는 창 지키기(설계 26): 수정·설정 창은 바깥 누름·Esc·뒤로 가기로 안 닫히고, 적던 내용은 이 기기에 잠시 보관 ----
+// ---- 적는 창 지키기(설계 26): 수정·설정 창은 바깥 누름·Esc·뒤로 가기로 안 닫히고, 적던 내용은 이 기기에 잠시 보관. 직접 적은 제품(설계 65)은 적기 시작한 뒤부터 ----
 const DRAFT = DEMO ? 'ledger_edit_draft_demo' : 'ledger_edit_draft', DRAFT_MS = 24 * 3600e3;
-const writing = () => !!(cur && (cur.edit || cur.settings)) && sheetOpen();
+const writing = () => !!(cur && (cur.edit || cur.settings || (cur.own && cur.snap !== undefined && formNow() !== cur.snap))) && sheetOpen();
 const formNow = () => JSON.stringify([[...$('sh').querySelectorAll('[data-k],[data-s]')].map(e => [e.dataset.k || e.dataset.s, e.value]), [...$('sh').querySelectorAll('.it')].map(r => [...r.querySelectorAll('[data-f]')].map(e => [e.dataset.f, e.value]))]);
 const dirty = () => writing() && cur.snap !== undefined && formNow() !== cur.snap;
 const draftOf = id => { try { const d = JSON.parse(localStorage.getItem(DRAFT) || 'null'); return d && String(d.id) === String(id) && d.uid === (uid || null) && Date.now() - d.at < DRAFT_MS ? d : null; } catch (e) { return null; } };
@@ -2998,7 +3048,7 @@ function stepBack() {   // 화면의 [뒤로]·[취소]·[← 목록]·[닫기]�
   else if (v === 'xl') xlBack();
   else closeSheet();
 }
-const saving = () => !!$('sh').querySelector('[data-a=esave]:disabled,[data-a=ssave]:disabled');
+const saving = () => !!$('sh').querySelector('[data-a=esave]:disabled,[data-a=ssave]:disabled,[data-a=ownsave]:disabled');
 let FAX_BACK = false;
 if ([FAX_NONE, XL_NONE].includes(location.hash)) { if (location.hash === XL_NONE) XL_MISS = true; else FAX_MISS = true; try { history.replaceState(history.state, '', '#' + TAB); } catch (e) {} }
 window.addEventListener('popstate', () => {
@@ -3126,7 +3176,7 @@ document.addEventListener('click', async e => {
     if (odd && b.dataset.fax !== odd) { b.dataset.fax = odd; $('shMsg').textContent = `팩스 번호가 '${odd}' 맞나요? 0으로 시작하는 8~12자리가 보통이에요. 맞으면 [저장]을 한 번 더 눌러 주세요.`; return; }
     await saveSheet(async () => { await API.freshSettings(); await API.saveSettings(readSettings()); }); return; }
   if (a === 'slips') { const j = job(b.dataset.j); if (j) openSlips(j); else await lost(); return; }
-  if (a === 'sview') { const j = job(b.dataset.j); if (j) await openSlipView(j, b.dataset.i, cur && cur.slips ? 'slips' : 'card'); else await lost(); return; }
+  if (a === 'sview' || a === 'ownask') { const j = job(b.dataset.j); if (j) await openSlipView(j, b.dataset.i, cur && cur.slips ? 'slips' : 'card'); else await lost(); return; }
   if (a === 'svback') { const j = SV && job(SV.j.id), back = SV && SV.from === 'slips'; svDrop(); if (j && back) openSlips(j); else closeSheet(); return; }   // 연 곳으로 돌아감
   if (a === 'fmpick') { if (!FM.busy) $('fmFile').click(); return; }
   if (a === 'fmre') { await needForms(); toast(FM.st === 'ok' ? '양식 목록을 다시 확인했어요.' : '아직 못 불러왔어요. 잠시 뒤 다시 눌러 주세요.'); return; }
@@ -3140,6 +3190,9 @@ document.addEventListener('click', async e => {
     await openSlipView(j2, key, from, v); return;
   }
   if (a === 'svpick') { const j = SV && job(SV.j.id); if (j) await openSlipView(j, SV.key, SV.from, SV.okNo, [...document.querySelectorAll('.svpk')].filter(x => x.checked).map(x => x.value)); return; }
+  if (a === 'svown') { const j = SV && job(SV.j.id); if (!j) return; const it = /^[*~]$/.test(SV.key) ? null : j.items.find((x, i) => itemKey(j, x, i) === SV.key), xs = [...new Set(ownIn(j, it).map(x => String(x.product).trim()))], f = jobForm(j);
+    if (xs.length) drawOwn(j, it, xs, f && j.items.some(x => inNames(f, x.product)) ? f.product : '', true); return; }
+  if (a === 'ownsave') { await ownSave(b); return; }
   if (a === 'svform') { const j = SV && job(SV.j.id); if (j) await openSlipView(j, SV.key, SV.from, null, null, b.dataset.v); return; }
   if (a === 'svinv') {   // 참조에 적힌 송장 수량을 '송장 표기' 칸에 저장하고 다시 만듦
     const j = SV && job(SV.j.id), v = b.dataset.v, { key, from, okNo, picks } = SV || {}; if (!j) return;
@@ -3201,7 +3254,7 @@ document.addEventListener('input', e => { if (e.target && e.target.id === 'nq' &
 let downOut = false;   // 창 안에서 글을 끌어 고르다 바깥에서 뗀 것은 바깥 누름이 아님
 $('sheet').addEventListener('pointerdown', e => { downOut = e.target.id === 'sheet'; });
 $('sheet').addEventListener('click', e => { if (e.target.id === 'sheet' && downOut) outside(); downOut = false; });
-$('sh').addEventListener('input', () => { if (writing()) { askOff(); keepDraft(); } });
+$('sh').addEventListener('input', () => { if (writing()) { askOff(); keepDraft(); ownCount(); } });
 $('sh').addEventListener('change', () => { if (writing()) keepDraft(); });
 
 (async () => {
