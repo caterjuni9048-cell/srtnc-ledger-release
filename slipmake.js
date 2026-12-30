@@ -121,9 +121,34 @@
     if (!(n > 0) || !Number.isInteger(n)) throw new SlipStop(`${p}: 수량이 정수가 아닙니다`);
     return { name: printName(it), spec: k[0], kg: n * 20, rem: n + it.unit + (str(it.lid_color).trim() ? ` (${str(it.lid_color).trim()}캡)` : '') };
   }
+  // ---- 송장에만 있고 안 나간 품목(설계 69, 준 12/30 "송장대로"): 종이에는 찍고 건의 품목(=장부)에는 안 넣음 ----
+  const NOTE_ITEM = /^(.*?\S)\s*:?\s*(\d+(?:\.\d+)?)\s*(톤|말|세트|포)(?:\s*\(\s*(백색|황색|청색|녹색|회색|적색)\s*(?:캡|뚜껑)?\s*\))?$/;
+  /** 송장 표기 칸이 품목 목록이면 [{ product, qty, unit, lid_color }], 한 조각이라도 못 읽으면 null */
+  function noteItems(job) {
+    const t = str(job.invoice_note).replace(/\s+/g, ' ').trim().replace(/^송장\s*(?:표기|각)?\s*:?\s*/, ''), ps = t ? t.split(/\s*[,+/]\s*|\s+및\s+/).map(x => NOTE_ITEM.exec(x)) : [];
+    return ps.length && ps.every(m => m && /[가-힣A-Za-z]/.test(m[1]) && +m[2] > 0) ? ps.map(m => ({ product: m[1], qty: +m[2], unit: m[3], lid_color: m[4] || null })) : null;
+  }
+  const nameKey = s => str(s).replace(/\s+/g, '').toLowerCase().replace(/몰탈|몰타르/g, '모르타르').replace(/코팅제/g, '코팅재').replace(/방청재/g, '방청제').replace(/철근방청제/g, '방청제');
+  /** 같은 제품 이름인가: 앞의 공법 한 낱말은 한쪽에만 있어도 같은 것 */
+  function sameName(a, b) { const r = s => nameKey(str(s).trim().split(/\s+/).slice(1).join(' ')), x = nameKey(a), y = nameKey(b); return !!x && !!y && (x === y || r(a) === y || x === r(b)); }
+  const samePart = (x, n) => x.unit === n.unit && (sameName(x.product, n.product) || sameName(printName(x), n.product));
+  /** { items: 종이에 더 찍을 품목, why: 송장에만 있는데 안 찍는 까닭, left: 송장에만 있는 것 모두, pairs: [[실제, 송장]] } */
+  function invoiceOnly(job) {
+    const list = noteItems(job), its = job.items || [], used = new Set(), pairs = [];
+    if (!list) return { items: [], why: '', left: [], pairs };
+    const left = list.filter(n => { const i = its.findIndex((x, k) => !used.has(k) && samePart(x, n)); if (i < 0) return true; used.add(i); pairs.push([its[i], n]); return false; }), miss = its.filter((x, k) => !used.has(k));
+    let why = '';
+    if (left.some(n => n.unit === '톤')) why = '톤 제품이 실제와 달라요.';
+    else if (left.length && its.filter(x => x.unit === '톤').length > 1) why = '차가 여러 대라 어느 장에 찍을지 몰라요.';
+    else { const n = left.find(a => miss.some(b => b.unit === a.unit)); if (n) why = `실제 품목 '${str(miss.find(b => b.unit === n.unit).product).trim()}'과(와) 같은 것인지 몰라요. 송장 표기에 송장의 품목을 모두, 실제 품목과 같은 이름으로 적어 주세요.`; }
+    if (!why) for (const n of left) { try { extraRow(n); } catch (e) { why = `${e.message}.`; break; } }
+    return { items: why ? [] : left, why, left, pairs };
+  }
+  const partText = x => `${str(x.product).trim()} ${Number(x.qty)}${x.unit}`;
   /** 건의 '송장 표기' 칸 → 톤 수. 비었으면 null, 못 읽으면 멈춤 */
-  function invoiceTon(job) {
+  function invoiceTon(job, item) {
     const t = str(job.invoice_note).trim(); if (!t) return null;
+    if (item && noteItems(job)) { const p = invoiceOnly(job).pairs.find(x => x[0] === item); return p ? p[1].qty : null; }   // 품목 목록으로 적힌 것(설계 69)
     const m = /^(?:송장\s*(?:표기|각)?\s*)?(\d+(?:\.\d+)?)\s*톤\s*(?:씩|표기|기준)?$/.exec(t);
     if (!m || !(+m[1] > 0)) throw new SlipStop(`송장 표기를 못 읽었습니다: ${t} — [내용 수정]에서 '27톤'처럼 적어 주세요`);
     return +m[1];
@@ -133,7 +158,7 @@
     if (str(job.invoice_note).trim()) return null;
     const m = /송장[^\d,/]{0,8}(\d+(?:\.\d+)?)\s*톤/.exec(str(job.note)); return m && +m[1] > 0 ? +m[1] : null;
   }
-  const invFor = (job, item) => { const n = invoiceTon(job); return n === null || n === Number(item.qty) ? null : n; };
+  const invFor = (job, item) => { const n = invoiceTon(job, item); return n === null || n === Number(item.qty) ? null : n; };
   const cellAt = a => { const m = /^([A-Z]+)(\d+)$/.exec(a); return [m[1], +m[2]]; };
   /** 품목 줄 자리: 첫 줄 수량 칸에서 잰 거리(양식 4종의 실제 PDF에서 같음) */
   function rowGrid(lay) {
@@ -177,11 +202,11 @@
     const line2 = !sep && !asks && !depot;
     addr = wrapAddr(addr, f, line2 ? 1 : 0);
     if (line2) addr += '\n' + NOTE;
-    const T = t => ({ v: t, t }), inv = wet ? null : invFor(job, item), more = extra.map(extraRow), sum = more.reduce((s, x) => s + x.kg, kg);
+    const T = t => ({ v: t, t }), inv = wet ? null : invFor(job, item), more = extra.concat(invoiceOnly(job).items).map(extraRow), sum = more.reduce((s, x) => s + x.kg, kg);
     if (more.length) { const n = Math.min(...rowGrid(lay).map(g => g.rows)); if (more.length + 1 > n) throw new SlipStop(`한 장에 ${n}줄까지만 됩니다(지금 ${more.length + 1}줄)`); }
     const first = k => { const x = lay.fields.find(y => y.key === k && y.half === 0); return x ? { t: x.sample, keep: true } : undefined; };   // 톤 제품은 양식에 적힌 품명·규격 그대로
     const warn = depot ? ["주소에 화물·택배가 있어 '(상세주소 연락요망)'은 뺐어요"] : hasSido(addr) ? [] : ['주소에 시·도 없음 — 확인 필요'];
-    if (wet) warn.push(...noteWarn(job));
+    warn.push(...invWarn(job, wet));
     if (own) warn.push(borrowed(lay.product));
     const tail = inv ? `포(송장${inv}톤기준)` : '포', fit = t => ({ v: t, t, shrink: true });   // 수량·합계는 늘 실제 수량. 송장 수량은 비고에 같이 보임(준 12/24)
     return {
@@ -279,6 +304,13 @@
   }
   /** 송장 표기 수량이 따로 있는 건: 실제 수량으로 만들었다고 알림 */
   const noteWarn = job => { const t = str(job.invoice_note).trim() || (/송장\s*(표기|각)/.test(str(job.note)) ? str(job.note) : ''); return t ? [`송장 표기 수량이 따로 있어요(${t}). 이 출고증에는 실제 수량만 들어갔어요.`] : []; };
+  /** 한 장짜리 양식의 송장 알림(설계 69) */
+  function invWarn(job, wet) {
+    const o = invoiceOnly(job), dif = o.pairs.filter(([x, n]) => Number(x.qty) !== n.qty && (wet || x.unit !== '톤'));
+    if (!o.left.length) return wet ? noteWarn(job) : dif.length ? [`송장 표기(${str(job.invoice_note).trim()})와 수량이 다른 품목은 실제 수량으로 찍었어요.`] : [];
+    return [o.items.length ? `송장에만 있는 ${o.items.map(partText).join(', ')}도 찍었어요. 장부에는 실제 나간 것만 들어가요.` : `송장에만 있는 ${o.left.map(partText).join(', ')}은(는) 안 찍었어요. ${o.why}`,
+      ...(dif.length ? [`송장과 수량이 다른 ${dif.map(([x]) => partText(x)).join(', ')}은(는) 실제 수량으로 찍었어요.`] : [])];
+  }
   function refineFileName(lay, job) {
     const its = job.items, d = ymd(job.arrive_date), tail = job.ship_type === '당착' ? '당착' : DOW[d.getUTCDay()] + '도착';
     return [lay.maker, jobRow(lay, its[0].product).short, `${Number(its[0].qty)}톤${its.length > 1 ? `외${its.length - 1}건` : ''}`, str(job.site_name).trim(), str(job.arrive_date).replace(/-/g, ''), tail].join('_').replace(/[\\/:*?"<>|\r\n\t]/g, '');
@@ -294,9 +326,10 @@
   function fileName(maker, short, item, job, extra = [], alias = []) {   // alias: 액상 품명에 쓰는 다른 이름도 앞에서 뺌
     const d = ymd(job.arrive_date), tail = job.ship_type === '당착' ? '당착' : DOW[d.getUTCDay()] + '도착', wet = item.unit !== '톤', inv = wet ? null : invFor(job, item);
     const one = x => { const p = printName(x); const a = [short, ...alias].find(y => p.startsWith(y) && p.slice(y.length).trim()); return (a ? p.slice(a.length).trim() : p) + Number(x.qty) + x.unit; };
-    const make = ex => [...(maker && maker !== short ? [maker] : []), short, ...(wet ? [one(item), ...ex] : [Number(item.qty) + item.unit]), str(job.site_name), str(job.arrive_date).replace(/-/g, ''), tail, ...(inv ? [`송장${inv}톤기준`] : []), ...(wet ? [] : ex)].join('_').replace(/[\\/:*?"<>|\r\n\t]/g, '');
+    const only = invoiceOnly(job).items.map(x => '송장표기' + one(x));
+    const make = (ex, on = only) => [...(maker && maker !== short ? [maker] : []), short, ...(wet ? [one(item), ...ex] : [Number(item.qty) + item.unit]), str(job.site_name), str(job.arrive_date).replace(/-/g, ''), tail, ...(inv ? [`송장${inv}톤기준`] : []), ...(wet ? [] : ex), ...on].join('_').replace(/[\\/:*?"<>|\r\n\t]/g, '');
     const full = make(extra.map(one));   // 폰은 파일 이름이 255바이트까지(한글 3바이트): 길면 품목 이름을 줄임
-    return extra.length && new TextEncoder().encode(full).length > 230 ? make([`외${extra.length}품목`]) : full;
+    return (extra.length || only.length) && new TextEncoder().encode(full).length > 230 ? make(extra.length ? [`외${extra.length}품목`] : [], only.length ? [`송장표기${only.length}품목`] : []) : full;
   }
 
   /** 폴더 별칭이 없을 때 '이름 모르타르/몰탈' → '이름'(설계 25). 노트북 slip_core.guess_short 와 같은 규칙: 말통·괄호 이름은 추측 안 함, DH 는 대호·해브 두 제품이라 '(해브)'만 */
@@ -537,6 +570,6 @@
     }
   }
 
-  const api = { SlipStop, hasSido, fillSido, cleanAddr, stripSite, addrSpot, thinAddr, pastAddrs, ROAD, LOT, ymd, regionName, sheetName, breakAddr, longDate, shortDate, values, refineValues, refineFileName, splitTime, timeText, whoText, siteNoOk, nextNo, fileName, guessShort, setPrintNames, setSameNames, nameRow, setOwnItems, ownItem, ownKey, ownBad, jobRow, printName, shipNo, paperContent, diffPaper, revTail, extraRow, invoiceTon, noteTon, rowGrid, place, unzip, zip, setCell, makeXlsx, makePdf, drawPreview, NOTE };
+  const api = { noteItems, invoiceOnly, sameName, SlipStop, hasSido, fillSido, cleanAddr, stripSite, addrSpot, thinAddr, pastAddrs, ROAD, LOT, ymd, regionName, sheetName, breakAddr, longDate, shortDate, values, refineValues, refineFileName, splitTime, timeText, whoText, siteNoOk, nextNo, fileName, guessShort, setPrintNames, setSameNames, nameRow, setOwnItems, ownItem, ownKey, ownBad, jobRow, printName, shipNo, paperContent, diffPaper, revTail, extraRow, invoiceTon, noteTon, rowGrid, place, unzip, zip, setCell, makeXlsx, makePdf, drawPreview, NOTE };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.SlipMake = api;
 })(typeof window !== 'undefined' ? window : globalThis);

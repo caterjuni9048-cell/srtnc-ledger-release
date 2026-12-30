@@ -62,7 +62,7 @@ function freshJobs(list) {
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.38.1';
+const APP_VERSION = '0.38.2';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -1463,13 +1463,13 @@ async function thinFix(b) {   // 누른 뒤 목록을 새로 읽어, 그 사이 
   if (msg || !n || Object.keys(patch).some(k => n[k] !== patch[k])) { back(msg || '저장을 확인하지 못했어요. 다시 눌러 주세요.'); return; }
   if (view && cur === me) await openSlipView(n, view.key, view.from, view.okNo, view.picks, view.form);
   if (!view && cur === me && me && me.slips) openSlips(n, me.note);
-  const what = Object.keys(patch).map(k => ({ dest_addr: '하차지', site_name: '현장명', receiver: '받는 분', phone: '전화' }[k]));
-  toast(`${what.join('와 ')}${/[지]$/.test(what.at(-1)) || what.at(-1) === '전화' ? '를' : '을'} 바꿨어요. 출고증을 다시 확인해 주세요.`);
+  const what = Object.keys(patch).map(k => ({ dest_addr: '하차지', site_name: '현장명', receiver: '받는 분', phone: '전화', invoice_note: '송장 표기' }[k]));
+  toast(`${what.join('와 ')}${/[지기]$/.test(what.at(-1)) || what.at(-1) === '전화' ? '를' : '을'} 바꿨어요. 출고증을 다시 확인해 주세요.`);
 }
 // ---- 출고증 확인(설계 57): 만들 때 종이에 찍힐 값을 빠진 것·발주 원문과 다른 것으로 한 칸씩 봄(slipcheck.js). 저절로 고치지 않고, 남았으면 내보내기 전에 한 번만 물음 ----
 const CK_F = { site: '현장명', addr: '하차지', item: '제품·수량', who: '받는 분', tel: '전화', date: '도착 날짜', time: '도착 시간', src: '발주 원문' };
 const CK_ACT = { svtalk: '이대로 보내기', svkakao: '이대로 보내기', svxl: '이대로 보내기', svfax: '이대로 보내기', svcopy: '이대로 복사', svdown: '이대로 받기', sreq: '이대로 만들기', sre: '이대로 만들기' };
-const CK_COL = { site: 'site_name', addr: 'dest_addr', name: 'site_name', who: 'receiver', tel: 'phone' };
+const CK_COL = { site: 'site_name', addr: 'dest_addr', name: 'site_name', who: 'receiver', tel: 'phone', inv: 'invoice_note' };
 const CK_PASS = new Map(), CK_SRC = new Map();   // 건 → '이대로'를 누른 때의 내용 / 건 → 읽어 온 발주 글 { st: 읽는 중|ok|err, msgs }
 const ckOn = () => (((DEMO ? S.settings : SETTINGS) || {}).slip_check || {}).mode !== '끔' && !!window.SlipCheck;
 const ckOff = j => !ckOn() || (arrived(j) && j.arrive_date >= kstToday());   // 오늘 이미 도착한 건은 안 물음
@@ -1489,10 +1489,11 @@ async function ckLoad(j) {   // 창을 열 때마다 새로 읽음. 못 읽어�
 function ckBox(j, view) {   // view: 미리보기에서 누르면 바꾼 뒤 다시 만들어 보여 줌
   if (ckOff(j)) return thinBox(j, view);
   const r = ckSee(j), s = CK_SRC.get(String(j.id)), past = !!(r.cells[0] || {}).past, ai = past ? [] : ckAi(j), bad = [...new Set(r.cells.filter(x => x.st !== '참고').concat(ai.filter(x => x.ask)).map(x => x.f))], n = bad.length, thin = thinBox(j, view);
-  const base = JSON.stringify({ dest_addr: j.dest_addr || '', site_name: j.site_name || '', receiver: j.receiver || '', phone: j.phone || '' });
+  const base = JSON.stringify({ dest_addr: j.dest_addr || '', site_name: j.site_name || '', receiver: j.receiver || '', phone: j.phone || '', invoice_note: j.invoice_note || '' });
   const fix = (p, t) => `<button class="bt sm" data-a="adfix" data-j="${esc(j.id)}" data-base="${esc(base)}" data-fix="${esc(JSON.stringify(p))}" ${view ? 'data-view="1"' : ''}>${t}</button>`;
   const btns = x => {
     const f = x.fix; if (!f) return ''; const has = String(j.site_name || '').trim();
+    if (f.inv) return `<div class="lb">빠뜨린 것이면 [수정]에서 품목을 더해 주세요. 송장에만 있고 안 나간 것이면 아래를 눌러 주세요. 출고증에는 찍고 장부에는 안 넣어요.</div><div class="btns">${fix({ invoice_note: f.inv }, '송장에만 있음')}</div>`;
     if (x.quote) return `<div class="btns">${fix(Object.fromEntries(Object.entries(f).map(([k, v]) => [CK_COL[k], v])), '원문대로 바꾸기')}</div>`;
     if (f.site) return `<div class="btns">${fix({ site_name: f.site }, '지난 현장명으로 바꾸기')}</div>`;
     return `<div class="lb">나누면 하차지: ${esc(f.addr)}${f.name ? `<br>현장명: ${esc(has || f.name)}` : ''}</div><div class="btns">${has || !f.name ? fix({ dest_addr: f.addr }, '하차지에서 빼기') : fix({ dest_addr: f.addr, site_name: f.name }, '주소와 현장명 나누기')}${has && f.name ? fix({ dest_addr: f.addr, site_name: f.name }, '빼서 현장명으로 쓰기') : ''}</div>`;
@@ -2963,7 +2964,7 @@ function openEdit(j) {
   <label for="e_factory">공장</label><select id="e_factory" data-k="factory">${OPT(['', '당진', '공주'], j.factory)}</select>
   ${F('load_date', '상차일', j.load_date, 'type="date"')}${F('arrive_date', '도착일', j.arrive_date, 'type="date"')}${F('arrive_time', '도착 시간', j.arrive_time, 'placeholder="오전 7시"')}
   ${F('dest_addr', '하차지', j.dest_addr, 'placeholder="시·도 + 주소 + (동)"')}${F('site_name', '현장명', j.site_name)}${F('receiver', '인수자', j.receiver)}${F('phone', '전화', j.phone, 'inputmode="tel"')}
-  ${F('invoice_note', '송장 표기', j.invoice_note, 'placeholder="실제와 다를 때만. 예: 27톤"')}${F('ship_no', '출고번호', j.ship_no, 'placeholder="적으면 출고증에 찍혀요. 예: 20261222-01"')}${F('note', '참조', j.note)}
+  ${F('invoice_note', '송장 표기', j.invoice_note, 'placeholder="실제와 다를 때만. 예: 27톤, 또는 ○○ 프라이머 8말"')}${F('ship_no', '출고번호', j.ship_no, 'placeholder="적으면 출고증에 찍혀요. 예: 20261222-01"')}${F('note', '참조', j.note)}
   </div>
   <b>품목</b>
   <div id="items">${(j.items || []).map(itemRow).join('')}</div>

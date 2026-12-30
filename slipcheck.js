@@ -137,6 +137,13 @@
     push(); return out;
   }
   const itemKey = s => siteKey(s).replace(/몰탈|모르타르|몰타르/g, '').replace(/코팅제/g, '코팅재').toLowerCase(), said = (m, q) => ({ quote: str(q).replace(/[\x00-\x1f]+/g, ' ').trim().slice(0, 120), at: m.at, from: m.mine ? '내가 보낸 글' : '받은 글' });
+  /** 원문에는 있고 건에는 없는 품목이 '송장에만 있는 것'일 수 있으면 그대로 적을 송장 표기 글(설계 69). 실제 품목은 원문과 수량까지 같아야 함 */
+  function onlyFix(job, src) {
+    src = src.map(i => ({ ...i, name: str(i.name).split(/[,+/]/).pop().trim() }));   // '거래명세표 첨부,○○프라이머 8말' → 쉼표 뒤가 품명
+    if (str(job.invoice_note).trim() || !src.every(i => i.name)) return undefined;
+    const own = job.items || [], used = new Set(), t = src.map(i => { const k = own.findIndex((x, n) => !used.has(n) && x.unit === i.unit && Number(x.qty) === i.qty && M.sameName(x.product, i.name)); if (k >= 0) used.add(k); return `${k >= 0 ? str(own[k].product).trim() : i.name} ${i.qty}${i.unit}`; }).join(', ');
+    const o = used.size === own.length ? M.invoiceOnly({ ...job, invoice_note: t }) : null; return o && o.items.length && o.pairs.length === own.length ? { inv: t } : undefined;
+  }
   /** 원문들과 견줌. msgs: [{ at, text, mine, own(이 건의 발주 글) }]. 칸마다 하나씩 [{ f, st: 맞음|빠짐|다름|헷갈림, why, quote?, at?, from?, fix? }]. 원문에 없는 칸은 안 넣음 */
   function checkOrigin(job, jobs, msgs) {
     const t = telKey(job.phone), arr = str(job.arrive_date), site = str(job.site_name).trim(), spot = addrSpot(job.dest_addr, job.site_name), addr = str(job.dest_addr).trim(), out = [];
@@ -176,13 +183,14 @@
     if (bi) {
       const src = day(bi).items.length ? day(bi).items : bi.items, sib = (jobs || []).filter(x => String(x.id) !== String(job.id) && t && telKey(x.phone) === t && str(x.arrive_date) === arr), list = x => (x.items || []).map(i => ({ name: str(i.product), qty: Number(i.qty), unit: UNIT[i.unit] || i.unit }));
       const sum = (xs, u) => +xs.filter(i => i.unit === u).reduce((n, i) => n + i.qty, 0).toFixed(3), own = list(job), group = own.concat(...sib.map(list)), q = src.map(i => `${i.name ? i.name + ' ' : ''}${i.qty}${i.unit}`).join(', ');
-      const bad = [...new Set(src.concat(own).map(i => i.unit))].filter(u => sum(src, u) !== sum(own, u) && sum(src, u) !== sum(group, u));
+      const only = M.invoiceOnly(job).items, ship = own.concat(only.map(i => ({ name: i.product, qty: i.qty, unit: i.unit }))), paper = u => only.length > 0 && sum(src, u) === sum(ship, u), bad = [...new Set(src.concat(own).map(i => i.unit))].filter(u => sum(src, u) !== sum(own, u) && sum(src, u) !== sum(group, u) && !paper(u));
       const names = new Map(src.map(i => [itemKey(i.name), i])), one = src.length > 1 && own.length === src.length && own.every(i => names.has(itemKey(i.name))) ? own.find(i => names.get(itemKey(i.name)).qty !== i.qty) : null;
       const word = i => itemKey(i.name).replace(/철근방청제/g, '방청제').replace(/\(.*$/, '').replace(/(벽체용|바닥용)$/, ''), text = itemKey(wide(bi.m.text)).replace(/철근방청제/g, '방청제');
       const parts = i => str(i.name).trim().split(/\s+/).map(x => word({ name: x === '철근' ? '' : x })).filter(Boolean), lost = own.find(i => word(i) && !text.includes(word(i)) && !(/방청제/.test(i.name) && parts(i).every(x => text.includes(x))));   // 원문은 공법과 '방청제'를 줄을 나눠 적기도 함(설계 68)
-      if (bad.length) put('item', '다름', `원문은 ${bad.map(u => sum(src, u) + u).join(', ')}인데 출고증은 ${bad.map(u => sum(own, u) + u).join(', ')}이에요.${sib.length ? ` (같은 날 다른 건까지 더하면 ${bad.map(u => sum(group, u) + u).join(', ')})` : ''}`, bi, q);
+      if (bad.length) put('item', '다름', `원문은 ${bad.map(u => sum(src, u) + u).join(', ')}인데 출고증은 ${bad.map(u => sum(own, u) + u).join(', ')}이에요.${sib.length ? ` (같은 날 다른 건까지 더하면 ${bad.map(u => sum(group, u) + u).join(', ')})` : ''}`, bi, q, sib.length ? undefined : onlyFix(job, src));
       else if (one) put('item', '다름', `원문은 ${one.name} ${names.get(itemKey(one.name)).qty}${one.unit}인데 출고증은 ${one.qty}${one.unit}이에요.`, bi, q);
       else if (lost) put('item', '헷갈림', `원문에서 '${lost.name}' 이름을 못 찾았어요. 제품이 맞는지 봐 주세요.`, bi, q);
+      else if (only.length && only.some(i => sum(src, i.unit) !== sum(own, i.unit))) put('item', '맞음', `원문의 ${only.map(i => `${i.product} ${i.qty}${i.unit}`).join(', ')}은(는) 송장에만 있는 품목으로 적혀 있어요. 출고증에는 찍고 장부에는 안 넣어요.`, bi, q);
       else put('item', '맞음', sib.length && sum(src, '톤') !== sum(own, '톤') ? `원문 ${sum(src, '톤')}톤을 나눠 실어요: ${[job, ...sib].map(x => sum(list(x), '톤') + '톤').join(' + ')}` : '', bi, q);
     }
     return { found: true, cells: out };
