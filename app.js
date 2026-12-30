@@ -62,7 +62,7 @@ function freshJobs(list) {
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.38.2';
+const APP_VERSION = '0.39.0';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -2532,9 +2532,12 @@ async function linkOut(v, f, url, lost, went) {   // 연결 앱으로 넘김. �
   document.addEventListener('visibilitychange', on); goLocal(url(d, raw));
 }
 async function faxDone(v, f) { v.faxAgain = 0; if (v.outs) v.outs.delete('팩스 넘김'); await faxNote(v, f); }
+// 팩스 칸을 보일지: 답이 안 끝난 팩스(답 없음·안 들어감·기록 실패)는 저절로 펼침. 그 밖에는 폰에서 [팩스]를 눌렀을 때만
+const faxShown = v => { const x = faxLast(v.j, v.key, v.rev); return !!(v.faxLost || (x && x.how !== '팩스 들어감') || v.faxOpen); };
 function faxBox() {   // 미리보기 창의 팩스 칸. 번호가 있는 공장 건에만
   const v = SV, no = v && v.pdf ? faxNo(v.j) : ''; if (!v || !v.pdf) return '';
   if (!no) return Object.values(Ship.CFG.FACTORY).some(f => f.fax) ? '' : '<div class="lb">팩스로 보내려면 [설정]에 공장 팩스 번호를 먼저 적어 주세요.</div>';
+  if (!faxShown(v)) return '';
   const x = faxLast(v.j, v.key, v.rev), phone = isPhone(), ask = v.faxAgain === v.rev;
   const st = !x ? '' : `<div class="${x.how === '팩스 들어감' ? 'lb' : 'warn'}" id="svfaxst">${x.how === '팩스 들어감' ? `팩스 들어감 확인 ${tm(x.created_at)}. 잘못 눌렀으면 다시 골라 주세요.` : x.how === '팩스 안 들어감' ? `팩스가 안 들어갔어요(${tm(x.created_at)}). 다시 보내거나 공장에 전화해 주세요.` : `${tm(x.created_at)}에 모바일팩스로 넘겼어요. 모바일팩스에서 결과를 보고 골라 주세요.`}${faxAsk(v.j, v.key, v.rev)}</div>`;
   const go = ask ? '그래도 팩스로 보내기' : '팩스로 보내기', near = faxNear(v), kinds = ['pdf', 'png'].filter(k => canSend(v[k])), many = !near || FAX_MISS, KN = { pdf: 'PDF', png: '그림' };
@@ -2546,7 +2549,7 @@ function faxBox() {   // 미리보기 창의 팩스 칸. 번호가 있는 공장
   return `<h3 style="margin:14px 0 4px;font-size:16px">${esc((Ship.CFG.FACTORY[v.j.factory] || {}).name || '공장')} 팩스</h3>
   <div class="row"><b id="svfaxno" style="font-size:20px">${esc(no)}</b><button class="bt sm" data-a="faxcopy">번호 복사</button></div>${v.faxLost ? '<div class="warn" id="svfaxlost">모바일팩스로 넘겼는데 기록을 못 남겼어요. 다시 보내지 말고 기록만 다시 남겨 주세요.<button class="bt sm" data-a="faxnote" style="margin-top:8px">기록만 다시 남기기</button></div>' : ''}${st}${send}`;
 }
-const drawFax = () => { if ($('svfax')) $('svfax').innerHTML = faxBox(); };
+const drawFax = () => { if ($('svfax')) { $('svfax').innerHTML = faxBox(); drawSend(); } };
 async function faxCopy() {
   const no = SV && faxNo(SV.j); if (!no) return;
   try { await navigator.clipboard.writeText(no); $('shMsg').textContent = '팩스 번호를 복사했어요.'; } catch (e) { $('shMsg').textContent = '번호를 복사하지 못했어요. 위 번호를 보고 적어 주세요.'; }
@@ -2743,18 +2746,14 @@ async function openSlipView(j, key, from, okNo, picks, form) {   // key '*' = �
     await Promise.all([loadOuts([j.id]), NM.st === 'ok' ? null : loadNames(), ckLoad(j)]); if (!SV || SV.n !== n) return;   // 다른 기기에서 보낸 것까지 보고 차례를 정함
     const r = await makeSlip(j, it, okNo, picks, key === '~' ? { form } : null); if (!SV || SV.n !== n) return;
     Object.assign(SV, r, { url: URL.createObjectURL(r.png) });
-    const phone = isPhone() && canSend(r.pdf);
     const rv = r.rev > 1 ? `<div class="${r.chg.length ? 'warn' : 'lb'}" id="svrev">변경본이에요(파일 이름 끝 ${esc(SlipMake.revTail(r.rev))}).${r.chg.length ? ` ${outWord(r.was)} 출고증(${tm(r.was.created_at)})에서 바뀌었어요.${chgList(r.chg)}받는 분께 앞의 출고증 대신 이것을 쓰라고 알려 주세요.` : ''}</div>`
       : D.outsErr ? '<div class="warn" id="svrev">전에 보낸 기록을 못 읽어서 변경본인지 확인하지 못했어요. 파일 이름에 _변경이 안 붙었을 수 있어요.</div>' : '';
     drawSlipView(it, `${rv}${r.info ? `<div class="lb" id="svinfo">${esc(r.info)}</div>` : ''}${r.names.length ? `<div class="lb" id="svname">품명은 연결해 둔 정식명으로 찍어요: ${r.names.map(esc).join(' · ')}</div>` : ''}${ownLine(j, it)}${ckBox(j, true)}${r.warn.filter(x => !thinOf(j).length || !/^주소에 시·도 없음/.test(x)).map(x => `<div class="warn">${esc(x)}</div>`).join('')}
     ${r.ask ? `<div class="warn" id="svask">참조에 송장 ${r.ask}톤이 적혀 있어요. 지금 출고증에는 실제 수량(${esc(it.qty)}톤)만 있어요.<button class="bt sm" data-a="svinv" data-v="${r.ask}톤" style="margin-top:8px">비고에 송장 ${r.ask}톤 기준도 함께 적기</button></div>` : ''}
     <img id="svimg" src="${SV.url}" alt="출고증 미리보기" style="width:100%;background:#fff;border-radius:8px">
-    <div id="svtalk"></div>
-    ${phone ? `<button class="bt bp" data-a="svkakao" data-v="pdf">카톡으로 보내기 (PDF)</button>${canSend(r.png) ? '<button class="bt" data-a="svkakao" data-v="png">카톡으로 보내기 (그림)</button>' : ''}<div class="lb">누르면 앱 고르는 창이 떠요. 카카오톡 → 받는 사람을 고르면 보내져요.</div>`
-      : '<button class="bt bp" data-a="svcopy">카톡으로 보내기 (그림 복사)</button><div class="lb">누른 뒤 카톡 대화창에서 Ctrl+V 하면 출고증 그림이 들어가요.</div>'}
-    <div id="svxl" style="display:flex;flex-direction:column;gap:10px">${xlBox()}</div>
-    <div id="svfax" style="display:flex;flex-direction:column;gap:10px">${faxBox()}</div>
-    <div class="btns"><button class="bt" data-a="svdown" data-v="pdf">다운로드 PDF</button><button class="bt" data-a="svdown" data-v="xlsx">다운로드 엑셀</button></div>`);
+    <div id="svsend" style="display:flex;flex-direction:column;gap:10px"></div>
+    <div id="svfax" style="display:flex;flex-direction:column;gap:10px"></div>`);
+    drawSend(); drawFax();
     talkLoad();
   } catch (e) {
     if (!SV || SV.n !== n) return;
@@ -2821,6 +2820,26 @@ async function ownSave(b) {
   const j = D.jobs.find(y => String(y.id) === String(v.j.id)); cur = { slipview: v.j }; render(); if (!j) { closeSheet(); return; }
   await openSlipView(j, jobForm(j) ? '*' : v.key === '*' ? itemKey(j, j.items.find(isTon), j.items.indexOf(j.items.find(isTon))) : v.key, v.from, v.okNo, v.picks);
 }
+// ---- 보내기 칸(설계 70): 종류를 고르고 방 단추 1개 + 직접 하는 단추. 보내는 동작과 기록은 전 것 그대로 ----
+const svKind = v => v.kind && v[v.kind] ? v.kind : XL_MISS && v.xlsx ? 'xlsx' : 'pdf';
+function directBtns(v) {
+  const k = svKind(v), bt = (a, val, t, off) => `<button class="bt svd" data-a="${a}" ${val ? `data-v="${val}"` : ''} ${off ? 'disabled' : ''}>${t}</button>`;
+  if (!isPhone()) return k === 'pdf' ? bt('svdown', 'pdf', 'PDF 받기') : k === 'png' ? bt('svcopy', '', '그림 복사 (카톡에 Ctrl+V)')
+    : `${bt('svxl', '', '엑셀 받기')}<div class="lb">받은 뒤 다운로드 목록에서 그 파일을 카톡 대화창으로 끌어다 놓으세요.</div>`;
+  const w = xlWay(v), x = faxLast(v.j, v.key, v.rev);
+  const kakao = k === 'xlsx' ? bt('svxl', '', '직접 카톡', w === 'none') : canSend(v[k]) && canSend(v.pdf) ? bt('svkakao', k, '직접 카톡') : k === 'png' ? bt('svcopy', '', '그림 복사') : bt('svkakao', k, '직접 카톡', true);
+  const note = k !== 'xlsx' ? '' : w === 'none' ? '<div class="lb">이 엑셀은 폰에서 바로 못 넘겨요. [파일 받기] 뒤 폰의 파일 앱에서 카톡으로 공유하세요.</div>'
+    : w === 'share' ? '' : XL_MISS ? '<div class="warn" id="svxlno">카톡이 바로 안 열렸어요. 폰에 [팩스·카톡 연결] 앱 0.3이 있어야 해요(옛 앱이면 새로 깔아 주세요). 없으면 [파일 받기] 뒤 폰의 파일 앱에서 카톡으로 공유하세요.</div>'
+    : '<div class="lb">[직접 카톡]은 [팩스·카톡 연결] 앱 0.3이 있어야 해요.</div>';
+  const fax = faxNo(v.j) ? `<button class="bt" data-a="svfaxopen" aria-expanded="${faxShown(v)}">${x && x.how === '팩스 들어감' ? '팩스 ✓' : '팩스'}</button>` : '';
+  return `<div class="btns" style="grid-template-columns:repeat(${fax ? 3 : 2},1fr);gap:8px">${kakao}${bt('svdown', k, '파일 받기', k === 'png')}${fax}</div>${note}`;
+}
+function drawSend() {
+  const e = $('svsend'), v = SV; if (!e || !v || !v.pdf) return; const k = svKind(v);
+  e.innerHTML = `<section class="cd" aria-label="보내기"><div class="dys" role="group" aria-label="파일 종류">${['pdf', 'png', 'xlsx'].filter(x => v[x]).map(x => `<button class="${x === k ? 'on' : ''}" data-a="svkind" data-v="${x}" aria-pressed="${x === k}">${TK_N[x]}</button>`).join('')}</div>
+  <div id="svtalk" style="display:flex;flex-direction:column;gap:8px"></div><div id="svdirect" style="display:flex;flex-direction:column;gap:8px">${directBtns(v)}</div></section>`;
+  drawTalk();
+}
 function drawSlipView(it, body) {
   const j = SV.j;
   $('sh').innerHTML = `<h2 id="shT" style="margin:0;font-size:19px">출고증 미리보기</h2>
@@ -2844,7 +2863,7 @@ async function talkLoad() {   // 창이 열려 있는 동안 상태를 봄. 못 
   clearTimeout(TK_T); TK_T = setTimeout(talkLoad, window.__tkMs || (tkMine(v).some(x => TK_ON.includes(x.status)) ? 2e3 : 8e3));
 }
 function drawTalk() { const e = $('svtalk'), h = talkBox(); if (e && e.dataset.h !== h) { e.dataset.h = h; e.innerHTML = h; }
-  const on = !!$('svtalk') && !!document.querySelector('#svtalk [data-a=svtalk]:not(:disabled)'); document.querySelectorAll('#sh [data-a=svcopy], #sh [data-a=svkakao][data-v=pdf]').forEach(b => b.classList.toggle('bp', !on)); }   // 바뀐 때만 다시 그림(누르는 사이 단추가 사라지지 않게)
+  const on = !!$('svtalk') && !!document.querySelector('#svtalk [data-a=svtalk]:not(:disabled)'); const d = document.querySelector('#svdirect .svd:not(:disabled)'); if (d) d.classList.toggle('bp', !on); }   // 바뀐 때만 다시 그림(누르는 사이 단추가 사라지지 않게)
 function talkBox() {
   const v = SV, t = v && v.talk; if (!t || !t.room) return '';
   const st = (t.host || {}).note || '노트북 꺼짐', ready = st === '준비됨' && !t.bad, xs = tkMine(v), last = ['pdf', 'png', 'xlsx'].map(k => xs.find(x => x.kind === k)).filter(Boolean);
@@ -2854,12 +2873,11 @@ function talkBox() {
     if (x.status === '보냄') return `<div class="lb"><span class="chip ok">보냄</span> ${n} ${tm(x.at)}${old}</div>`;
     if (x.status === '확인 필요') return `<div class="warn"><b>${n}${old}: 갔는지 방에서 봐 주세요.</b><div>${esc(x.reason || '')}</div><div class="btns" style="margin-top:8px"><button class="bt" data-a="tkyes" data-i="${esc(x.id)}">방에 있어요</button><button class="bt" data-a="tkno" data-i="${esc(x.id)}">방에 없어요</button></div></div>`;
     return x.status === '취소' && x.reason === '취소했어요' ? '' : `<div class="warn">${n}${old} 안 보냈어요. ${esc(x.reason || '')}</div>`; };
-  const btn = k => v[k] ? `<button class="bt bp" data-a="svtalk" data-v="${k}" ${!ready || v.tkBusy || xs.some(x => TK_ON.includes(x.status)) ? 'disabled' : ''}>${v.tkAgain === k ? TK_N[k] + ' 한 번 더' : TK_N[k]}</button>` : '';
-  return `<section class="cd" aria-label="카톡방으로 바로 보내기"><b>'${esc(t.room)}' 방으로 바로 보내기</b>
-  <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:8px">${btn('pdf')}${btn('png')}${btn('xlsx')}</div>
+  const k = svKind(v), btn = `<button class="bt bp" data-a="svtalk" data-v="${k}" ${!ready || v.tkBusy || xs.some(x => TK_ON.includes(x.status)) ? 'disabled' : ''}>${v.tkAgain === k ? TK_N[k] + ' 한 번 더' : `'${esc(t.room)}' 방으로 보내기`}</button>`;
+  return `${btn}
   ${v.tkAgain ? `<div class="warn" id="tkagain">${TK_N[v.tkAgain]}${v.tkAgain === 'pdf' ? '는' : '은'} 같은 내용으로 이미 보냈어요(${tm(v.tkWas)}). 또 보내려면 [${TK_N[v.tkAgain]} 한 번 더]를 눌러 주세요.</div>` : ''}
-  <div id="tkst" role="status" style="display:flex;flex-direction:column;gap:8px;margin:8px 0">${last.map(line).join('')}</div>
-  <div class="${ready ? 'lb' : 'warn'}">${t.bad ? '상태를 못 읽었어요. 인터넷을 확인해 주세요.' : ready ? '누르면 노트북 카카오톡이 바로 보내요. 받는 사람을 안 골라도 돼요.' : `${TK_WHY[st] || esc(st)} 지금은 아래 방법으로 보내 주세요.`}</div></section>`;
+  ${last.length ? `<div id="tkst" role="status" style="display:flex;flex-direction:column;gap:8px">${last.map(line).join('')}</div>` : ''}
+  <div class="${ready ? 'lb' : 'warn'}">${t.bad ? '상태를 못 읽었어요. 인터넷을 확인해 주세요.' : ready ? '노트북 카카오톡이 바로 보내요.' : `${TK_WHY[st] || esc(st)} 지금은 아래 방법으로 보내 주세요.`}</div>`;
 }
 async function talkSend(k) {
   const v = SV, f = v && v[k]; if (!f || !v.talk || v.tkBusy) return;
@@ -2879,17 +2897,10 @@ async function svSend(kind) {   // 받는 사람 고르기·보내기는 카톡�
 // ---- 엑셀을 카톡으로(설계 48): 폰 크롬의 공유는 엑셀을 막음 → 되는 폰(아이폰 등)은 공유 창, 안드로이드는 폰에 깐 연결 앱(0.2부터, 큰 것은 0.3)이 카톡을 엶 ----
 const XL_MAX = 240 * 1024; let XL_MISS = false;
 const xlWay = v => !v || !v.xlsx ? '' : !isPhone() ? 'pc' : canSend(v.xlsx) ? 'share' : /Android/i.test(navigator.userAgent) && v.xlsx.size > 0 && v.xlsx.size <= XL_MAX ? 'link' : 'none';
-function xlBox() {
-  const w = xlWay(SV); if (!w) return '';
-  if (w === 'pc') return '<button class="bt" data-a="svxl">엑셀 받아서 카톡으로 보내기</button><div class="lb">누르면 엑셀이 받아져요. 브라우저 오른쪽 위 다운로드 목록에서 그 파일을 카톡 대화창으로 끌어다 놓으세요.</div>';
-  if (w === 'none') return '<div class="lb">이 엑셀은 폰에서 바로 못 넘겨요. [다운로드 엑셀] 뒤 폰의 파일 앱에서 카톡으로 공유하세요.</div>';
-  return `<button class="bt" data-a="svxl">카톡으로 보내기 (엑셀)</button>${w === 'share' ? '' : XL_MISS ? '<div class="warn" id="svxlno">카톡이 바로 안 열렸어요. 폰에 [팩스·카톡 연결] 앱 0.3이 있어야 해요(옛 앱이면 새로 깔아 주세요). 없으면 [다운로드 엑셀] 뒤 폰의 파일 앱에서 카톡으로 공유하세요.</div>'
-    : '<div class="lb">카톡의 받는 사람 고르는 화면이 바로 열려요. [팩스·카톡 연결] 앱 0.3이 있어야 해요.</div>'}`;
-}
-const drawXl = () => { if ($('svxl')) $('svxl').innerHTML = xlBox(); };
+const drawXl = () => drawSend();
 async function xlSend() {
   const v = SV, w = xlWay(v); if (!w || v.faxing) return;
-  if (w === 'pc') { await svDown('xlsx'); if (SV === v && $('shMsg')) shSay(`${$('shMsg').textContent} 다운로드 목록의 파일을 카톡 대화창으로 끌어다 놓으세요.`); return; }
+  if (w === 'pc') { await svDown('xlsx'); return; }
   if (w === 'share') { await svSend('xlsx'); return; }
   if (w === 'link') await linkOut(v, v.xlsx, (d, b) => xlUrl(v.xlsx, d, b), () => { XL_MISS = true; if (SV === v) drawXl(); }, async () => { XL_MISS = false; v.faxing = false; if (SV === v) drawXl(); await svRecord('카톡 엑셀', v.xlsx, v); });
 }
@@ -3300,6 +3311,8 @@ document.addEventListener('click', async e => {
   if (a === 'ckagain') { const j = SV ? SV.j : cur && cur.slips; if (!j) return; b.disabled = true; try { await API.slipAgain(j.id); toast('다시 보게 했어요. ' + (laptop() === 'off' ? '노트북이 켜지면 봐요.' : '5분 안에 봐요.')); } catch (e) { toast('못 했어요: ' + ((e && e.message) || e)); } await ckLoad(j); return; }
   if (a === 'ckre') { const j = SV ? SV.j : cur && cur.slips; if (j) { b.disabled = true; await ckLoad(j); } return; }
   if (CK_ACT[a] && ckHold(b)) return;
+  if (a === 'svkind') { if (SV) { SV.kind = b.dataset.v; SV.tkAgain = null; if ($('ckask')) $('ckask').remove(); shSay(''); drawSend(); } return; }
+  if (a === 'svfaxopen') { if (SV) { SV.faxOpen = !faxShown(SV); drawFax(); if (SV.faxOpen && $('svfax').scrollIntoView) $('svfax').scrollIntoView({ block: 'nearest' }); } return; }
   if (a === 'svtalk') { await talkSend(b.dataset.v); return; }
   if (a === 'tkcancel') { await talkDo(b, i => API.talkCancel(i)); return; }
   if (a === 'tkyes' || a === 'tkno') { await talkDo(b, i => API.talkAnswer(i, a === 'tkyes')); return; }
