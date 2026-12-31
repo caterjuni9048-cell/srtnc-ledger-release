@@ -62,7 +62,7 @@ function freshJobs(list) {
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.41.1';
+const APP_VERSION = '0.41.2';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -569,7 +569,7 @@ function jobRow(j, fresh, sel) {
   const it = j.items || [], d = (n, v) => `${n} ${v ? Ship.md(v) : '미정'}`, L = d('상차', j.load_date), A = `${d('도착', j.arrive_date)} ${esc(j.arrive_time || '')}`.trim();
   const when = PV.chk ? `${L} → ${A}` : PV.by === 'load_date' ? A : `${L}${j.arrive_time ? ' · ' + esc(j.arrive_time) : ''}`;
   const chips = [chgOf(j) ? CHG_CHIP : null, aiOf(j) ? AI_CHIP : null, pvMiss(j) ? ['am', `빈 칸 ${Ship.missing(j).length}`] : null, draftOf(j.id) ? ['am', '저장 안 한 수정'] : null, slipChip(j), putChip(j)].filter(Boolean);
-  return `<button class="pvr${fresh ? ' fresh' : ''}${sel ? ' sel' : ''}" data-a="pvopen" data-j="${esc(j.id)}"${LAY ? ` aria-pressed="${!!sel}"` : ''}><span class="bd"><b>${esc(jobName(j))}</b><span>${itemLines(j)}</span><span class="lb">${esc(j.factory || '공장 미정')}${j.ship_type ? ' · ' + esc(j.ship_type) : ''} · ${when}</span><span class="cs">${chips.map(([c, t]) => `<span class="chip ${c}">${esc(t)}</span>`).join('')}</span></span><span class="ar" aria-hidden="true">›</span></button>`;
+  return `<button class="pvr ${facTone(j.factory)}${fresh ? ' fresh' : ''}${sel ? ' sel' : ''}" data-a="pvopen" data-j="${esc(j.id)}"${LAY ? ` aria-pressed="${!!sel}"` : ''}><span class="bd"><b>${esc(jobName(j))}</b><span>${itemLines(j)}</span><span class="lb">${esc(j.factory || '공장 미정')}${j.ship_type ? ' · ' + esc(j.ship_type) : ''} · ${when}</span><span class="cs">${chips.map(([c, t]) => `<span class="chip ${c}">${esc(t)}</span>`).join('')}</span></span><span class="ar" aria-hidden="true">›</span></button>`;
 }
 function pvItems() {   // 지금 목록에 보일 건, 보이는 차례대로
   if (PV.chk) { const l = PV_CHK[PV.chk][1](pvVis()), key = j => pvDate(j) || ''; return PV.chk === 'fresh' ? l : l.slice().sort((a, b) => key(a).localeCompare(key(b))); }
@@ -579,7 +579,7 @@ const pvShown = l => l.find(j => String(j.id) === String(PV.open)) || (LAY ? l[0
 // 목록 제목 옆 공장 버튼: 지금 목록 범위를 공장별로 셈(고른 공장과 상관없이). 공장 안 정한 건은 전체에만
 function facTabs(facs) {
   const all = PV.chk ? PV_CHK[PV.chk][1](D.jobs) : D.jobs.filter(j => pvDate(j) === PV.day);
-  return `<div class="chips pvfac" role="group" aria-label="공장 고르기">${['전체', ...facs].map(f => `<button class="fc ${FILTER === f ? 'on' : ''}" data-a="filter" data-v="${esc(f)}" aria-pressed="${FILTER === f}">${esc(f)} ${f === '전체' ? all.length : all.filter(j => j.factory === f).length}건</button>`).join('')}</div>`;
+  return `<div class="chips pvfac" role="group" aria-label="공장 고르기">${['전체', ...facs].map(f => `<button class="fc ${f === '전체' ? '' : facTone(f)} ${FILTER === f ? 'on' : ''}" data-a="filter" data-v="${esc(f)}" aria-pressed="${FILTER === f}">${esc(f)} ${f === '전체' ? all.length : all.filter(j => j.factory === f).length}건</button>`).join('')}</div>`;
 }
 function pvList(facs) {
   const vis = pvVis(), l = pvItems(), me = pvShown(l), fr = new Set(freshJobs(vis).map(j => j.id)), rows = l => l.map(j => jobRow(j, fr.has(j.id), j === me)).join('');
