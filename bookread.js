@@ -27,6 +27,15 @@
     return null;
   }
 
+  /** 액상 칸의 값이 다른 장부에서 온 것인지. 제품 시트 안의 칸도 따라감(설계 78). {file, sheet, at} 또는 null */
+  function source(b, sheet, at) {
+    for (let i = 0; i < 5; i++) {
+      const t = b.cells(sheet), f = t ? formula(t, at).trim() : ''; let m = OUT.exec(f); if (m) return b.links[+m[1] - 1] ? { file: b.links[+m[1] - 1], sheet: m[2], at: m[3].replace(/\$/g, '') } : null;
+      m = ONE.exec(f); if (!m) return null; const s = m[1] ? m[1].replace(/''/g, "'") : m[2] || sheet; if (!b.names.includes(s)) return null; sheet = s; at = m[3].replace(/\$/g, '');
+    }
+    return null;
+  }
+
   /** 재고 총괄표 → {title, day, total, dry:[{name, v, odd, fs:[{f, v, sheet}]}], wet:[{name, v, u, kg, sheet|link}], bag: Map(시트 → 장), used: Set}. 모양이 다르면 까닭을 던짐 */
   function stock(b) {
     const name = byName(b, STOCK); if (!name) throw new Error(`생산일보에서 '${STOCK}' 시트를 못 찾았어요`);
@@ -48,7 +57,7 @@
     for (let r = now.r + 1; r < now.r + 60; r++) {
       const n = words(at(now.c - 1, r)); if (!n) { if (wet.length) break; if (r > now.r + 2) break; continue; }
       const raw = numOf(at(now.c, r)) || 0, v = numOf(at(now.c + 1, r)) ?? raw, f = sq(formula(t, ref(now.c + 1, r))), g = goal(b, name, ref(now.c, r)), d = /\/(\d+)$/.exec(f), u = /방청|유성|set/i.test(n) ? '세트' : '말'; if (g && !g.file) used.add(g.sheet);
-      wet.push({ name: n, v, u, kg: d ? +d[1] === 20 : f ? false : raw !== v && near(raw, v * 20) ? true : raw ? false : null, sheet: g && !g.file ? g.sheet : null, link: g && g.file ? { ...g, cell: ref(now.c, r) } : null });
+      wet.push({ name: n, v, u, kg: d ? +d[1] === 20 : f ? false : raw !== v && near(raw, v * 20) ? true : raw ? false : null, sheet: g && !g.file ? g.sheet : null, link: g && g.file ? { ...g, cell: ref(now.c, r) } : null, src: source(b, name, ref(now.c, r)) });
     }
     if (!wet.length) throw bad('액상 제품 줄이 없어요');
     return { title: words(cs.find(x => /재고총괄표/.test(sq(x.v)))), total: tot, facs: D.fac.map(x => x[0]), dry, wet, bag, used, linked: [...new Set(wet.filter(x => x.link).map(x => x.link.file))] };
@@ -58,6 +67,9 @@
     for (const w of s.wet) if (w.link) {
       let o = null; try { o = await find(w.link.file); } catch (e) {} const t = o && o.cells(w.link.sheet), v = t && numOf(t.cells.get(w.link.at)); w.lost = v == null; if (v == null) continue; w.v = v;
       try { const p = split(w.link.at), q = stock(o), row = q.wet.find(x => sq(x.name) === sq(val(t.cells.get(ref(p.c - 1, p.r)))) || sq(x.name) === sq(val(t.cells.get(ref(p.c - 2, p.r))))); w.link.name = row ? row.name : null; } catch (e) { w.link.name = null; }
+    }
+    for (const w of s.wet) if (w.src) {   // 끌어온 칸이 그 장부 총괄표의 어느 줄인지(설계 78)
+      w.src.name = null; try { const o = await find(w.src.file), t = o && o.cells(w.src.sheet), p = split(w.src.at), q = t && stock(o), n = [1, 2].map(i => sq(val(t.cells.get(ref(p.c - i, p.r))))), y = q && q.wet.find(x => n.includes(sq(x.name))); w.src.name = y ? y.name : null; } catch (e) {}
     }
     return s;
   }
@@ -86,6 +98,6 @@
   const month = (q, ym) => q.rows.reduce((a, x) => { if (x.day.slice(0, 7) === ym) { a.i += x.i || 0; a.o += x.o || 0; } else if (!x.day && (x.i || x.o)) a.loose = true; return a; }, { i: 0, o: 0, loose: false });
   /** 총괄표가 안 가리키는 제품 시트들 */
   const others = (b, used) => b.names.filter(n => { if (used.has(n) || MID.includes(sq(n))) return false; const t = b.cells(n); return !!t && !!shape(t) && rows(b, n).rows.length > 0; });   // 줄이 없는 칸막이 시트는 뺌
-  const api = { stock, join, rows, month, others, formula, goal, sq };
+  const api = { stock, join, source, rows, month, others, formula, goal, sq };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.BookRead = api;
 })(typeof self !== 'undefined' ? self : this);
