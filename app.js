@@ -63,7 +63,7 @@ function freshJobs(list) {
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.45.1';
+const APP_VERSION = '0.47.0';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -139,7 +139,7 @@ const demoPutView = id => { const t = (r, a, n) => ({ r, new: n || 0, t: a }), H
 const demoPick = (x, ask, v) => { const r = (x && x.result) || {}; if (!x || x.status !== '확인 필요') throw new Error('고를 것이 없습니다'); if (r.ask_id !== ask) throw new Error('물음이 바뀌었어요. 화면을 새로 열고 다시 골라 주세요');
   if (!r.ask.every(a => a.options.includes(v[a.key]))) throw new Error('보기에서 모두 골라 주세요'); Object.assign(x, { status: '대기', picks: { ...(x.picks || {}), ...v }, reasons: [], look: [], result: null, updated_at: new Date().toISOString() }); };
 const DemoAPI = {
-  async load() { Ship.setConfig(S.settings || DEMO_CFG); setOwn(S.settings); demoLoad(); D.slips = (S.slips || []).map(x => ({ ...x })); D.devices = S.devices || []; await loadOuts(D.jobs.concat(D.removed).map(j => j.id)); D.slips = D.slips.filter(x => !slipDone(x)); await loadPuts(); await loadFixes(); await loadDays(); await loadJournals(); await loadFreights(), loadPlants(); await loadLearn(); await loadPast(); await loadWait(); await loadChg(); await loadCars(); },
+  async load() { Ship.setConfig(S.settings || DEMO_CFG); setOwn(S.settings); demoLoad(); D.slips = (S.slips || []).map(x => ({ ...x })); D.devices = S.devices || []; await loadOuts(D.jobs.concat(D.removed).map(j => j.id)); D.slips = D.slips.filter(x => !slipDone(x)); await loadPuts(); await loadMarks(); await loadFixes(); await loadDays(); await loadJournals(); await loadFreights(), loadPlants(); await loadLearn(); await loadPast(); await loadWait(); await loadChg(); await loadCars(); },
   async saveSettings(x) { S.settings = x; demoSave(); await DemoAPI.recheck(); },
   async freshSettings() {}, async saveOwn(x) { if (window.__demoOwnFail) throw new Error('시험: 저장 실패'); S.settings = x; demoSave(); },   // 시험용 손잡이: window.__demoOwnFail
   async outsOfJobs(ids) { if (window.__demoOutsFail) throw new Error('시험: 기록 실패'); return (S.outs || []).filter(x => ids.includes(x.job_id)).map(x => ({ ...x })); },   // 시험용 손잡이: window.__demoOutsFail
@@ -198,6 +198,8 @@ const DemoAPI = {
   async freightCar(id, car) { if (window.__demoFrFail) throw new Error('시험: 차량 적기 실패'); const x = (S.freights || []).find(y => y.id === id); x.car = car.no || car.tons || car.sub ? car : null; demoSave(); return '대기'; },
   async freightAsk(id) { const x = (S.freights || []).find(y => y.id === id); Object.assign(x, { status: '대기', reasons: [] }); demoSave(); return '대기'; },
   async freightView(id) { return demoPutView(id); }, async freightFile(id, i) { return this.putFile(id, i); },
+  async marks() { if (window.__demoMkFail) throw new Error('시험: 못 읽음'); const rows = window.__demoMarks || []; return { unseen: rows.filter(x => !x.seen).length, rows: rows.map(x => ({ ...x })) }; },   // 시험용 손잡이: window.__demoMarks
+  async marksSeen(at) { if (window.__demoMkFail) throw new Error('시험: 못 적음'); (window.__demoMarks || []).forEach(x => { if (x.at <= at) x.seen = true; }); return 1; },
   async plants() { if (window.__demoPlFail) throw new Error('시험: 공장 장부 실패'); const g = (S.settings || {}).ledger || {}; return { mode: (g.plant_since && g.plant) || '끔', since: g.plant_since || null, rows: (S.plants || []).map(x => ({ ...x })) }; },   // 서버 ledger_plant_* 와 같은 규칙. 시험용 손잡이: window.__demoPlFail
   async plantSet(id, o) { if (window.__demoPlFail) throw new Error('시험: 공장 장부 실패'); Object.assign((S.plants || []).find(y => y.id === id), { reasons: [], look: [], ...o }); demoSave(); return o.status; },
   async plantAsk(id) { return this.plantSet(id, { status: '대기' }); }, async plantOk(id, ok) { return this.plantSet(id, { status: '대기', ok }); }, async plantMark(id) { return this.plantSet(id, { status: '이미 있음', own: false }); },
@@ -372,7 +374,7 @@ const CloudAPI = {
     D.batches = Object.fromEntries(batches.data.map(b => [b.id, b]));
     D.texts = texts.data.map(t => ({ ...t, target: t.job_id ? 'job:' + t.job_id : 'batch:' + t.batch_id }));
     D.stage = Object.fromEntries(stage.data.map(s => [s.id, s.stage]));
-    await Promise.all([loadOuts(D.jobs.concat(D.removed).map(j => j.id)), loadPuts(), loadFixes(), loadDays(), loadJournals(), loadFreights(), loadPlants(), loadLearn(), loadPast(), loadWait(), loadChg(), loadCars()]);
+    await Promise.all([loadOuts(D.jobs.concat(D.removed).map(j => j.id)), loadPuts(), loadFixes(), loadDays(), loadJournals(), loadFreights(), loadPlants(), loadLearn(), loadPast(), loadWait(), loadChg(), loadCars(), loadMarks()]);
     D.slips = D.slips.filter(x => !slipDone(x));
   },
   slipFacts: id => CloudAPI.rpc('ship_check_facts', { p_job: id }),   // 발주 원문(카톡·문자). 서버 036
@@ -445,6 +447,7 @@ const CloudAPI = {
   async freightView(id) { return CloudAPI.rpc('ledger_freight_view', { p_id: id }); },
   async freightFile(id, i) { return CloudAPI.rpc('ledger_freight_file', { p_id: id, p_i: i }); },
   async plants() { return CloudAPI.rpc('ledger_plant_list', {}); },
+  async marks() { return CloudAPI.rpc('ledger_marks_list', {}); }, async marksSeen(at) { return CloudAPI.rpc('ledger_marks_seen', { p_until: at }); },   // 고친 곳. 서버 044
   async plantAsk(id) { return CloudAPI.rpc('ledger_plant_retry', { p_id: id }); },
   async plantOk(id, ok) { return CloudAPI.rpc('ledger_plant_ok', { p_id: id, p_ok: ok }); },
   async plantMark(id) { return CloudAPI.rpc('ledger_plant_mark', { p_id: id }); },
@@ -871,13 +874,13 @@ function renderHome() {
   <div class="cd"><span class="lb">${DEMO ? '구조 경고' : '장부에 넣음'}</span>${DEMO ? `<b class="mono" style="color:${DEMO_SCHEMA ? 'var(--rd)' : 'inherit'}">${DEMO_SCHEMA ? 1 : 0}건</b>` : D.putsBad ? '<b style="font-size:16px">확인 불가</b>' : `<b class="mono" id="kpiput">${D.puts.filter(x => x.status === '들어감').length}건</b>`}</div></div>`;
   const next = today.length ? today : first ? P.filter(j => at(j) === at(first)).sort((a, b) => (b === first) - (a === first)) : [], [fc, ft] = DEMO && DEMO_SCHEMA ? ['rd', '멈춤'] : SERVER === 'err' ? ['rd', '서버 끊김'] : stop ? ['rd', `${stop}건 멈춤`] : lp === 'off' ? ['am', '노트북 꺼짐'] : lp === 'unknown' ? ['', '확인 불가'] : ['ok', '멈춘 것 없음'];
   const bookBox = `<details class="cd" id="flowbox" ${(FLOWO ?? fc === 'rd') ? 'open' : ''}><summary><b>${LAY ? '엑셀 장부' : '장부 반영'}</b><span class="chip ${fc}">${ft}</span></summary>${LAY ? bookLine() : ''}<div class="top">${badge}</div>${flow}${LAY ? '' : kpis}${treeCard()}</details>`;
-  if (LAY) return `${demoBar()}${inst}${firstLine()}${dashKpi(P, today, here, nTodo)}<div class="hd">${weekBoard()}<div class="col">${homeTable(hdName(hdDay()), hdDay(), hdOn(hdDay()))}${late ? `<div class="lb" id="homePast">도착이 지난 건 ${late}건은 대기에 그대로 있어요.</div>` : ''}${homeStock()}${importLine()}</div>
+  if (LAY) return `${demoBar()}${inst}${firstLine()}${mkHome()}${dashKpi(P, today, here, nTodo)}<div class="hd">${weekBoard()}<div class="col">${homeTable(hdName(hdDay()), hdDay(), hdOn(hdDay()))}${late ? `<div class="lb" id="homePast">도착이 지난 건 ${late}건은 대기에 그대로 있어요.</div>` : ''}${homeStock()}${importLine()}</div>
     <div class="col hds">${todo || '<div class="cd"><b>확인할 것</b><div class="lb">지금은 없어요.</div></div>'}${weekTons()}${bookBox}</div></div>`;
   return `${demoBar()}${inst}
   <div class="cd"><div class="top"><span class="lb">${d.getMonth() + 1}/${d.getDate()}(${wd})</span>${SERVER === 'err' ? '<span class="chip rd">서버 확인 필요</span>' : ''}</div>
   <div class="big" id="homeDay">오늘 상차 <span class="mono">${today.length}</span>건 · 도착 <span class="mono">${here.length}</span>건</div>${sum}
   <div class="btns">${importBtn('bp')}${biseoLink()}</div>${importLine()}</div>
-  ${todo}
+  ${mkHome()}${todo}
   ${next.length ? `<div class="cd" id="homenext"><div class="top"><b>${today.length ? '오늘 상차할 건' : '먼저 처리할 출고'}</b>${today.length ? '' : `<span class="lb">${first.load_date ? '상차 ' + Ship.md(first.load_date) : '상차일 미정'}</span>`}<button class="bt sm" style="margin-left:auto" data-a="tab" data-v="pending">모두 보기 ›</button></div>
   ${next.slice(0, 3).map(j => `<button class="tdl" data-a="gojob" data-j="${esc(j.id)}"><span><b>${esc(jobName(j))}</b><br><span class="lb">${itemLines(j)}${(j.items || []).length > 1 ? '' : ' · '}${esc(j.factory || '공장 미정')}</span></span>${homeChip(j)}</button>`).join('')}${next.length > 3 ? `<div class="lb">그 밖에 ${next.length - 3}건</div>` : ''}</div>` : '<div class="cd">처리할 출고 건이 없어요.</div>'}
   ${bookBox}`;
@@ -1789,7 +1792,7 @@ async function loadWorks() {
 }
 async function wkChanged() {   // 작업이 시작되거나 끝났으면 건 상태도 새로. 창이 열려 있거나 입력 중이면 화면은 안 바꿈
   const was = JSON.stringify([D.puts, D.files, D.fix]); await loadPuts(); await loadFixes(); await loadFiles(D.jobs.map(j => j.id));
-  await Promise.all([loadDays(), loadJournals(), loadFreights(), loadPlants()]); if (TAB === 'input' && !sheetOpen()) { drawDays(); drawJournals(); drawFreights(); drawPlants(); }
+  await Promise.all([loadDays(), loadJournals(), loadFreights(), loadPlants(), loadMarks()]); if (TAB === 'input' && !sheetOpen()) { drawDays(); drawJournals(); drawFreights(); drawPlants(); }
   if (JSON.stringify([D.puts, D.files, D.fix]) !== was && !sheetOpen() && !picking() && ['home', 'pending', 'history'].includes(TAB)) render();
 }
 if (!BOARD) setInterval(() => { if (document.visibilityState === 'hidden' || (!DEMO && !uid)) return; if (Date.now() >= WK.next) loadWorks(); else wkDraw(); }, 1000);
@@ -2804,9 +2807,30 @@ const bxOn = () => TAB === 'book' && !!$('bkb') && (DEMO || !!uid) && document.v
 const bxKey = b => [b.rel, ...['a2', 'b2'].map(t => (skFind(t).b || {}).file_at || '')].join('|');   // 이어진 다른 회사 장부만 바뀌어도 다시 읽음
 const bxN = v => v == null || v === '' ? '' : Number(v).toLocaleString('ko-KR', { maximumFractionDigits: 3 });
 const bxDay = d => (d.slice(0, 4) === kstToday().slice(0, 4) ? '' : `'${d.slice(2, 4)} `) + Ship.md(d);
+// ---- 고친 곳(설계 83): 노트북이 원본 장부에서 고친 칸의 보고. 엑셀에는 밝은 민트색과 메모로 표시돼 있음 ----
+const MK = { open: false, n: 20, busy: false };
+async function loadMarks() { try { const r = await API.marks(); D.mk = { unseen: +r.unseen || 0, rows: r.rows || [] }; } catch (e) { D.mk = D.mk || { unseen: 0, rows: [] }; } }   // SQL 044 없음 포함: 나머지 화면은 그대로
+const mkOf = () => D.mk || { unseen: 0, rows: [] }, mkDay = at => { const t = Date.parse(at); return isNaN(t) ? '' : new Date(t + 9 * 3600e3).toISOString().slice(0, 10); }, mkBook = rel => String(rel || '').split('\\').pop().replace(/\.xlsx$/i, '');
+const mkHome = () => mkOf().unseen ? `<button class="cd fst on" id="mkhome" data-a="mkgo"><b>장부에서 고친 곳 ${mkOf().unseen}칸</b><span class="fw"><span class="lb">무엇이 바뀌었는지 보기</span></span></button>` : '';
+function mkBox() {   // [장부] 맨 위. 고친 것이 없으면 ''
+  const { unseen, rows } = mkOf(); if (!rows.length) return ''; let day = '';
+  const row = x => { const d = mkDay(x.at), h = d === day ? '' : `<h3 class="mkd">${d ? Ship.md(d) : ''}</h3>`; day = d;
+    return `${h}<div class="mkr"><div class="mkt"><div><b>${esc(x.sheet)} ${esc(x.cell)}</b>${x.seen || MK.open ? '' : ' <span class="chip am">새것</span>'} <span class="lb">${esc(mkBook(x.rel))}</span></div><div class="mkv"><span>${esc(x.was)}</span> → <b>${esc(x.now)}</b></div><div class="lb">${esc(x.why)} · ${tm(x.at)}${x.memo === false ? ' · 이 칸은 댓글이 있어 색만 칠했어요' : ''}</div></div><button class="bt sm" data-a="mkxl" data-v="${esc(x.key)}">장부 보기</button></div>`; };
+  return `<details class="cd" id="mkbox" ${MK.open ? 'open' : ''}><summary><b>고친 곳</b>${unseen ? `<span class="chip am">안 본 것 ${unseen}칸</span>` : `<span class="lb">최근 ${rows.length}칸</span>`}</summary>${MK.open ? `<div class="lb">엑셀에는 <span class="mint">밝은 민트색</span>으로 칠하고 칸 메모에 앞뒤 값을 적어 두었어요. 칸 자리는 고칠 때의 것이라 뒤에 줄이 늘면 달라질 수 있어요.</div>${rows.slice(0, MK.n).map(row).join('')}${rows.length > MK.n ? `<button class="bt" data-a="mkmore">더 보기 (${rows.length - MK.n}칸)</button>` : ''}` : ''}</details>`;
+}
+async function mkSeen() {   // 목록이 펼쳐져 화면에 나온 것까지만 본 것으로
+  const { unseen, rows } = mkOf(); if (!unseen || !rows.length || MK.busy) return; MK.busy = true;
+  try { await API.marksSeen(rows[0].at); await loadMarks(); const e = document.querySelector('#mkbox summary .chip'); if (e && !mkOf().unseen) { e.className = 'lb'; e.textContent = `최근 ${mkOf().rows.length}칸`; } } catch (e) {} finally { MK.busy = false; }   // 못 적으면 다음에 또 '안 본 것'으로 나옴
+}
+function mkClick(a, b) {
+  if (a === 'mkgo') { MK.open = true; MK.n = 20; go('book'); const e = document.querySelector('#mkbox summary'); if (e) e.focus({ preventScroll: true }); mkSeen(); return; }
+  if (a === 'mkmore') { MK.n += 40; render(); return; }
+  if (a === 'mkxl') { const x = mkOf().rows.find(y => y.key === b.dataset.v); if (x) return openXl({ rel: x.rel, sheet: x.sheet }); }
+}
+document.addEventListener('toggle', e => { if (e.target.id !== 'mkbox' || e.target.open === MK.open) return; MK.open = e.target.open; MK.n = 20; render(); const s = document.querySelector('#mkbox summary'); if (s) s.focus({ preventScroll: true }); if (MK.open) mkSeen(); }, true);
 function renderBook() {
   if (!bxCos().some(x => x[0] === BX.co)) BX.co = 'a';
-  return `${bookView() ? '' : `<div class="chips intabs" role="group" aria-label="장부 고르기">${BX_TABS.map(([k, n]) => `<button class="fc ${k === BX.tab ? 'on' : ''}" data-a="bxtab" data-v="${k}" aria-pressed="${k === BX.tab}">${n}</button>`).join('')}</div>`}<div id="bkb"></div>`;
+  return `${bookView() ? '' : `${mkBox()}<div class="chips intabs" role="group" aria-label="장부 고르기">${BX_TABS.map(([k, n]) => `<button class="fc ${k === BX.tab ? 'on' : ''}" data-a="bxtab" data-v="${k}" aria-pressed="${k === BX.tab}">${n}</button>`).join('')}</div>`}<div id="bkb"></div>`;
 }
 const bxSeg = () => bxCos().length < 2 ? '' : `<div class="dys" role="group" aria-label="회사">${bxCos().map(([k, n]) => `<button data-a="bxco" data-v="${k}" class="${k === BX.co ? 'on' : ''}" aria-pressed="${k === BX.co}">${esc(n)}</button>`).join('')}</div>`;
 const bxRe = '<button class="bt sm" data-a="bxre">다시</button>';
@@ -3819,6 +3843,7 @@ document.addEventListener('click', async e => {
   if (a.startsWith('dv')) { await dvClick(a, b); return; }
   if (a.startsWith('fv')) { await fvClick(a, b); return; }
   if (a.startsWith('bx')) { await bxClick(a, b); return; }
+  if (a.startsWith('mk')) { await mkClick(a, b); return; }
   if (a === 'reset') { S = SEED(); demoSave(); DEMO_LAPTOP = DEMO_SCHEMA = DEMO_REJECT = false; REJ = null; clearTimeout(sigTimer); DEFER = AGAIN = false; setSeen(new Date().toISOString()); try { localStorage.removeItem(FRESH_KEY); } catch (e) {} await refresh(); return; }
   if (a === 'import') { await runImport(false); return; }
   if (a === 'newgo') { FILTER = '전체'; go('pending', () => { PV.chk = 'fresh'; }); return; }
