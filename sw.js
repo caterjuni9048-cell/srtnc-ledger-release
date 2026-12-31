@@ -1,7 +1,7 @@
-/* 준의 장부정리 — 서비스워커 (휴대폰 설치용, v0.44.0). 같은 주소 화면 파일만, 인터넷 먼저 → 안 되면 저장본. Supabase 등 다른 주소는 건드리지 않음. */
-const VERSION = "0.44.0";
+/* 준의 장부정리 — 서비스워커 (휴대폰 설치용, v0.45.0). 같은 주소 화면 파일만, 인터넷 먼저 → 안 되면 저장본. Supabase 등 다른 주소는 건드리지 않음. */
+const VERSION = "0.45.0";
 const CACHE = "ledger-v" + VERSION;
-const SHELL = ["./", "index.html", "app.js", "ship.js", "slipmake.js", "slipcheck.js", "xlread.js", "bookread.js", "stockleft.js", "daybook.js", "config.js", "supabase.js", "manifest.webmanifest", "icons/app-192.png", "icons/app-512.png", "icons/app-192-maskable.png", "icons/app-512-maskable.png", "icons/biseo.png"];
+const SHELL = ["./", "index.html", "app.js", "ship.js", "slipmake.js", "slipcheck.js", "xlread.js", "bookread.js", "stockleft.js", "daybook.js", "board.html", "board.js", "board.webmanifest", "config.js", "supabase.js", "manifest.webmanifest", "icons/app-192.png", "icons/app-512.png", "icons/app-192-maskable.png", "icons/app-512-maskable.png", "icons/biseo.png", "icons/board-192.png", "icons/board-512.png"];
 
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: "reload" })))).then(() => self.skipWaiting()));
@@ -18,6 +18,6 @@ self.addEventListener("fetch", e => {
   e.respondWith(
     fetch(e.request, { cache: "no-cache" })
       .then(res => { if (res.ok) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)); } return res; })
-      .catch(() => caches.match(e.request, { ignoreSearch: true }).then(r => r || (e.request.mode === "navigate" ? caches.match("index.html") : undefined)).then(r => r || Response.error()))
+      .catch(() => caches.match(e.request, { ignoreSearch: true }).then(r => r || (e.request.mode === "navigate" ? caches.match(url.pathname.endsWith("/board.html") ? "board.html" : "index.html") : undefined)).then(r => r || Response.error()))
   );
 });

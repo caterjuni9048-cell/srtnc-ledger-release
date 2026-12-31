@@ -1,0 +1,15 @@
+{
+  "name": "출고 대시보드",
+  "short_name": "출고 대시보드",
+  "id": "./board.html",
+  "start_url": "./board.html",
+  "scope": "./board.html",
+  "display": "standalone",
+  "background_color": "#111316",
+  "theme_color": "#111316",
+  "lang": "ko",
+  "icons": [
+    { "src": "icons/board-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/board-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}

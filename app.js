@@ -2,6 +2,7 @@
 {
 const CFG = window.LEDGER_CONFIG || {};
 const DEMO = /[?&]demo\b/.test(location.search) || !CFG.supabaseUrl || !CFG.anonKey || !window.supabase;
+const BOARD = window.LEDGER_BOARD || null;   // 윈도우 출고 대시보드(설계 80, board.html): 읽기만. 그리기는 board.js
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const tm = iso => { const d = new Date(iso); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
@@ -16,10 +17,10 @@ const ST_WORD = { 사본만: '시험(사본에만)', 교체중: '넣는 중', �
 // ---- 5탭 (v0.5.0) ----
 const TABS = [['home', '홈'], ['pending', '대기'], ['input', '입력'], ['book', '장부'], ['history', '기록'], ['settings', '설정']];
 const TAB_OK = t => TABS.some(x => x[0] === t);
-let TAB = TAB_OK(location.hash.slice(1)) ? location.hash.slice(1) : 'home';
+let TAB = !BOARD && TAB_OK(location.hash.slice(1)) ? location.hash.slice(1) : 'home';
 // ---- 컴퓨터용·모바일용 화면(설계 51): 너비 1000px 이상이면 컴퓨터용. 그릴 때 정함. 창이 열린 동안 너비가 바뀌면 닫은 뒤에 바뀜 ----
 const WIDE = window.matchMedia ? window.matchMedia('(min-width:1000px)') : null;
-let LAY = false, JV = false, TODO_ALL = false, FLOWO = null, HF = 'all';   // LAY 컴퓨터용 · JV 모바일에서 건 하나를 보는 중 · FLOWO '장부 반영'을 펼쳤는지 · HF 기록 거르기
+let LAY = !!BOARD, JV = false, TODO_ALL = false, FLOWO = null, HF = 'all';   // LAY 컴퓨터용 · JV 모바일에서 건 하나를 보는 중 · FLOWO '장부 반영'을 펼쳤는지 · HF 기록 거르기
 const wide = () => LAY, jobView = () => !LAY && TAB === 'pending' && !!PV && PV.open != null;
 if (WIDE && WIDE.addEventListener) WIDE.addEventListener('change', () => { if (!sheetOpen() && (DEMO || uid)) render(); });
 const ICON = { home: 'M3 11l9-8 9 8v10h-6v-6H9v6H3z', pending: 'M4 5h16v15H4zM4 10h16M8 3v4M16 3v4', input: 'M4 20h4L19 9l-4-4L4 16zM13 7l4 4', book: 'M4 4h16v16H4zM4 9h16M4 14.5h16M10 9v11', history: 'M12 3a9 9 0 100 18 9 9 0 000-18zM12 7v5l3 2', settings: 'M4 7h10M18 7h2M4 17h2M10 17h10M14 4v6M8 14v6',
@@ -62,13 +63,13 @@ function freshJobs(list) {
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.44.0';
+const APP_VERSION = '0.45.0';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
 }
 const standalone = () => { try { return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true; } catch (e) { return false; } };
-window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); INSTALL_EVT = e; render(); });
+window.addEventListener('beforeinstallprompt', e => { if (BOARD) return; e.preventDefault(); INSTALL_EVT = e; render(); });
 window.addEventListener('appinstalled', () => { INSTALL_EVT = null; INSTALL_MSG = '설치했어요. 홈 화면의 장부정리 아이콘으로 여세요.'; render(); });
 function installCard() {
   const st = standalone() ? '앱으로 실행 중' : INSTALL_MSG || (INSTALL_EVT ? '설치할 수 있어요' : 'Chrome 메뉴 ⋮ → 홈 화면에 추가(또는 앱 설치)를 눌러 주세요');
@@ -79,6 +80,7 @@ function installCard() {
 const sheetOpen = () => $('sheet').classList.contains('on');
 function signal() { clearTimeout(sigTimer); sigTimer = setTimeout(autoImport, DEB + (DEMO ? 0 : Math.floor(Math.random() * 1000))); }
 function autoImport() {
+  if (BOARD) { const w = lastAuto + 5e3 - Date.now(); if (w > 0) { clearTimeout(sigTimer); sigTimer = setTimeout(autoImport, w); return; } return boardLoad(); }   // 신호가 몰려도 5초에 한 번
   if (sheetOpen()) { if (!DEFER) { DEFER = true; render(); } return; }
   if (IMPORTING) { AGAIN = true; return; }
   return runImport(true);
@@ -328,8 +330,16 @@ function freshToken(used) {   // used: 서버가 거절한 토큰. 동시에 한
     TOKOFF = Date.now() + 5000; return null;
   })().finally(() => { TOKP = null; }));
 }
+// 대시보드는 읽기만(설계 80): 읽기 함수 넷과 로그인 갱신 말고는 보내기 전에 막음
+const BOARD_RPC = ['ledger_put_states', 'ship_task_changes', 'ledger_shot_list', 'ledger_shot_get'];
+function boardOk(url, how) {
+  const p = new URL(url, location.href).pathname, m = /^\/rest\/v1\/rpc\/([^/]+)$/.exec(p);
+  if (p.startsWith('/auth/v1/')) return p === '/auth/v1/user' && how === 'GET' || p === '/auth/v1/token' && how === 'POST' && new URL(url, location.href).searchParams.get('grant_type') === 'refresh_token';
+  return (m ? BOARD_RPC.includes(m[1]) : p.startsWith('/rest/v1/') && ['GET', 'HEAD'].includes(how));
+}
 async function authFetch(input, init) {
   const url = String((input && input.url) || input);
+  if (BOARD && !boardOk(url, String((init && init.method) || (input && input.method) || 'GET').toUpperCase())) throw new Error('대시보드는 읽기만 해요');
   if (!uid || !url.includes('/rest/v1/')) return fetch(input, init);
   const h = new Headers((init && init.headers) || {}), send = t => { h.set('Authorization', 'Bearer ' + t); return fetch(input, { ...init, headers: h }); };
   let used = String(h.get('Authorization') || '').replace(/^Bearer /, ''), res;
@@ -913,7 +923,7 @@ function carRead(t) {   // 업무 한 줄 → 상태만. 기사 이름·전화·
 }
 let CARSEQ = 0;
 async function loadCars() {   // 폰에서는 안 읽음(요청이 안 늘게). 못 읽은 건은 '확인 불가'이고 전 값은 안 남김
-  if (!(WIDE && WIDE.matches)) { D.cars = null; return; }
+  if (!BOARD && !(WIDE && WIDE.matches)) { D.cars = null; return; }
   const q = ++CARSEQ, ids = [...new Set(D.jobs.map(j => j.task_id).filter(Boolean))]; let r;
   try { r = ids.length ? await API.cars(ids) : { rows: [], bad: [] }; } catch (e) { r = { rows: [], bad: ids }; }
   if (q === CARSEQ) D.cars = { by: Object.fromEntries(r.rows.map(t => [t.id, carRead(t)])), bad: r.bad };
@@ -942,11 +952,15 @@ function carKpi(k, no) {
   const none = no || l.length > 0 && n('불가') === l.length, any = a + n('요청', '확인') > 0;
   return k(`data-a="chkgo" data-v="car" ${any ? '' : 'disabled'}`, '배차 전', none ? '확인 불가' : a + '건', none ? '업무비서 배차를 못 읽었어요' : rest.join(' · ') || (a ? '배차 문자를 보내야 해요' : '남은 배차가 없어요'), a ? 'am' : '');
 }
-function firstLine() {   // 맨 위 한 줄: 상차일 → 갈래 → 도착 시간 차례로 맨 앞 건
-  if (SERVER === 'err' && !D.jobs.length) return '';
-  const SL = { '안 보냄': '출고증을 아직 안 보냈어요', 바뀜: '보낸 출고증과 지금 내용이 달라요', '받아 둠': '출고증을 보낸 기록이 없어요' }, A = carAhead(D.jobs), bad = A.some(j => carOf(j).k === '불가');
+function firstJobs(jobs) {   // 할 일 {l: 상차일 → 갈래 → 도착 시간 차례, note: 못 읽은 것}. 홈의 맨 위 줄과 대시보드가 함께 씀
+  const SL = { '안 보냄': '출고증을 아직 안 보냈어요', 바뀜: '보낸 출고증과 지금 내용이 달라요', '받아 둠': '출고증을 보낸 기록이 없어요' }, A = carAhead(jobs), bad = A.some(j => carOf(j).k === '불가');
   const l = A.map(j => { const x = carOf(j), i = CAR_ACT.indexOf(x.k), s = i < 0 && x.k !== '취소' && !D.outsErr && SL[slipSt(j)]; return i >= 0 ? { j, r: i, t: x.t, c: x.c, w: x.why } : s ? { j, r: 9, t: '출고증 보내기', c: 'am', w: s } : null; }).filter(Boolean)
-    .sort((a, b) => a.j.load_date.localeCompare(b.j.load_date) || a.r - b.r || (a.j.arrive_date || '9').localeCompare(b.j.arrive_date || '9') || arriveMin(a.j) - arriveMin(b.j)), f = l[0], note = [bad ? '배차는 확인 불가' : '', D.outsErr ? '출고증은 확인 불가' : ''].filter(Boolean).join(' · ');
+    .sort((a, b) => a.j.load_date.localeCompare(b.j.load_date) || a.r - b.r || (a.j.arrive_date || '9').localeCompare(b.j.arrive_date || '9') || arriveMin(a.j) - arriveMin(b.j));
+  return { l, note: [bad ? '배차는 확인 불가' : '', D.outsErr ? '출고증은 확인 불가' : ''].filter(Boolean).join(' · ') };
+}
+function firstLine() {   // 맨 위 한 줄: 할 일의 맨 앞 건
+  if (SERVER === 'err' && !D.jobs.length) return '';
+  const { l, note } = firstJobs(D.jobs), f = l[0];
   if (!f) return `<div class="cd fst" id="first"><b>지금 먼저 할 일</b><span class="lb">${note || '지금 급한 일은 없어요.'}</span></div>`;
   return `<button class="cd fst on" id="first" data-a="gojob" data-j="${esc(f.j.id)}"><b>지금 먼저 할 일</b><span class="chip ${f.c}">${esc(f.t)}</span><span class="fw"><b>${hdName(f.j.load_date)} 상차 · ${esc(jobName(f.j))}</b><span class="lb">${esc(f.w)}</span></span><span class="lb">${[l.length > 1 ? `그 밖에 ${l.length - 1}건` : '', note].filter(Boolean).join(' · ')}</span><span class="ar" aria-hidden="true">›</span></button>`;
 }
@@ -1505,6 +1519,7 @@ function exampleTree() {
   <div class="tree">기존 장부.xlsx<br>└ 출고 시트 · 줄 추가 예정<br>└ 생산 시트 · 줄 추가 예정${TREE ? `<br><span class="mono lb">A:날짜 | B:구분 | C:업체 | D:공장 | E:품목 | F:규격 | G:수량</span><br><span class="lb">실제 시트·열·행은 장부 지도를 만든 뒤 확정합니다. 새 파일은 만들지 않습니다.</span>` : ''}</div></div>`;
 }
 function render() {
+  if (BOARD) { BOARD.draw(); return; }
   const P = todoOf(D.jobs), was = JV, y = window.scrollY || 0, scr = LAY ? Object.fromEntries([...document.querySelectorAll('#app .scr')].map(e => [e.dataset.scr, e.scrollTop])) : {};
   const now = !!(WIDE && WIDE.matches); if (now !== LAY) { LAY = now; if (PV) PV.mo = null; if (LAY && !D.cars && SERVER !== 'err' && D.jobs.length) loadCars().then(render); }
   const nh = TABS.map(([k, l]) => `<button data-a="tab" data-v="${k}" class="${TAB === k ? 'on' : ''}" ${TAB === k ? 'aria-current="page"' : ''}>${icon(k)}${l}${k === 'pending' ? `<span class="nb mono" id="pbadge">${P.length + waitN()}</span>` : ''}</button>`).join('') + (LAY ? `${miniCal()}<div class="st">${pill()}</div>` : ''); if ($('tabs')._h !== nh) { $('tabs')._h = nh; $('tabs').innerHTML = nh; }   // 바뀐 때만 다시 그림: 달력을 키보드로 넘기다 초점이 안 사라지게
@@ -1688,7 +1703,7 @@ async function pollPuts() {   // 기다리는 건이 있을 때만 상태만 다
   if (!putBusy() || TAB !== 'pending' || sheetOpen() || document.visibilityState === 'hidden') return;
   const was = JSON.stringify([D.puts, D.fix]); await loadPuts(); await loadFixes(); if (JSON.stringify([D.puts, D.fix]) !== was && !sheetOpen() && !picking()) render();
 }
-setInterval(pollPuts, 30e3);
+if (!BOARD) setInterval(pollPuts, 30e3);
 // ---- 노트북 엑셀 작업의 진행과 걸리는 시간(설계 37): 노트북이 5초마다 알린 것을 읽고, 초는 앱이 셈 ----
 let WK = { ok: false, off: 0, checks: [], works: [], next: 0, busy: false };
 const WK_PUT = '장부 넣기', WK_MAKE = '출고증 만들기', WK_SAVE = '출고증 저장', WK_DAY = '생산일보 적기', WK_JN = '일지 적기', WK_FIX = '장부 고치기', WK_LOST = 45e3;
@@ -1777,7 +1792,7 @@ async function wkChanged() {   // 작업이 시작되거나 끝났으면 건 상
   await Promise.all([loadDays(), loadJournals(), loadFreights(), loadPlants()]); if (TAB === 'input' && !sheetOpen()) { drawDays(); drawJournals(); drawFreights(); drawPlants(); }
   if (JSON.stringify([D.puts, D.files, D.fix]) !== was && !sheetOpen() && !picking() && ['home', 'pending', 'history'].includes(TAB)) render();
 }
-setInterval(() => { if (document.visibilityState === 'hidden' || (!DEMO && !uid)) return; if (Date.now() >= WK.next) loadWorks(); else wkDraw(); }, 1000);
+if (!BOARD) setInterval(() => { if (document.visibilityState === 'hidden' || (!DEMO && !uid)) return; if (Date.now() >= WK.next) loadWorks(); else wkDraw(); }, 1000);
 const putOf = j => D.puts.find(x => x.job_id === j.id);
 const putCfg = () => Ship.CFG.LEDGER || {};
 const book2 = () => putCfg().book2 || null, in2 = j => !!book2() && String(j.company || '').trim().startsWith(book2().name);   // 둘째 장부 묶음(설계 40): 이름·켜짐·제품은 서버 설정에만 있음
@@ -2106,7 +2121,7 @@ function drawDays(force) {
   drawBar();
 }   // 줄을 고치는 중이면 안 건드림
 async function pollDays() { if (TAB !== 'input' || !(dayBusy() || dayShort().length || fixBusy()) || sheetOpen() || document.visibilityState === 'hidden') return; await loadDays(); await loadFixes(); if (!picking()) drawDays(); }   // 적는 칸은 안 건드림
-setInterval(pollDays, 30e3);
+if (!BOARD) setInterval(pollDays, 30e3);
 function wkDay(id) {   // 생산일보 줄 하나의 진행. 모르면 ''
   const x = D.days.find(y => y.id === id), w = wkOf(WK_DAY, id); if (!x || dyMode(x) === '끔') return '';
   if (x.status === '대기') return dayReady(x) ? wkWaitHtml(WK_DAY, wkBatch(WK_DAY, dayWait())) : '';
@@ -3645,7 +3660,7 @@ for (const ev of ['click', 'input']) document.addEventListener(ev, () => { HT = 
 histSync();   // 창이 열린 채 새로 고침되면 남은 칸을 뺌
 function outside() { if (!writing()) { closeSheet(); return; } if (!saving()) askClose(); }   // 저장 중이면 그대로 둠
 function closeSheet() { svDrop(); LV = null; xlDrop(); $('sheet').classList.remove('on'); cur = null; render(); }
-async function refresh() { try { await API.load(); if (!DEMO) SERVER = 'ok'; } catch (e) { msg = '불러오기 실패: ' + (e.message || e); if (!DEMO) SERVER = 'err'; } render(); needForms(); }
+async function refresh() { try { await API.load(); if (!DEMO) SERVER = 'ok'; } catch (e) { msg = '불러오기 실패: ' + (e.message || e); if (!DEMO) SERVER = 'err'; } render(); if (!BOARD) needForms(); }
 async function act(fn) { try { await fn(); msg = ''; } catch (e) { msg = '저장 실패: ' + (e.message || e); } const bad = msg; await refresh(); if (bad) { msg = bad; if (!sheetOpen()) toast(bad); } }
 async function saveSheet(fn, fix) {   // 저장이 끝난 뒤에만 창을 닫음. 실패하면 적은 내용을 그대로 둠
   const me = cur; shLock(true); shSay('저장 중…');
@@ -3658,7 +3673,7 @@ async function saveSheet(fn, fix) {   // 저장이 끝난 뒤에만 창을 닫�
   await refresh(); return true;
 }
 document.addEventListener('click', async e => {
-  const b = e.target.closest('[data-a]'); if (!b) return;
+  if (BOARD) return; const b = e.target.closest('[data-a]'); if (!b) return;
   const a = b.dataset.a, job = id => D.jobs.find(j => String(j.id) === String(id));
   if (a === 'tab') { go(b.dataset.v); return; }
   if (a === 'ingo') { INT = b.dataset.v; const bar = TAB === 'input'; go('input'); if (bar) { const e = document.querySelector(`#intabs [data-v=${INT}]`); if (e) e.focus({ preventScroll: true }); } return; }
@@ -3847,15 +3862,76 @@ $('sheet').addEventListener('click', e => { if (e.target.id === 'sheet' && downO
 $('sh').addEventListener('input', () => { if (writing()) { askOff(); keepDraft(); ownCount(); } });
 $('sh').addEventListener('change', () => { if (writing()) keepDraft(); });
 
+// ---- 윈도우 출고 대시보드(설계 80)가 읽는 것. 쓰기 없음. 화면은 board.js ----
+const BL = { at: 0, err: '', busy: null, again: false, out: false, day: '', carAt: 0, make: [], makeBad: false };   // at 출고 건을 제대로 읽은 때 · out 로그인 풀림 · carAt 배차를 읽은 때
+const BOARD_JOB = 'id, task_id, company, factory, ship_type, load_date, load_time, arrive_date, arrive_time, site_name, invoice_note, ship_no, created_at, ship_items(id, line_no, product, unit, qty, pallets, lid_color)';   // 받는 분·전화·주소·메모는 안 읽음(boardPeek)
+const boardKept = () => { try { return Object.keys(localStorage).some(k => /^sb-.*-auth-token$/.test(k) && localStorage.getItem(k)); } catch (e) { return true; } };   // 로그인 기록이 남아 있으면 풀린 것이 아니라 못 이은 것(인터넷 끊김)
+function boardOut() { D.jobs = []; D.outs = []; D.puts = []; D.chg = null; D.cars = null; D.devices = []; HS.key = ''; HS.r = null; BL.make = []; BL.out = true; }
+async function boardRead() {
+  const since = new Date(Date.now() - 14 * 864e5).toISOString().slice(0, 10);
+  const [jobs, st, devs] = await Promise.all([sb.from('ship_jobs').select(BOARD_JOB).is('hidden_at', null).or(`arrive_date.gte.${since},arrive_date.is.null`).order('load_date'), sb.from('ship_settings').select('data'), sb.from('ship_devices').select('id, name, last_seen, revoked_at')]);
+  for (const r of [jobs, st, devs]) if (r.error) throw r.error;
+  if (!(st.data || []).length) throw new Error('서버가 빈 답을 줬어요');   // 로그인 없이 읽으면 오류 대신 빈 답이 옴. '상차 없음'으로 보이면 안 됨
+  SETTINGS = st.data[0].data || {}; Ship.setConfig(SETTINGS); D.devices = devs.data;
+  D.jobs = jobs.data.map(j => ({ ...j, ...timeOf(j), items: (j.ship_items || []).sort((a, b) => a.line_no - b.line_no) }));
+  const ids = D.jobs.map(j => j.id), noName = D.jobs.filter(j => !String(j.site_name || '').trim());
+  if (noName.length) { const { data, error } = await sb.from('ship_jobs').select('id, dest_addr').in('id', noName.map(j => j.id)); if (error) throw error; noName.forEach(j => { j.dest_addr = String((data.find(x => x.id === j.id) || {}).dest_addr || '').split(' ').slice(0, 2).join(' '); }); }   // 현장명이 빈 건만 주소 앞 두 마디(이름 대신)
+  D.outs = D.outs.filter(x => ids.includes(x.job_id));
+  await Promise.all([readOuts(ids), loadPuts(), loadChg(), loadCars()]);
+}
+const boardMakes = async () => {   // 통화·문자에서 나온 생산 날짜(업무비서 생산 현황). 읽기만
+  const { data, error } = await sb.from('prod_events').select('item_id, at, created_at, act, due, prod_items(side, party, product)').is('void_at', null).gte('at', new Date(Date.now() - 60 * 864e5).toISOString()).order('at', { ascending: false }).order('created_at', { ascending: false }).limit(1000);
+  if (error) throw error; return data || [];
+};
+function makePlan(rows, today) {   // rows 새것부터. 제품·거래처마다 날짜가 적힌 마지막 것. 마지막 지시가 보류·취소·완료면 뺌(그 뒤에 재개·변경이 오면 다시 보임)
+  const by = new Map(), out = new Map(); rows.forEach(x => { if (!by.has(x.item_id)) by.set(x.item_id, []); by.get(x.item_id).push(x); });
+  by.forEach(l => { const i = l.findIndex(x => x.due), x = l[i], p = x && x.prod_items; if (!p || x.due < today || ['보류', '취소', '완료'].includes((l.find(y => !['메모', '확인'].includes(y.act)) || {}).act)) return;
+    const k = x.due + '|' + String(p.product).replace(/\s/g, ''), f = p.side === 'factory' && dashFacs().includes(p.party) ? p.party : ''; if (!out.has(k)) out.set(k, { day: x.due, name: p.product, fs: [] }); if (f && !out.get(k).fs.includes(f)) out.get(k).fs.push(f); });
+  return [...out.values()].sort((a, b) => a.day.localeCompare(b.day) || a.name.localeCompare(b.name, 'ko'));
+}
+function boardLoad() {   // 한 번에 하나. 읽는 중에 온 신호는 끝난 뒤 한 번 더
+  if (BL.busy) { BL.again = true; return BL.busy; } if (!DEMO && (!uid || document.visibilityState === 'hidden')) return Promise.resolve();
+  lastAuto = Date.now();
+  return BL.busy = (async () => {
+    try {
+      if (DEMO) { if (window.__demoBoardBad) throw new Error(window.__demoBoardBad); await API.load(); } else await boardRead();
+      if (!DEMO && !(await sb.auth.getSession()).data.session) throw new Error('로그인을 새로 받지 못했어요');
+      BL.at = Date.now(); BL.err = ''; BL.out = false; BL.day = kstToday(); if (!DEMO) SERVER = 'ok'; if (D.cars && !D.cars.bad.length) BL.carAt = BL.at;
+      try { BL.make = makePlan(DEMO ? S.prod || [] : await boardMakes(), kstToday()); BL.makeBad = false; } catch (e) { BL.make = []; BL.makeBad = true; }
+    } catch (e) {
+      BL.err = (e && e.message) || String(e); if (!DEMO) { SERVER = 'err'; if (!boardKept()) { uid = null; boardOut(); } }
+    }
+  })().finally(() => { BL.busy = null; render(); if (hsOn()) hsLoad(); if (BL.again) { BL.again = false; signal(); } });
+}
+async function boardPeek(id) {   // [보기]를 눌렀을 때만 그 건의 사람·주소를 읽음. 들고 있는 것은 board.js(30초)
+  const j = D.jobs.find(x => String(x.id) === String(id)); if (!j) throw new Error('이 건이 목록에서 빠졌어요');
+  if (DEMO) { const x = S.jobs.find(y => y.id === j.id) || {}, t = (S.cars || []).find(y => y.id === j.task_id); return { addr: x.dest_addr, who: x.receiver, tel: x.phone, note: x.note, cars: boardCars(t) }; }
+  const [a, t] = await Promise.all([sb.from('ship_jobs').select('dest_addr, receiver, phone, note').eq('id', j.id).single(), j.task_id ? sb.from('tasks').select('dispatch').eq('id', j.task_id).maybeSingle() : { data: null }]);
+  if (a.error) throw a.error; return { addr: a.data.dest_addr, who: a.data.receiver, tel: a.data.phone, note: a.data.note, cars: t.error ? null : boardCars(t.data) };
+}
+function boardCars(t) { const d = (t && t.dispatch) || {}; return !['완료', '재확인'].includes(d.state) ? [] : (Array.isArray(d.cars) && d.cars.length ? d.cars : [d]).filter(carKey).map(c => ({ plate: c.plate, driver: c.driver || c.name, phone: c.phone })); }
+async function boardStart() {
+  Object.assign(BOARD, { esc, tm, D, BL, NM, SK, Ship, kstToday, addDay, mdOf, hdName, tonSum, tonsText, itemLines, qtyName, jobName, dashFacs, facTone, carOf, carAhead, firstJobs, slipSt, putChip, putMode, arriveMin, hsCalc, hsShort, hsGroup, hsTags, hsBook, bookErr: t => { const m = BX.bk[t], { b } = skFind(t); return m && m.err && b && m.bad === bxKey(b) ? m.err : ''; }, hsClick, skFind, bxCos, bxN, laptop, load: boardLoad, peek: boardPeek, __try: fn => CloudAPI.rpc(fn, {}), ver: () => NEWVER, app: APP_VERSION, biseo: BISEO_URL });
+  const lost = () => { if (boardKept()) { BL.err = '로그인을 새로 받지 못했어요'; SERVER = 'err'; } else boardOut(); };
+  if (!DEMO && !uid) lost();
+  if (!DEMO) sb.auth.onAuthStateChange((ev, s) => { if (s && !uid) { setTimeout(() => location.reload(), 0); return; } if (ev === 'SIGNED_OUT') { uid = null; boardOut(); render(); } if (ev === 'TOKEN_REFRESHED') { TOKOFF = 0; if (SERVER === 'err') signal(); } });
+  BOARD.start(); render();
+  if (!DEMO && !uid) { setInterval(async () => { try { if ((await sb.auth.getSession()).data.session) location.reload(); } catch (e) {} }, 15e3); return; }
+  await boardLoad(); if (!DEMO && uid) listenTasks();
+  setInterval(() => { if (!DEMO && !uid) { sb.auth.getSession().then(r => { if (r.data.session) location.reload(); }).catch(() => {}); return; } if (document.visibilityState !== 'hidden' && (Date.now() - lastAuto >= POLL_MS || BL.day && BL.day !== kstToday())) boardLoad(); }, 15e3);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - lastAuto > BACK_MS) boardLoad(); });
+}
+
 (async () => {
-  window.addEventListener('storage', e => { if (e.key === SEEN_KEY || e.key === FRESH_KEY) render(); });
+  if (!BOARD) window.addEventListener('storage', e => { if (e.key === SEEN_KEY || e.key === FRESH_KEY) render(); });
   try { if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {}); } catch (e) {}
   if (!DEMO || /[?&]demo\b/.test(location.search)) { setTimeout(checkVersion, 3000); setInterval(checkVersion, 10 * 60e3); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkVersion(); }); }
-  if (!getSeen()) setSeen(new Date().toISOString());
-  if (DEMO) { try { S = JSON.parse(localStorage.getItem(KEY)) || SEED(); } catch (e) { S = SEED(); } await refresh(); return; }
+  if (!BOARD && !getSeen()) setSeen(new Date().toISOString());
+  if (DEMO) { try { S = JSON.parse(localStorage.getItem(KEY)) || SEED(); } catch (e) { S = SEED(); } await (BOARD ? boardStart() : refresh()); return; }
   sb = window.supabase.createClient(CFG.supabaseUrl, CFG.anonKey, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }, global: { fetch: authFetch } });
   const { data } = await sb.auth.getSession();
   uid = data.session && data.session.user ? data.session.user.id : null;
+  if (BOARD) { await boardStart(); return; }
   if (!data.session) {
     $('app').innerHTML = `<section class="cd login"><b style="font-size:18px">로그인</b><div class="lb">업무비서와 같은 계정이에요. 메일로 받은 링크를 이 기기에서 열면 로그인돼요.</div>
     <label for="em" class="lb">이메일</label><input id="em" type="email" autocomplete="email"><button class="bt bp" data-a="login">로그인 링크 받기</button><div class="lb" id="lmsg" role="status"></div></section>`;
