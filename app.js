@@ -62,7 +62,7 @@ function freshJobs(list) {
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.43.0';
+const APP_VERSION = '0.43.1';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -973,6 +973,12 @@ function hsCalc() {   // 못 읽었으면 null. 같은 자료면 앞의 답
 }
 const hsShort = () => { const r = LAY && hsCalc(); return r && r.rows ? Object.values(r.rows).flat().filter(x => x.short) : []; };
 function stockHome() { const n = hsShort().length; return n ? tdl('data-a="hsgo"', `남을 재고가 모자란 제품 ${n}개`) : ''; }
+const hsLive = x => !!(x.now || x.go || x.late || x.ask);
+// 재고 줄(hsCalc().rows.a·b)을 제품마다 하나로: {dry: [{k, name, at: {공장: [줄]}, etc: [칸이 없는 공장의 줄]}], wet: [줄]}. 차례는 재고표 그대로, 재고도 출고도 없는 줄은 뺌
+function hsGroup(rows, F = dashFacs()) {
+  const on = rows.filter(hsLive), by = new Map(); on.filter(x => x.k[0] === 'd').forEach(x => { if (!by.has(x.k)) by.set(x.k, { k: x.k, name: x.name, at: Object.fromEntries(F.map(f => [f, []])), etc: [] }); const g = by.get(x.k); (F.includes(x.f) ? g.at[x.f] : g.etc).push(x); });
+  return { dry: [...by.values()], wet: on.filter(x => x.k[0] === 'w') };
+}
 function hsTable(c, tag, R) {
   const { b } = skFind(tag), m = hsBook(tag), any = BX.bk[tag], nm = (bxCos().find(x => x[0] === c) || ['', ''])[1], re = '<button class="bt sm" data-a="hsre">다시</button>', bad = w => `<div class="warn hsb" role="alert"><span><b>생산일보를 못 읽음</b> · ${esc(w)}</span>${re}</div>`;
   let st = '', t = '';
@@ -980,13 +986,16 @@ function hsTable(c, tag, R) {
   else if (!m) st = any && any.err && any.bad === bxKey(b) ? bad(any.err) : '<div class="lb">생산일보를 읽는 중…</div>';
   else {
     if (SK.err) st = '<div class="lb">새로 저장했는지 확인하지 못했어요. 조금 뒤 다시 봐요.</div>';
-    const rs = R && R.rows ? R.rows[c] : [...m.s.dry.flatMap(d => d.fs.map(f => ({ k: 'd:' + d.name, name: d.name, f: f.f, sheet: f.sheet, u: '톤', now: f.v / 1000 }))), ...m.s.wet.filter(w => !w.src).map(w => ({ k: 'w:' + w.name, name: w.name, f: '', u: w.u, now: w.v }))], on = rs.filter(x => x.now || x.go || x.late || x.ask), V = (v, u) => v ? `${bxN(v)}<i>${u}</i>` : '-';
-    const row = x => `<tr data-a="hsrow" data-v="${esc(x.k)}" data-c="${c}" data-s="${esc(x.sheet || '')}" tabindex="0" role="button" aria-label="${esc(x.name)} ${esc(x.f)} 생산일보 줄 보기"><td class="wrap"><b>${esc(x.name)}</b>${x.f ? ` <span class="hf ${facTone(x.f)}">${esc(x.f)}</span>` : ''}</td><td class="r">${V(x.now, x.u)}</td>${R && R.rows ? `<td class="r">${V(x.go, x.u)}</td><td class="r ${x.late ? 'da' : ''}">${V(x.late, x.u)}</td><td class="r"><b class="${x.short ? 'hx' : ''}">${bxN(x.left)}<i>${x.u}</i></b>${x.short ? ' <span class="chip rd">부족</span>' : ''}${x.ask ? `<br><span class="chip am">확인 필요 ${bxN(x.ask)}${x.u}</span>` : ''}</td>` : ''}</tr>`;
-    t = on.length ? `<div class="tblw"><table class="tbl hs"><thead><tr><th>제품</th><th class="r">지금 재고</th>${R && R.rows ? '<th class="r">나갈 것</th><th class="r">장부에 없는 출고</th><th class="r">남을 양</th>' : ''}</tr></thead><tbody>${on.map(row).join('')}</tbody></table></div>` : '<div class="lb">재고가 있는 제품이 없어요.</div>';
+    const rs = R && R.rows ? R.rows[c] : [...m.s.dry.flatMap(d => d.fs.map(f => ({ k: 'd:' + d.name, name: d.name, f: f.f, sheet: f.sheet, u: '톤', now: f.v / 1000 }))), ...m.s.wet.filter(w => !w.src).map(w => ({ k: 'w:' + w.name, name: w.name, f: '', u: w.u, now: w.v }))], left = !!(R && R.rows), F = dashFacs(), { dry, wet } = hsGroup(rs, F);
+    // 칸 하나: 큰 숫자 = 남을 양(셈하지 못했으면 지금 재고). 줄어든 까닭은 있을 때만 아래에. small = 당진·공주가 아닌 공장(제품 이름 아래)
+    const why = x => left && (x.go || x.late) ? [`재고 ${bxN(x.now)}`, x.go ? `나갈 것 ${bxN(x.go)}` : '', x.late ? `<em>장부에 없는 출고 ${bxN(x.late)}</em>` : ''].filter(Boolean).join(' · ') : '';
+    const seat = (x, small) => `<button class="hc${small ? ' s' : ''}" data-a="hsrow" data-v="${esc(x.k)}" data-c="${c}" data-s="${esc(x.sheet || '')}" title="생산일보 줄 보기">${small ? esc(x.f || '공장 없음') + ' ' : ''}${left || small ? '' : '<span class="hn">재고 </span>'}<b class="${x.short ? 'hx' : left ? '' : 'hn'}">${bxN(left ? x.left : x.now)}<i>${x.u}</i></b>${x.short ? ' <span class="chip rd">부족</span>' : ''}${x.ask ? ` <span class="chip am">확인 필요 ${bxN(x.ask)}${x.u}</span>` : ''}${why(x) ? `<span class="hy">${why(x)}</span>` : ''}</button>`;
+    const row = g => `<tr><td class="wrap"><b>${esc(g.name)}</b>${g.etc.map(x => seat(x, true)).join('')}</td>${F.map(f => `<td>${g.at[f].map(x => seat(x)).join('') || '<span class="hn">-</span>'}</td>`).join('')}</tr>`;
+    t = dry.length + wet.length ? `<table class="tbl hs"><thead><tr><th>제품</th>${F.map(f => `<th><span class="hf ${facTone(f)}">${esc(f)}</span></th>`).join('')}</tr></thead><tbody>${dry.map(row).join('')}${wet.length ? `<tr class="hw"><td colspan="${F.length + 1}">액상 · 공장 구분 없음</td></tr>${wet.map(x => `<tr><td class="wrap"><b>${esc(x.name)}</b></td><td colspan="${F.length}">${seat(x)}</td></tr>`).join('')}` : ''}</tbody></table>` : '<div class="lb">재고가 있는 제품이 없어요.</div>';
     const both = m.s.wet.filter(w => w.src).map(w => w.name); if (both.length) t += `<div class="lb">${esc(both.join(', '))}: ${esc((bxCos().find(x => x[0] !== c) || ['', '다른 회사'])[1])} 재고와 함께 써서 그쪽에 있어요.</div>`;
     const odd = m.s.dry.filter(d => d.odd).map(d => d.name); if (odd.length) t += `<div class="lb da">공장을 더한 값과 합계 칸이 다른 제품: ${esc(odd.join(', '))}</div>`;
   }
-  return `<section class="hsc" data-c="${c}" aria-label="${esc(nm)} 재고"><div class="top"><b>${esc(nm)}</b><span class="lb">${b && b.file_at ? `${tm(b.file_at)}에 저장한 장부` : ''}</span></div>${st ? `<div role="status">${st}</div>` : ''}${t}</section>`;
+  return `<section class="hsc" data-c="${c}" aria-label="${esc(nm)} 재고"><div class="top"><b>${esc(nm)}</b><span class="lb">${b && b.file_at ? `${tm(b.file_at)}에 저장한 장부${t ? ` · 큰 숫자 = ${R && R.rows ? '남을 양' : '지금 재고'}` : ''}` : ''}</span></div>${st ? `<div role="status">${st}</div>` : ''}${t}</section>`;
 }
 function hsList(R) {
   const g = (l, name, note, cls) => l.length ? `<div class="hsl"><b class="${cls}">${name} ${l.length}</b> <span class="lb">${note}</span>${l.map(e => { const j = D.jobs.find(x => String(x.id) === String(e.j)) || {}; return `<button class="tdl" data-a="gojob" data-j="${esc(e.j)}"><span><b>${esc(e.t)}</b> · ${esc(jobName(j))} <span class="lb">${e.day ? mdOf(e.day) + ' 도착' : '도착일 없음'}${j.factory ? ' · ' + esc(j.factory) : ''} · ${esc(e.w)}</span></span><span class="ar" aria-hidden="true">›</span></button>`; }).join('')}</div>` : '';
@@ -995,7 +1004,7 @@ function hsList(R) {
 function homeStock() {
   if (!LAY || !window.StockLeft || !window.BookRead) return ''; if (hsOn()) setTimeout(hsLoad, 0);
   const R = hsCalc(), n = hsShort().length, no = R && R.rows ? R.ask.length + R.lost.length : 0, w = R && R.err ? `남을 양을 셈하지 못했어요 · ${esc(R.err)}` : NM.st === 'err' ? `정식명을 못 읽어 남을 양을 셈하지 못했어요 · ${esc(NM.err)}` : '';
-  return `<div class="cd" id="hstk"><div class="top"><b>재고</b>${n ? `<span class="chip rd">부족 ${n}</span>` : ''}${no ? `<span class="chip am" id="hsno">아직 안 뺀 출고 ${no}</span>` : ''}<span class="lb">남을 양 = 지금 재고 - 나갈 것 - 장부에 없는 출고 · 앞으로 생산할 것은 안 더했어요 · 도착이 14일 넘게 지난 출고는 안 봐요</span></div>${w ? `<div class="warn hsb"><span>${w}</span><button class="bt sm" data-a="hsre">다시</button></div>` : ''}<div class="hsg">${hsTags().map(([c, t]) => hsTable(c, t, R)).join('')}</div>${R && R.rows ? hsList(R) : ''}</div>`;
+  return `<div class="cd" id="hstk"><div class="top"><b>재고</b>${n ? `<span class="chip rd">부족 ${n}</span>` : ''}${no ? `<span class="chip am" id="hsno">아직 안 뺀 출고 ${no}</span>` : ''}<span class="lb">남을 양 = 지금 재고 - 나갈 것 - 장부에 없는 출고 · 앞으로 생산할 것은 안 더했어요 · 도착이 14일 넘게 지난 출고는 안 봐요${R && R.rows ? ' · 작은 글씨가 없는 칸은 뺄 출고가 없어요' : ''}</span></div>${w ? `<div class="warn hsb"><span>${w}</span><button class="bt sm" data-a="hsre">다시</button></div>` : ''}<div class="hsg">${hsTags().map(([c, t]) => hsTable(c, t, R)).join('')}</div>${R && R.rows ? hsList(R) : ''}</div>`;
 }
 let HSQ = null;
 function hsLoad(age = SK_AGE) {   // 목록은 오래됐을 때만, 엑셀은 저장한 때가 바뀌었을 때만. 한 번에 하나
