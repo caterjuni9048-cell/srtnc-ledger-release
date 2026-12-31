@@ -62,7 +62,7 @@ function freshJobs(list) {
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.41.3';
+const APP_VERSION = '0.42.0';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -137,7 +137,7 @@ const demoPutView = id => { const t = (r, a, n) => ({ r, new: n || 0, t: a }), H
 const demoPick = (x, ask, v) => { const r = (x && x.result) || {}; if (!x || x.status !== '확인 필요') throw new Error('고를 것이 없습니다'); if (r.ask_id !== ask) throw new Error('물음이 바뀌었어요. 화면을 새로 열고 다시 골라 주세요');
   if (!r.ask.every(a => a.options.includes(v[a.key]))) throw new Error('보기에서 모두 골라 주세요'); Object.assign(x, { status: '대기', picks: { ...(x.picks || {}), ...v }, reasons: [], look: [], result: null, updated_at: new Date().toISOString() }); };
 const DemoAPI = {
-  async load() { Ship.setConfig(S.settings || DEMO_CFG); setOwn(S.settings); demoLoad(); D.slips = (S.slips || []).map(x => ({ ...x })); D.devices = S.devices || []; await loadOuts(D.jobs.concat(D.removed).map(j => j.id)); D.slips = D.slips.filter(x => !slipDone(x)); await loadPuts(); await loadFixes(); await loadDays(); await loadJournals(); await loadFreights(), loadPlants(); await loadLearn(); await loadPast(); await loadWait(); await loadChg(); },
+  async load() { Ship.setConfig(S.settings || DEMO_CFG); setOwn(S.settings); demoLoad(); D.slips = (S.slips || []).map(x => ({ ...x })); D.devices = S.devices || []; await loadOuts(D.jobs.concat(D.removed).map(j => j.id)); D.slips = D.slips.filter(x => !slipDone(x)); await loadPuts(); await loadFixes(); await loadDays(); await loadJournals(); await loadFreights(), loadPlants(); await loadLearn(); await loadPast(); await loadWait(); await loadChg(); await loadCars(); },
   async saveSettings(x) { S.settings = x; demoSave(); await DemoAPI.recheck(); },
   async freshSettings() {}, async saveOwn(x) { if (window.__demoOwnFail) throw new Error('시험: 저장 실패'); S.settings = x; demoSave(); },   // 시험용 손잡이: window.__demoOwnFail
   async outsOfJobs(ids) { if (window.__demoOutsFail) throw new Error('시험: 기록 실패'); return (S.outs || []).filter(x => ids.includes(x.job_id)).map(x => ({ ...x })); },   // 시험용 손잡이: window.__demoOutsFail
@@ -280,6 +280,7 @@ const DemoAPI = {
   },
   async deviceRegister() { S.devices = S.devices || []; S.devices.push({ id: 'd' + Date.now(), name: '노트북', created_at: new Date().toISOString() }); demoSave(); return 'demo-' + Math.random().toString(16).slice(2); },
   async deviceRevoke(id) { const d = (S.devices || []).find(x => x.id === id); if (d) d.revoked_at = new Date().toISOString(); demoSave(); },
+  async cars(ids) { if (window.__demoCars) return window.__demoCars(ids); return { rows: (S.cars || []).filter(t => ids.includes(t.id)), bad: [] }; },   // S.cars = 업무비서 tasks 줄(가짜)
   async taskWait() {   // 시험용 손잡이: window.__demoWaitFail. S.tasks = 업무비서의 생산·자동 등록 업무(가짜), mark = 서버 ship_task_marks
     if (window.__demoWaitFail) throw new Error('시험: 못 읽음'); const T = S.tasks || [], G = x => x.kind === '생산' && (x.auto ? x.mark === '올림' : !x.mark);
     return { makes: T.filter(G).map(x => ({ ...x })), autos: T.filter(x => x.auto && !x.mark).map(x => ({ ...x })), gone: T.filter(x => x.mark === '뺌').map(x => ({ ...x })) }; },
@@ -361,7 +362,7 @@ const CloudAPI = {
     D.batches = Object.fromEntries(batches.data.map(b => [b.id, b]));
     D.texts = texts.data.map(t => ({ ...t, target: t.job_id ? 'job:' + t.job_id : 'batch:' + t.batch_id }));
     D.stage = Object.fromEntries(stage.data.map(s => [s.id, s.stage]));
-    await Promise.all([loadOuts(D.jobs.concat(D.removed).map(j => j.id)), loadPuts(), loadFixes(), loadDays(), loadJournals(), loadFreights(), loadPlants(), loadLearn(), loadPast(), loadWait(), loadChg()]);
+    await Promise.all([loadOuts(D.jobs.concat(D.removed).map(j => j.id)), loadPuts(), loadFixes(), loadDays(), loadJournals(), loadFreights(), loadPlants(), loadLearn(), loadPast(), loadWait(), loadChg(), loadCars()]);
     D.slips = D.slips.filter(x => !slipDone(x));
   },
   slipFacts: id => CloudAPI.rpc('ship_check_facts', { p_job: id }),   // 발주 원문(카톡·문자). 서버 036
@@ -405,6 +406,11 @@ const CloudAPI = {
   async putMark(id) { return CloudAPI.rpc('ledger_put_mark', { p_job: id }); },
   async days() { return CloudAPI.rpc('ledger_day_list', {}); },
   async dayAdd(rows) { return CloudAPI.rpc('ledger_day_add', { p_rows: rows }); },
+  async cars(ids) {   // 업무비서 배차 기록(설계 77). 읽기만. 못 읽은 묶음의 건만 bad
+    const rows = [], bad = [], cut = []; for (let i = 0; i < ids.length; i += 50) cut.push(ids.slice(i, i + 50));
+    await Promise.all(cut.map(async c => { try { const { data, error } = await sb.from('tasks').select('id, status, hidden_at, done, task_date, product:details->>product, dispatch, checks').in('id', c); if (error) throw error; rows.push(...(data || [])); } catch (e) { bad.push(...c); } }));
+    return { rows, bad };
+  },
   async taskWait() { return CloudAPI.rpc('ship_task_wait', {}); },
   async taskMark(id, st) { return CloudAPI.rpc('ship_task_mark', { p_task: id, p_state: st }); },
   async taskDays(id, rows) { return CloudAPI.rpc('ship_task_days', { p_task: id, p_rows: rows }); },
@@ -515,7 +521,7 @@ const pvPick = j => !arrived(j) && (!j.factory || !j.ship_type), pvMiss = j => !
 const PV_CHK = {   // 날짜와 상관없이 모아 보는 건(고른 공장 안에서)
   fresh: ['신규 승인', l => freshJobs(l)], miss: ['빈 칸', l => l.filter(pvMiss)], pick: ['공장·종류 미정', l => l.filter(pvPick)], none: ['날짜 없음', l => l.filter(j => !pvDate(j))],
   chg: ['업무비서에서 바뀜', l => l.filter(chgOf)], ai: ['AI가 다르게 봄', l => l.filter(aiOf)],
-  todo: ['처리할 출고', l => todoOf(l)] };   // 컴퓨터용 홈의 숫자 칸에서만 옴(설계 67). '확인할 건' 줄에는 안 보임
+  todo: ['처리할 출고', l => todoOf(l)], car: ['배차 안 끝난 출고', l => carTodo(l)] };   // 이 둘은 컴퓨터용 홈의 숫자 칸에서만 옴(설계 67·77). '확인할 건' 줄에는 안 보임
 const pvGo = d => { PV.day = d; PV.wk = weekOf(d); PV.mo = null; PV.chk = null; };
 function pvShow(j) { const d = pvDate(j); if (d) pvGo(d); else { PV.chk = 'none'; PV.mo = null; } PV.open = j.id; }
 function pvSync() {   // 그리기 전에 맞춤: 자정 넘김, 펼친 건이 옮겨졌거나 빠짐
@@ -713,7 +719,7 @@ function renderPending() {
   if (FILTER !== '전체' && !facs.includes(FILTER)) FILTER = '전체';
   pvSync();
   const vis = pvVis(), bad = IMPORT_RES && !IMPORT_RES.ok && !IMPORTING, line = `<div class="lb" id="impline"${bad ? '' : ' style="text-align:center"'}>${impLine()}</div>`;
-  const ck = Object.entries(PV_CHK).filter(([k]) => k !== 'todo').map(([k, [n, f]]) => [k, n, f(vis).length]).filter(x => x[2]);
+  const ck = Object.entries(PV_CHK).filter(([k]) => k !== 'todo' && k !== 'car').map(([k, [n, f]]) => [k, n, f(vis).length]).filter(x => x[2]);
   const facBar = LAY ? '' : `<div class="chips"><button class="fc" style="margin-left:auto" data-a="import" ${IMPORTING ? 'disabled' : ''}>${IMPORTING ? '가져오는 중…' : '새 건 가져오기'}</button></div>`;   // 공장 버튼은 목록 제목 옆(facTabs)
   const ckBar = ck.length ? `<div class="chips" id="pvck" role="group" aria-label="확인할 건"><span class="lb">확인할 건</span>${ck.map(([k, n, c]) => `<button class="fc ck ${k === 'fresh' ? 'nw' : ''} ${PV.chk === k ? 'on' : ''}" data-a="pvchk" data-v="${k}" aria-pressed="${PV.chk === k}">${n} ${c}</button>`).join('')}</div>` : '';
   const names = `<div id="nmline">${nameLine()}</div>`, forms = D.jobs.length ? formBar() : '', me = pvShown(pvItems()), one = me ? `<div class="pvo">${card(me, freshJobs(vis).includes(me))}</div>` : '';
@@ -855,7 +861,7 @@ function renderHome() {
   <div class="cd"><span class="lb">${DEMO ? '구조 경고' : '장부에 넣음'}</span>${DEMO ? `<b class="mono" style="color:${DEMO_SCHEMA ? 'var(--rd)' : 'inherit'}">${DEMO_SCHEMA ? 1 : 0}건</b>` : D.putsBad ? '<b style="font-size:16px">확인 불가</b>' : `<b class="mono" id="kpiput">${D.puts.filter(x => x.status === '들어감').length}건</b>`}</div></div>`;
   const next = today.length ? today : first ? P.filter(j => at(j) === at(first)).sort((a, b) => (b === first) - (a === first)) : [], [fc, ft] = DEMO && DEMO_SCHEMA ? ['rd', '멈춤'] : SERVER === 'err' ? ['rd', '서버 끊김'] : stop ? ['rd', `${stop}건 멈춤`] : lp === 'off' ? ['am', '노트북 꺼짐'] : lp === 'unknown' ? ['', '확인 불가'] : ['ok', '멈춘 것 없음'];
   const bookBox = `<details class="cd" id="flowbox" ${(FLOWO ?? fc === 'rd') ? 'open' : ''}><summary><b>${LAY ? '엑셀 장부' : '장부 반영'}</b><span class="chip ${fc}">${ft}</span></summary>${LAY ? bookLine() : ''}<div class="top">${badge}</div>${flow}${LAY ? '' : kpis}${treeCard()}</details>`;
-  if (LAY) return `${demoBar()}${inst}${dashKpi(P, today, here, nTodo)}<div class="hd">${weekBoard()}<div class="col">${homeTable(hdName(hdDay()), hdDay(), hdOn(hdDay()))}${late ? `<div class="lb" id="homePast">도착이 지난 건 ${late}건은 대기에 그대로 있어요.</div>` : ''}${importLine()}</div>
+  if (LAY) return `${demoBar()}${inst}${firstLine()}${dashKpi(P, today, here, nTodo)}<div class="hd">${weekBoard()}<div class="col">${homeTable(hdName(hdDay()), hdDay(), hdOn(hdDay()))}${late ? `<div class="lb" id="homePast">도착이 지난 건 ${late}건은 대기에 그대로 있어요.</div>` : ''}${importLine()}</div>
     <div class="col hds">${todo || '<div class="cd"><b>확인할 것</b><div class="lb">지금은 없어요.</div></div>'}${weekTons()}${bookBox}</div></div>`;
   return `${demoBar()}${inst}
   <div class="cd"><div class="top"><span class="lb">${d.getMonth() + 1}/${d.getDate()}(${wd})</span>${SERVER === 'err' ? '<span class="chip rd">서버 확인 필요</span>' : ''}</div>
@@ -871,8 +877,8 @@ const itemLines = j => (j.items || []).length ? j.items.map(x => `<span class="i
 const homeChip = j => { const [c, t] = chgOf(j) ? CHG_CHIP : aiOf(j) ? AI_CHIP : pvMiss(j) ? ['am', `빈 칸 ${Ship.missing(j).length}`] : slipChip(j); return `<span class="chip ${c}">${esc(t)}</span>`; };
 function homeTable(name, day, list) {   // 컴퓨터용 홈: 그날 상차 표. 줄을 누르면 그 건
   const key = j => `${j.factory || ''}|${j.ship_type || ''}`, chip = ([c, t], cut) => `<span class="chip ${c}">${esc(t.replace(cut, ''))}</span>`;
-  const row = j => `<tr data-a="gojob" data-j="${esc(j.id)}" tabindex="0" role="button" aria-label="${esc(jobName(j))} 열기"><td class="wrap"><b>${esc(jobName(j))}</b></td><td class="wrap">${itemLines(j)}</td><td>${esc(j.factory || '미정')}${j.ship_type ? ' · ' + esc(j.ship_type) : ''}</td><td>${HD.by === 'load_date' ? '' : `${j.load_date ? mdOf(j.load_date) : '미정'} → `}${j.arrive_date ? mdOf(j.arrive_date) : '미정'} ${j.arrive_time ? esc(j.arrive_time) : '<span class="da">시간 없음</span>'}</td><td>${chgOf(j) ? chip(CHG_CHIP, '') + ' ' : ''}${aiOf(j) ? chip(AI_CHIP, '') + ' ' : ''}${pvMiss(j) ? chip(['am', `빈 칸 ${Ship.missing(j).length}`], '') + ' ' : ''}${chip(slipChip(j), '출고증 ')}</td><td>${chip(putChip(j) || ['', '아직'], '장부 ')}</td></tr>`;
-  return `<div class="cd" id="hdtbl"><div class="top"><b>${name} ${HD.by === 'load_date' ? '상차' : '도착'}</b><span class="lb">${name === Ship.md(day) ? '' : Ship.md(day) + ' · '}${list.length}건${list.length ? ' · 줄을 누르면 그 건이 열려요' : ''}</span>${day === kstToday() ? '' : '<button class="fc" style="margin-left:auto" data-a="hdtoday">오늘로</button>'}</div>${list.length ? `<div class="tblw"><table class="tbl hm"><thead><tr><th>현장</th><th>제품</th><th>공장</th><th>${HD.by === 'load_date' ? '도착' : '상차 → 도착'}</th><th>출고증</th><th>엑셀 장부</th></tr></thead><tbody>${list.slice().sort((a, b) => key(a).localeCompare(key(b), 'ko')).map(row).join('')}</tbody></table></div>` : `<div class="lb">${name} ${HD.by === 'load_date' ? '상차' : '도착'} 건이 없어요.</div>`}</div>`;
+  const row = j => `<tr data-a="gojob" data-j="${esc(j.id)}" tabindex="0" role="button" aria-label="${esc(jobName(j))} 열기"><td class="wrap"><b>${esc(jobName(j))}</b></td><td class="wrap">${itemLines(j)}</td><td>${esc(j.factory || '미정')}${j.ship_type ? ' · ' + esc(j.ship_type) : ''}</td><td>${HD.by === 'load_date' ? '' : `${j.load_date ? mdOf(j.load_date) : '미정'} → `}${j.arrive_date ? mdOf(j.arrive_date) : '미정'} ${j.arrive_time ? esc(j.arrive_time) : '<span class="da">시간 없음</span>'}</td><td>${carChip(j, '배차 ')}</td><td>${chgOf(j) ? chip(CHG_CHIP, '') + ' ' : ''}${aiOf(j) ? chip(AI_CHIP, '') + ' ' : ''}${pvMiss(j) ? chip(['am', `빈 칸 ${Ship.missing(j).length}`], '') + ' ' : ''}${chip(slipChip(j), '출고증 ')}</td><td>${chip(putChip(j) || ['', '아직'], '장부 ')}</td></tr>`;
+  return `<div class="cd" id="hdtbl"><div class="top"><b>${name} ${HD.by === 'load_date' ? '상차' : '도착'}</b><span class="lb">${name === Ship.md(day) ? '' : Ship.md(day) + ' · '}${list.length}건${list.length ? ' · 줄을 누르면 그 건이 열려요' : ''}</span>${day === kstToday() ? '' : '<button class="fc" style="margin-left:auto" data-a="hdtoday">오늘로</button>'}</div>${list.length ? `<div class="tblw"><table class="tbl hm"><thead><tr><th>현장</th><th>제품</th><th>공장</th><th>${HD.by === 'load_date' ? '도착' : '상차 → 도착'}</th><th>배차</th><th>출고증</th><th>엑셀 장부</th></tr></thead><tbody>${list.slice().sort((a, b) => key(a).localeCompare(key(b), 'ko')).map(row).join('')}</tbody></table></div>` : `<div class="lb">${name} ${HD.by === 'load_date' ? '상차' : '도착'} 건이 없어요.</div>`}</div>`;
 }
 // ---- 컴퓨터용 홈 대시보드 + 왼쪽 달력(설계 67). null = 늘 오늘(자정이 지나도 따라감) ----
 const HD0 = () => ({ day: null, wk: null, by: 'load_date' });
@@ -889,11 +895,65 @@ function madeSum(l) {   // 단위마다 더함. 톤 먼저
 }
 function dashKpi(P, today, here, nTodo) {
   const k = (at, l, v, s, c = '') => `<button class="kt ${c}" ${at}><span class="l">${l}</span><span class="g" aria-hidden="true">›</span><b>${v}</b><span class="s">${s}</span></button>`, m = D.daysBad ? [] : madeOn(kstToday()), t = madeSum(m), no = SERVER === 'err' && !D.jobs.length, n = l => no ? '확인 불가' : l.length + '건';
-  return `<div class="kpi">${k('data-a="chkgo" data-v="todo"', '처리할 출고', n(P), facCount(P))}${k('data-a="hdgo" data-v="load_date"', '오늘 상차', n(today), today.length ? `${tonsText(tonSum(today))} · ${facCount(today)}` : '오늘은 없어요')}${k('data-a="hdgo" data-v="arrive_date"', '오늘 도착', n(here), here.length ? `${tonsText(tonSum(here))} · ${facCount(here)}` : '오늘은 없어요')}${makeOn() ? k('data-a="ingo" data-v="make"', '오늘 생산', D.daysBad ? '확인 불가' : t[0] || '0건', D.daysBad ? '생산 기록을 못 읽었어요' : m.length ? [...t.slice(1), `적은 것 ${m.length}줄`].join(' · ') : '아직 적은 것이 없어요') : ''}${k(`data-a="hdtodo" ${nTodo ? '' : 'disabled'}`, '확인할 것', nTodo + '가지', nTodo ? '누르면 목록으로' : '지금은 없어요', nTodo ? 'am' : '')}</div>`;
+  return `<div class="kpi">${k('data-a="chkgo" data-v="todo"', '처리할 출고', n(P), facCount(P))}${k('data-a="hdgo" data-v="load_date"', '오늘 상차', n(today), today.length ? `${tonsText(tonSum(today))} · ${facCount(today)}` : '오늘은 없어요')}${k('data-a="hdgo" data-v="arrive_date"', '오늘 도착', n(here), here.length ? `${tonsText(tonSum(here))} · ${facCount(here)}` : '오늘은 없어요')}${makeOn() ? k('data-a="ingo" data-v="make"', '오늘 생산', D.daysBad ? '확인 불가' : t[0] || '0건', D.daysBad ? '생산 기록을 못 읽었어요' : m.length ? [...t.slice(1), `적은 것 ${m.length}줄`].join(' · ') : '아직 적은 것이 없어요') : ''}${carKpi(k, no)}${k(`data-a="hdtodo" ${nTodo ? '' : 'disabled'}`, '확인할 것', nTodo + '가지', nTodo ? '누르면 목록으로' : '지금은 없어요', nTodo ? 'am' : '')}</div>`;
 }
+// ---- 배차 상태(설계 77): 업무비서 tasks 를 읽기만. 뜻은 업무비서의 배차확인 불(carLamp)과 같게. 컴퓨터용 홈에서만 보임 ----
+// checks 1 = 배차문자 보냄, 2 = 이 대수로 끝(그때 차 목록) · dispatch.state 완료|재확인(취소 문자 옴)|떼기 · cars[].ok_at = 차가 맞다고 누름
+const carKey = c => c && c.plate ? String(c.plate) : c && c.driver ? '기사:' + c.driver : '';
+function carNeed(p) {   // 톤 합계 ÷ 27 올림. 업무비서와 같은 식
+  const t = [...String(p || '').matchAll(/(\d+(?:\.\d+)?)\s*톤(?!\s*(?:카고|윙|탑|트럭|차|추레라))/g)].map(x => +x[1]).filter(x => x > 0 && x < 500);
+  return t.length ? Math.min(30, Math.max(1, Math.ceil(t.reduce((a, b) => a + b, 0) / 27))) : 1;
+}
+function carRead(t) {   // 업무 한 줄 → 상태만. 기사 이름·전화·차량번호는 여기서 버림
+  const d = t.dispatch && typeof t.dispatch === 'object' ? t.dispatch : {}, ck = t.checks || {}, k1 = ck['1'], k2 = ck['2'], on2 = !!k2 && k2.on === true, re = d.state === '재확인';
+  const cs = re || d.state === '완료' ? (Array.isArray(d.cars) && d.cars.length ? d.cars : [d]).filter(carKey) : [];
+  const old = d.by === '준' || on2 && k2.by !== 'auto' && String(k2.at || '') >= String(d.set_at || ''), okN = cs.filter(c => +d.v === 2 ? !!c.ok_at : old).length, need = Math.max(carNeed(t.product), cs.length);
+  const fin = on2 && Array.isArray(k2.cars) && k2.cars.map(String).sort().join('|') === cs.map(carKey).sort().join('|'), hand = !cs.length && on2 && !Array.isArray(k2.cars);
+  return { id: t.id, off: t.status !== '정상', gone: !!t.hidden_at, done: !!t.done, day: t.task_date || '', n: cs.length, okN, need, asked: !!k1 && k1.on === true ? k1.at || '-' : '', st: re ? '다시' : hand || cs.length && okN === cs.length && (okN >= need || fin) ? '확정' : cs.length ? '확인' : '' };
+}
+let CARSEQ = 0;
+async function loadCars() {   // 폰에서는 안 읽음(요청이 안 늘게). 못 읽은 건은 '확인 불가'이고 전 값은 안 남김
+  if (!(WIDE && WIDE.matches)) { D.cars = null; return; }
+  const q = ++CARSEQ, ids = [...new Set(D.jobs.map(j => j.task_id).filter(Boolean))]; let r;
+  try { r = ids.length ? await API.cars(ids) : { rows: [], bad: [] }; } catch (e) { r = { rows: [], bad: ids }; }
+  if (q === CARSEQ) D.cars = { by: Object.fromEntries(r.rows.map(t => [t.id, carRead(t)])), bad: r.bad };
+}
+const CAR_ACT = ['다시', '전', '확인', '요청'];   // 할 일의 차례
+function carOf(j) {   // {k 갈래, c 색, t 짧은 말, why 까닭}
+  const R = (k, c, t, why) => ({ k, c, t, why: why || '' });
+  if (!j.task_id) return R('모름', '', '배차 모름', '업무비서 업무와 이어지지 않은 건이에요');
+  if (!D.cars || D.cars.bad.includes(j.task_id)) return R('불가', '', '배차 확인 불가', '업무비서 배차를 못 읽었어요');
+  const x = D.cars.by[j.task_id], past = !!j.load_date && j.load_date < kstToday();
+  if (!x || x.gone) return R('모름', '', '배차 모름', '업무비서에서 이 업무를 찾지 못했어요');
+  if (x.off) return R('취소', 'rd', '업무 취소', '업무비서에서 취소된 업무예요');
+  const live = !past && !x.done, act = (k, c, t, why) => live ? R(k, c, t, why) : R('지남', '', t, why);
+  if (x.st === '다시') return act('다시', 'rd', '배차 다시', '배차가 안 된다는 문자가 왔어요');
+  if (x.st && x.day && j.load_date && x.day !== j.load_date) return act('확인', 'am', '배차 날짜 확인', `업무비서는 ${Ship.md(x.day)}, 여기는 ${Ship.md(j.load_date)} 상차예요`);
+  if (x.st === '확정') return R('확정', 'ok', `배차 확정${x.n > 1 ? ` ${x.n}대` : ''}`);
+  if (x.st === '확인') return x.okN < x.n ? act('확인', 'am', live ? '차 확인 필요' : '차 확인 안 함', '붙은 차가 맞는지 업무비서에서 확인해 주세요') : act('확인', 'am', `배차 ${x.n}/${x.need}대`, `톤수로는 ${x.need}대인데 ${x.n}대만 붙었어요`);
+  if (!live) return R('지남', '', '차 기록 없음', '업무비서에 붙은 차가 없어요');
+  return x.asked ? R('요청', 'vi', '배차 요청함', `${Date.parse(x.asked) ? tm(x.asked) + '에 ' : ''}요청하고 아직 답이 없어요`) : R('전', 'am', '배차 전', '배차 문자를 아직 안 보냈어요');
+}
+const carChip = (j, cut) => { const x = carOf(j); return `<span class="chip ${x.c}" data-car="${x.k}" title="${esc(x.why)}">${esc(cut && x.k !== '전' ? x.t.replace(cut, '') : x.t)}</span>`; };
+// 상차가 오늘 이후인 것. '완료'(출고증 보냄 + 장부 들어감)여도 배차가 안 됐으면 셈: 완료는 배차를 안 보기 때문
+const carAhead = l => todoOf(l).filter(j => j.load_date && j.load_date >= kstToday()), carTodo = l => carAhead(l).filter(j => CAR_ACT.includes(carOf(j).k));
+function carKpi(k, no) {
+  const l = carAhead(D.jobs).map(j => carOf(j).k), n = (...w) => l.filter(x => w.includes(x)).length, a = n('전', '다시'), rest = [['답 없음', n('요청')], ['차 확인', n('확인')], ['확인 불가', n('불가')]].filter(x => x[1]).map(x => x.join(' '));
+  const none = no || l.length > 0 && n('불가') === l.length, any = a + n('요청', '확인') > 0;
+  return k(`data-a="chkgo" data-v="car" ${any ? '' : 'disabled'}`, '배차 전', none ? '확인 불가' : a + '건', none ? '업무비서 배차를 못 읽었어요' : rest.join(' · ') || (a ? '배차 문자를 보내야 해요' : '남은 배차가 없어요'), a ? 'am' : '');
+}
+function firstLine() {   // 맨 위 한 줄: 상차일 → 갈래 → 도착 시간 차례로 맨 앞 건
+  if (SERVER === 'err' && !D.jobs.length) return '';
+  const SL = { '안 보냄': '출고증을 아직 안 보냈어요', 바뀜: '보낸 출고증과 지금 내용이 달라요', '받아 둠': '출고증을 보낸 기록이 없어요' }, A = carAhead(D.jobs), bad = A.some(j => carOf(j).k === '불가');
+  const l = A.map(j => { const x = carOf(j), i = CAR_ACT.indexOf(x.k), s = i < 0 && x.k !== '취소' && !D.outsErr && SL[slipSt(j)]; return i >= 0 ? { j, r: i, t: x.t, c: x.c, w: x.why } : s ? { j, r: 9, t: '출고증 보내기', c: 'am', w: s } : null; }).filter(Boolean)
+    .sort((a, b) => a.j.load_date.localeCompare(b.j.load_date) || a.r - b.r || (a.j.arrive_date || '9').localeCompare(b.j.arrive_date || '9') || arriveMin(a.j) - arriveMin(b.j)), f = l[0], note = [bad ? '배차는 확인 불가' : '', D.outsErr ? '출고증은 확인 불가' : ''].filter(Boolean).join(' · ');
+  if (!f) return `<div class="cd fst" id="first"><b>지금 먼저 할 일</b><span class="lb">${note || '지금 급한 일은 없어요.'}</span></div>`;
+  return `<button class="cd fst on" id="first" data-a="gojob" data-j="${esc(f.j.id)}"><b>지금 먼저 할 일</b><span class="chip ${f.c}">${esc(f.t)}</span><span class="fw"><b>${hdName(f.j.load_date)} 상차 · ${esc(jobName(f.j))}</b><span class="lb">${esc(f.w)}</span></span><span class="lb">${[l.length > 1 ? `그 밖에 ${l.length - 1}건` : '', note].filter(Boolean).join(' · ')}</span><span class="ar" aria-hidden="true">›</span></button>`;
+}
+function arriveMin(j) { const m = /(오전|오후)?\s*(\d{1,2})\s*(?:시|:)\s*(\d{1,2})?/.exec(j.arrive_time || ''); return m ? (+m[2] % 12 + (m[1] === '오후' || !m[1] && +m[2] >= 12 ? 12 : 0)) * 60 + (+m[3] || 0) : 9999; }
 function weekBoard() {
   const w = hdWk(), t = kstToday(), sel = hdDay(), wd = HD.by === 'load_date' ? '상차' : '도착', this1 = w === weekOf(t), lo = hdLo();
-  const cell = (j) => `<button class="wj ${facTone(j.factory)}${jobDone(j) ? ' done' : ''}" data-a="gojob" data-j="${esc(j.id)}" title="${esc(jobName(j))}"><b>${esc(jobName(j))}</b>${itemLines(j)}${jobDone(j) ? '<span class="chip dn">✓ 완료</span>' : ''}<em>${esc(j.factory || '공장 미정')} · ${HD.by === 'load_date' ? `${j.arrive_date ? mdOf(j.arrive_date) : '미정'} ${esc(j.arrive_time || '시간 없음')} 도착` : `${j.load_date ? mdOf(j.load_date) : '미정'} 상차 · ${esc(j.arrive_time || '시간 없음')}`}</em></button>`;
+  const cell = (j) => `<button class="wj ${facTone(j.factory)}${jobDone(j) ? ' done' : ''}" data-a="gojob" data-j="${esc(j.id)}" title="${esc(jobName(j))}"><b>${esc(jobName(j))}</b>${itemLines(j)}<span class="cs">${jobDone(j) ? '<span class="chip dn">✓ 완료</span>' : ''}${carChip(j)}</span><em>${esc(j.factory || '공장 미정')} · ${HD.by === 'load_date' ? `${j.arrive_date ? mdOf(j.arrive_date) : '미정'} ${esc(j.arrive_time || '시간 없음')} 도착` : `${j.load_date ? mdOf(j.load_date) : '미정'} 상차 · ${esc(j.arrive_time || '시간 없음')}`}</em></button>`;
   const days = [0, 1, 2, 3, 4, 5, 6].map(i => { const d = addDay(w, i), l = hdOn(d).sort((a, b) => `${a.factory || ''}`.localeCompare(`${b.factory || ''}`, 'ko')), n = tonSum(l);
     return `<div class="wd${d === t ? ' td' : ''}${d === sel ? ' on' : ''}${i === 0 ? ' u' : i === 6 ? ' s' : ''}"><button class="wh" data-a="hdday" data-v="${d}" aria-pressed="${d === sel}" aria-label="${Ship.md(d)} ${wd} ${l.length}건 표로 보기"><b>${d.slice(8) === '01' ? mdOf(d) : +d.slice(8)}</b><span>${'일월화수목금토'[i]}${d === t ? ' · 오늘' : ''}</span>${l.length ? `<span class="n">${l.length}건${n ? ` ${tonsText(n)}` : ''}</span>` : ''}</button>${l.slice(0, DASH_MAX).map(cell).join('')}${l.length > DASH_MAX ? `<button class="wm" data-a="hdday" data-v="${d}">+${l.length - DASH_MAX}건 더</button>` : ''}</div>`; }).join('');
   return `<div class="cd" id="wboard"><div class="top"><b>${this1 ? '이번 주 ' : ''}${wd}</b><span class="lb">${mdOf(w)} ~ ${mdOf(addDay(w, 6))} · 날짜를 누르면 아래 표가 바뀌어요</span><span class="wbr">${dashFacs().map(f => `<span class="lg ${facTone(f)}">${esc(f)}</span>`).join('')}<span class="pvs" role="group" aria-label="날짜 기준">${[['load_date', '상차일'], ['arrive_date', '도착일']].map(([k, l]) => `<button data-a="hdby" data-v="${k}" class="${HD.by === k ? 'on' : ''}" aria-pressed="${HD.by === k}">${l}</button>`).join('')}</span>${this1 ? '' : '<button class="fc" data-a="hdtoday">이번 주</button>'}<button class="pvn" data-a="hdwk" data-v="-1" aria-label="이전 주" ${addDay(w, -1) < lo ? 'disabled' : ''}>◀</button><button class="pvn" data-a="hdwk" data-v="1" aria-label="다음 주">▶</button></span></div>
@@ -1380,7 +1440,7 @@ function exampleTree() {
 }
 function render() {
   const P = todoOf(D.jobs), was = JV, y = window.scrollY || 0, scr = LAY ? Object.fromEntries([...document.querySelectorAll('#app .scr')].map(e => [e.dataset.scr, e.scrollTop])) : {};
-  const now = !!(WIDE && WIDE.matches); if (now !== LAY) { LAY = now; if (PV) PV.mo = null; }
+  const now = !!(WIDE && WIDE.matches); if (now !== LAY) { LAY = now; if (PV) PV.mo = null; if (LAY && !D.cars && SERVER !== 'err' && D.jobs.length) loadCars().then(render); }
   const nh = TABS.map(([k, l]) => `<button data-a="tab" data-v="${k}" class="${TAB === k ? 'on' : ''}" ${TAB === k ? 'aria-current="page"' : ''}>${icon(k)}${l}${k === 'pending' ? `<span class="nb mono" id="pbadge">${P.length + waitN()}</span>` : ''}</button>`).join('') + (LAY ? `${miniCal()}<div class="st">${pill()}</div>` : ''); if ($('tabs')._h !== nh) { $('tabs')._h = nh; $('tabs').innerHTML = nh; }   // 바뀐 때만 다시 그림: 달력을 키보드로 넘기다 초점이 안 사라지게
   let h = msg ? `<div class="warn" role="status">${esc(msg)}</div>` : '';
   if (NEWVER) h += `<div class="good newbar" id="verbar"><span style="flex:1">새 버전 <b class="mono">${esc(NEWVER)}</b>이 있어요</span><button class="bt bp sm" data-a="reload">새로 고침</button></div>`;
