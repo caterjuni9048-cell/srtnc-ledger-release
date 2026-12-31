@@ -62,7 +62,7 @@ function freshJobs(list) {
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.41.2';
+const APP_VERSION = '0.41.3';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -565,11 +565,14 @@ function putChip(j) {
   if (s === '들어감') return x.changed ? ['am', '장부 넣은 뒤 바뀜'] : ['ok', '장부 들어감'];
   return { '이미 있음': ['ok', '장부에 있음'], 사본만: ['', '장부 시험만'], 대기: ['', '장부 기다림'], 처리중: ['', '장부 넣는 중'], 교체중: ['', '장부 넣는 중'] }[s] || ['am', '장부 확인 필요'];
 }
+// 완료(설계 76) = 지금 내용의 출고증을 보냈고 장부에도 들어간 건. 손볼 것(바뀜·빈 칸·저장 안 한 수정)이 있으면 아님
+const jobDone = j => slipChip(j)[1] === '출고증 보냄' && ['보냄', '전부터'].includes(slipSt(j)) && (putChip(j) || [])[0] === 'ok' && !chgOf(j) && !aiOf(j) && !pvMiss(j) && !draftOf(j.id);
 function jobRow(j, fresh, sel) {
   const it = j.items || [], d = (n, v) => `${n} ${v ? Ship.md(v) : '미정'}`, L = d('상차', j.load_date), A = `${d('도착', j.arrive_date)} ${esc(j.arrive_time || '')}`.trim();
   const when = PV.chk ? `${L} → ${A}` : PV.by === 'load_date' ? A : `${L}${j.arrive_time ? ' · ' + esc(j.arrive_time) : ''}`;
-  const chips = [chgOf(j) ? CHG_CHIP : null, aiOf(j) ? AI_CHIP : null, pvMiss(j) ? ['am', `빈 칸 ${Ship.missing(j).length}`] : null, draftOf(j.id) ? ['am', '저장 안 한 수정'] : null, slipChip(j), putChip(j)].filter(Boolean);
-  return `<button class="pvr ${facTone(j.factory)}${fresh ? ' fresh' : ''}${sel ? ' sel' : ''}" data-a="pvopen" data-j="${esc(j.id)}"${LAY ? ` aria-pressed="${!!sel}"` : ''}><span class="bd"><b>${esc(jobName(j))}</b><span>${itemLines(j)}</span><span class="lb">${esc(j.factory || '공장 미정')}${j.ship_type ? ' · ' + esc(j.ship_type) : ''} · ${when}</span><span class="cs">${chips.map(([c, t]) => `<span class="chip ${c}">${esc(t)}</span>`).join('')}</span></span><span class="ar" aria-hidden="true">›</span></button>`;
+  const chips = [chgOf(j) ? CHG_CHIP : null, aiOf(j) ? AI_CHIP : null, pvMiss(j) ? ['am', `빈 칸 ${Ship.missing(j).length}`] : null, draftOf(j.id) ? ['am', '저장 안 한 수정'] : null, slipChip(j), putChip(j)].filter(Boolean), done = jobDone(j);
+  if (done) chips.unshift(['dn', '✓ 완료']);
+  return `<button class="pvr ${facTone(j.factory)}${fresh ? ' fresh' : ''}${sel ? ' sel' : ''}${done ? ' done' : ''}" data-a="pvopen" data-j="${esc(j.id)}"${LAY ? ` aria-pressed="${!!sel}"` : ''}><span class="bd"><b>${esc(jobName(j))}</b><span>${itemLines(j)}</span><span class="lb">${esc(j.factory || '공장 미정')}${j.ship_type ? ' · ' + esc(j.ship_type) : ''} · ${when}</span><span class="cs">${chips.map(([c, t]) => `<span class="chip ${c}">${esc(t)}</span>`).join('')}</span></span><span class="ar" aria-hidden="true">›</span></button>`;
 }
 function pvItems() {   // 지금 목록에 보일 건, 보이는 차례대로
   if (PV.chk) { const l = PV_CHK[PV.chk][1](pvVis()), key = j => pvDate(j) || ''; return PV.chk === 'fresh' ? l : l.slice().sort((a, b) => key(a).localeCompare(key(b))); }
@@ -890,7 +893,7 @@ function dashKpi(P, today, here, nTodo) {
 }
 function weekBoard() {
   const w = hdWk(), t = kstToday(), sel = hdDay(), wd = HD.by === 'load_date' ? '상차' : '도착', this1 = w === weekOf(t), lo = hdLo();
-  const cell = (j) => `<button class="wj ${facTone(j.factory)}" data-a="gojob" data-j="${esc(j.id)}" title="${esc(jobName(j))}"><b>${esc(jobName(j))}</b>${itemLines(j)}<em>${esc(j.factory || '공장 미정')} · ${HD.by === 'load_date' ? `${j.arrive_date ? mdOf(j.arrive_date) : '미정'} ${esc(j.arrive_time || '시간 없음')} 도착` : `${j.load_date ? mdOf(j.load_date) : '미정'} 상차 · ${esc(j.arrive_time || '시간 없음')}`}</em></button>`;
+  const cell = (j) => `<button class="wj ${facTone(j.factory)}${jobDone(j) ? ' done' : ''}" data-a="gojob" data-j="${esc(j.id)}" title="${esc(jobName(j))}"><b>${esc(jobName(j))}</b>${itemLines(j)}${jobDone(j) ? '<span class="chip dn">✓ 완료</span>' : ''}<em>${esc(j.factory || '공장 미정')} · ${HD.by === 'load_date' ? `${j.arrive_date ? mdOf(j.arrive_date) : '미정'} ${esc(j.arrive_time || '시간 없음')} 도착` : `${j.load_date ? mdOf(j.load_date) : '미정'} 상차 · ${esc(j.arrive_time || '시간 없음')}`}</em></button>`;
   const days = [0, 1, 2, 3, 4, 5, 6].map(i => { const d = addDay(w, i), l = hdOn(d).sort((a, b) => `${a.factory || ''}`.localeCompare(`${b.factory || ''}`, 'ko')), n = tonSum(l);
     return `<div class="wd${d === t ? ' td' : ''}${d === sel ? ' on' : ''}${i === 0 ? ' u' : i === 6 ? ' s' : ''}"><button class="wh" data-a="hdday" data-v="${d}" aria-pressed="${d === sel}" aria-label="${Ship.md(d)} ${wd} ${l.length}건 표로 보기"><b>${d.slice(8) === '01' ? mdOf(d) : +d.slice(8)}</b><span>${'일월화수목금토'[i]}${d === t ? ' · 오늘' : ''}</span>${l.length ? `<span class="n">${l.length}건${n ? ` ${tonsText(n)}` : ''}</span>` : ''}</button>${l.slice(0, DASH_MAX).map(cell).join('')}${l.length > DASH_MAX ? `<button class="wm" data-a="hdday" data-v="${d}">+${l.length - DASH_MAX}건 더</button>` : ''}</div>`; }).join('');
   return `<div class="cd" id="wboard"><div class="top"><b>${this1 ? '이번 주 ' : ''}${wd}</b><span class="lb">${mdOf(w)} ~ ${mdOf(addDay(w, 6))} · 날짜를 누르면 아래 표가 바뀌어요</span><span class="wbr">${dashFacs().map(f => `<span class="lg ${facTone(f)}">${esc(f)}</span>`).join('')}<span class="pvs" role="group" aria-label="날짜 기준">${[['load_date', '상차일'], ['arrive_date', '도착일']].map(([k, l]) => `<button data-a="hdby" data-v="${k}" class="${HD.by === k ? 'on' : ''}" aria-pressed="${HD.by === k}">${l}</button>`).join('')}</span>${this1 ? '' : '<button class="fc" data-a="hdtoday">이번 주</button>'}<button class="pvn" data-a="hdwk" data-v="-1" aria-label="이전 주" ${addDay(w, -1) < lo ? 'disabled' : ''}>◀</button><button class="pvn" data-a="hdwk" data-v="1" aria-label="다음 주">▶</button></span></div>
