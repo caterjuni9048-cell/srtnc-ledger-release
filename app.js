@@ -15,23 +15,22 @@ const itemKey = (j, it, i) => it.id || `${j.id}:${i}`;
 let msg = '';
 const ST_WORD = { 사본만: '시험(사본에만)', 교체중: '넣는 중', 처리중: '넣는 중', 대기: '기다림', '생산 대기': '생산 기다림' }, stWord = s => ST_WORD[s] || s;   // 화면에 찍는 말만 바꿈. 판정은 원래 이름으로(설계 45)
 // ---- 5탭 (v0.5.0) ----
-const TABS = [['home', '홈'], ['pending', '대기'], ['input', '입력'], ['book', '장부'], ['history', '기록'], ['settings', '설정']];
-const TAB_OK = t => TABS.some(x => x[0] === t);
-let TAB = !BOARD && TAB_OK(location.hash.slice(1)) ? location.hash.slice(1) : 'home';
+const TABS = [['home', '홈'], ['pending', '대기'], ['book', '장부'], ['history', '기록'], ['settings', '설정']];
+const TAB_OK = t => TABS.some(x => x[0] === t), tabOf = h => h === 'input' ? 'book' : h;   // 옛 주소 #input 은 [장부] > 생산으로(설계 87)
+let TAB = !BOARD && TAB_OK(tabOf(location.hash.slice(1))) ? tabOf(location.hash.slice(1)) : 'home';
 // ---- 컴퓨터용·모바일용 화면(설계 51): 너비 1000px 이상이면 컴퓨터용. 그릴 때 정함. 창이 열린 동안 너비가 바뀌면 닫은 뒤에 바뀜 ----
 const WIDE = window.matchMedia ? window.matchMedia('(min-width:1000px)') : null;
 let LAY = !!BOARD, JV = false, TODO_ALL = false, FLOWO = null, HF = 'all';   // LAY 컴퓨터용 · JV 모바일에서 건 하나를 보는 중 · FLOWO '장부 반영'을 펼쳤는지 · HF 기록 거르기
 const wide = () => LAY, jobView = () => !LAY && TAB === 'pending' && !!PV && PV.open != null;
 if (WIDE && WIDE.addEventListener) WIDE.addEventListener('change', () => { if (!sheetOpen() && (DEMO || uid)) render(); });
-const ICON = { home: 'M3 11l9-8 9 8v10h-6v-6H9v6H3z', pending: 'M4 5h16v15H4zM4 10h16M8 3v4M16 3v4', input: 'M4 20h4L19 9l-4-4L4 16zM13 7l4 4', book: 'M4 4h16v16H4zM4 9h16M4 14.5h16M10 9v11', history: 'M12 3a9 9 0 100 18 9 9 0 000-18zM12 7v5l3 2', settings: 'M4 7h10M18 7h2M4 17h2M10 17h10M14 4v6M8 14v6',
+const ICON = { home: 'M3 11l9-8 9 8v10h-6v-6H9v6H3z', pending: 'M4 5h16v15H4zM4 10h16M8 3v4M16 3v4', book: 'M4 4h16v16H4zM4 9h16M4 14.5h16M10 9v11', history: 'M12 3a9 9 0 100 18 9 9 0 000-18zM12 7v5l3 2', settings: 'M4 7h10M18 7h2M4 17h2M10 17h10M14 4v6M8 14v6',
   biseo: 'M4 5h16v11H9l-5 4z', get: 'M12 4v11M7 11l5 5 5-5M4 20h16', xl: 'M4 4h16v16H4zM4 10h16M4 15h16M10 4v16' };
 const icon = k => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[k]}"/></svg>`;
 let FILTER = '전체', SERVER = DEMO ? 'demo' : 'wait', TREE = false, toastTimer = null;
 let DEMO_LAPTOP = false, DEMO_SCHEMA = false, DEMO_REJECT = false, REJ = null;
 const LAPTOP_MIN = 10;
 let BK = { st: 'none', err: '', books: [], maps: {}, mapErr: {}, pst: 'none', perr: '', open: null, ref: false, q: '' };   // 장부 지도(3-2), 읽기만
-const IN0 = () => ({ date: '', kind: '출고', comp: null, fac: '', prod: null, spec: null, qty: '', unit: '' });
-let IN = IN0(), PK = null;   // 입력 탭(3-4): 적은 값(이 화면에서만 기억) · 고르기 시트
+
 let NF = { g: 0, m: {} }, LK = null;   // 대기 카드 정식명 표시(3-3): 결과 기억(종류+글자) · 이름 연결 시트
 let NM = { st: 'none', err: '', names: [], aliases: [], kind: '제품', q: '', adding: null, saving: false };   // 정식명(3-1)
 let IMPORTING = null, IMPORT_RES = null; // 가져오기 잠금(자동·수동 겹침 방지) + 마지막 결과
@@ -63,7 +62,7 @@ function freshJobs(list) {
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.49.0';
+const APP_VERSION = '0.50.0';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -666,11 +665,11 @@ async function twClick(a, b) {
   if (!x) { await refresh(); toast('이 건이 목록에서 빠졌어요.'); return; }
   if (a === 'twgo') {
     const t = kstToday(), two = book2() && String(x.company || '').trim().startsWith(book2().name), bk = dayBooks().map(y => y[0]);
-    if (!(DY.from && DY.from.id === x.id) && (DY.text.trim() || DY.qty.trim())) { INT = 'make'; go('input'); toast('적던 것이 있어요. 먼저 적거나 지운 뒤 다시 눌러 주세요.'); return; }   // 적던 수량이 다른 날짜로 따라가지 않게
-    if (DY.from && DY.from.id === x.id) { INT = 'make'; go('input'); return; }
+    if (!(DY.from && DY.from.id === x.id) && (DY.text.trim() || DY.qty.trim())) { bookGo('make'); toast('적던 것이 있어요. 먼저 적거나 지운 뒤 다시 눌러 주세요.'); return; }   // 적던 수량이 다른 날짜로 따라가지 않게
+    if (DY.from && DY.from.id === x.id) { bookGo('make'); return; }
     DY.from = x; DY.date = x.day >= t ? '' : x.day; DY.oth = false; if (two && bk.includes(book2().name)) DY.book = book2().name; else if (!two && bk.includes('')) DY.book = '';
     if (x.factory && dayFacs(DY.book).includes(x.factory)) DY.fac = x.factory;
-    INT = 'make'; go('input'); return;
+    bookGo('make'); return;
   }
   b.disabled = true; await act(() => API.taskMark(id, a === 'twup' ? '올림' : a === 'twback' ? '' : '뺌')); if (msg) return;
   if (a === 'twup' && x.kind === '출고') {
@@ -901,7 +900,7 @@ const hdDay = () => HD.day || kstToday(), hdWk = () => HD.wk || weekOf(hdDay()),
 const hdName = d => ({ [kstToday()]: '오늘', [addDay(kstToday(), 1)]: '내일', [addDay(kstToday(), -1)]: '어제' })[d] || Ship.md(d);
 const tonSum = l => Math.round(l.flatMap(j => j.items || []).filter(i => i.unit === '톤').reduce((a, i) => a + (Number(i.qty) || 0), 0) * 1000) / 1000, tonsText = n => `${n.toLocaleString('ko-KR')}톤`;
 const dashFacs = () => Object.keys(Ship.CFG.FACTORY || {}), facCount = l => dashFacs().map(f => `${f} ${l.filter(j => j.factory === f).length}`).concat(l.some(j => !dashFacs().includes(j.factory)) ? [`미정 ${l.filter(j => !dashFacs().includes(j.factory)).length}`] : []).join(' · ');
-const makeOn = () => IN_TABS[0][2](), madeOn = d => D.days.filter(x => x.kind === '생산' && x.status !== '취소' && dyIs(x, d));
+const makeOn = () => D.daysBad || dayMode() !== '끔', madeOn = d => D.days.filter(x => x.kind === '생산' && x.status !== '취소' && dyIs(x, d));
 function madeSum(l) {   // 단위마다 더함. 톤 먼저
   const m = new Map(); l.forEach(x => m.set(x.unit, (m.get(x.unit) || 0) + (Number(x.qty) || 0)));
   return [...m].sort((a, b) => (b[0] === '톤') - (a[0] === '톤')).map(([u, n]) => `${(Math.round(n * 1000) / 1000).toLocaleString('ko-KR')}${u}`);
@@ -1040,7 +1039,7 @@ function hsDraw() {   // 고르던 자리(키보드)는 그대로
 function hsClick(a, b) {
   if (a === 'hsre') { SK.at = 0; SK.err = ''; if (NM.st === 'err') NM.st = 'none'; Object.values(BX.bk).forEach(m => { m.bad = m.err = ''; }); hsLoad(); return; }
   if (a === 'hsgo') { const e = $('hstk'); if (!e) return; try { e.scrollIntoView({ block: 'center' }); } catch (x) {} e.classList.remove('hit'); void e.offsetWidth; e.classList.add('hit'); return; }
-  if (a === 'hsrow') { const { v, c, s } = b.dataset; Object.assign(BX, { tab: 'day', co: c, all: false, q: '', open: false }); BX.sel[c] = v; if (s) BX.fac[c + v] = s; go('book'); }
+  if (a === 'hsrow') { const { v, c, s } = b.dataset; Object.assign(BX, { tab: 'make', mk: 'item', co: c, all: false, q: '', open: false }); BX.sel[c] = v; if (s) BX.fac[c + v] = s; go('book'); }
 }
 function weekTons() {   // 보는 주의 상차 톤수. 말·세트는 톤이 아니라 안 더함
   const w = hdWk(), l = D.jobs.filter(j => j.load_date >= w && j.load_date <= addDay(w, 6)), fs = dashFacs(), v = fs.map(f => [f, tonSum(l.filter(j => j.factory === f))]), no = tonSum(l.filter(j => !fs.includes(j.factory))); if (no) v.push(['미정', no]);
@@ -1053,9 +1052,14 @@ function bookLine() {   // 펼치지 않아도 보이는 한 줄
 }
 // 왼쪽 달력: 누르면 무엇이 되는지는 화면마다 다름. {sel 고른 날, lo·hi 누를 수 있는 날, n 칸의 수, note, pick}
 function mcMode() {
-  const t = kstToday(), k = TAB === 'input' && (inNow(IN_TABS.filter(x => x[2]())) || [])[0];
-  if (k === 'make' && !D.daysBad) return { sel: DY.date || t, lo: addDay(t, -60), hi: t, n: d => madeOn(d).length, note: '누르면 그날로 적고 봐요 · 수는 생산 줄', pick: d => { if (DY.busy) return true; if (DE && !deCheck().same) { toast('고치던 줄이 있어요. [고치기]를 누르거나 그 줄을 접은 뒤 날짜를 골라 주세요.'); return true; } DE = null; Object.assign(DY, { date: d === t ? '' : d, oth: false, day: d === t ? null : d, row: null, off: null, said: null }); DV.day.make = d; DV.end.make = d === t ? null : d; } };
-  if (k === 'in' && !D.jnBad) return { sel: GI.date || t, lo: addDay(t, -60), hi: t, n: d => JN().ins.filter(x => String(x.day).slice(0, 10) === d).length, note: '누르면 그날 입고로 적어요 · 수는 입고 줄', pick: d => { GI.date = d === t ? '' : d; } };
+  const t = kstToday(), k = TAB === 'book' ? BX.tab : '', far = { lo: addDay(t, -730), hi: addDay(t, 90) }, end = d => d >= t ? null : d;
+  const tally = xs => { const m = new Map(); xs.forEach(d => { if (d) m.set(d, (m.get(d) || 0) + 1); }); return d => m.get(d) || 0; };
+  if (k === 'make' && !D.daysBad) return { sel: DY.date || t, lo: addDay(t, -60), hi: t, n: d => madeOn(d).length, note: `${BX.mk === 'item' ? '누르면 날짜별로 바꿔 그날을 봐요' : '누르면 그날로 적고 봐요'} · 수는 생산 줄`, pick: d => { if (DY.busy) return true; if (DE && !deCheck().same) { toast('고치던 줄이 있어요. [고치기]를 누르거나 그 줄을 접은 뒤 날짜를 골라 주세요.'); return true; } DE = null; BX.mk = 'date'; BX.open = false; Object.assign(DY, { date: d === t ? '' : d, oth: false, day: d === t ? null : d, row: null, off: null, said: null }); DV.day.make = d; DV.end.make = end(d); } };
+  if (k === 'make') return { sel: DV.day.make || t, ...far, n: () => 0, note: '누르면 그날 생산을 봐요', pick: d => { BX.mk = 'date'; BX.open = false; DV.day.make = d; DV.end.make = end(d); } };
+  if (k === 'in') return { sel: GI.date || t, lo: addDay(t, -60), hi: t, n: tally(JN().ins.map(x => String(x.day).slice(0, 10))), note: '누르면 그날 입고로 적어요 · 수는 입고 줄', pick: d => { GI.date = d === t ? '' : d; } };
+  if (k === 'out') return { sel: DV.day.out || dvLast('out'), ...far, n: tally(bxCos().flatMap(([co]) => [...new Set((dvState('out', co).rows || []).filter(dvDate).map(q => `${dvDate(q)}|${q.no || `${q.sheet}:${q.r}`}`))].map(x => x.slice(0, 10)))), note: '누르면 그날 출고내역을 봐요 · 수는 장부의 건', pick: d => { DV.day.out = d; DV.end.out = end(d); DV.msg = {}; } };
+  if (k === 'fr') { const l = fvBooks(); return { sel: FV.day || fvLast(l), ...far, n: tally(l.flatMap(x => ((x.f && x.f.sheets[FV.tab]) || { rows: [] }).rows.map(fvDate))), note: '누르면 그날 운반비를 봐요 · 수는 장부의 건', pick: d => { Object.assign(FV, { day: d, all: '', end: end(d), msg: '' }); } }; }
+  if (k === 'jn') return { sel: JL.day || jlLast(t) || t, ...far, n: tally(JL_FILES.flatMap(([tag]) => [...new Set(jlSheets(tag).flatMap(x => x.days))])), note: '누르면 그날 일지를 봐요 · 수는 원본 일지', pick: d => { JL.day = d; JL.msg = {}; JL.end = end(d); } };
   const jobs = { sel: TAB === 'home' ? hdDay() : t, lo: [hdLo(), ...D.jobs.map(j => j.load_date).filter(d => d && d >= addDay(t, -PV_FAR))].sort()[0], hi: '9999', n: d => D.jobs.filter(j => j.load_date === d).length };
   return TAB === 'home' ? { ...jobs, n: d => hdOn(d).length, note: `누르면 그날 ${HD.by === 'load_date' ? '상차' : '도착'}를 보여요`, pick: d => { HD.day = d === t ? null : d; HD.wk = null; } } : { ...jobs, note: '누르면 대기의 그날 상차로 가요', pick: d => { FILTER = '전체'; go('pending', () => pvGo(d)); return true; } };
 }
@@ -1064,6 +1068,11 @@ function miniCal() {
   const m = mcMode(), t = kstToday(), mo = MC || m.sel.slice(0, 7), cells = []; let d = weekOf(mo + '-01');
   do { for (let i = 0; i < 7; i++, d = addDay(d, 1)) { const n = m.n(d), off = d < m.lo || d > m.hi; cells.push(`<button class="mcd${d.slice(0, 7) !== mo ? ' out' : ''}${d === t ? ' td' : ''}${d === m.sel ? ' on' : ''}" data-a="mcday" data-v="${d}" aria-pressed="${d === m.sel}" aria-label="${Ship.md(d)}${d === t ? ' 오늘' : ''} ${n}건" ${off ? 'disabled' : ''}>${+d.slice(8)}<i>${n || ''}</i></button>`); } } while (d.slice(0, 7) === mo);
   return `<div class="mcal" id="mcal"><div class="mch"><b>${+mo.slice(0, 4)}년 ${+mo.slice(5)}월</b>${m.sel !== t || mo !== t.slice(0, 7) ? '<button class="t" data-a="mctoday">오늘</button>' : ''}<button data-a="mcmv" data-v="-1" aria-label="이전 달">◀</button><button data-a="mcmv" data-v="1" aria-label="다음 달">▶</button></div><div class="mcg">${['일', '월', '화', '수', '목', '금', '토'].map((x, i) => `<span class="w${i === 6 ? ' s' : i === 0 ? ' u' : ''}">${x}</span>`).join('')}${cells.join('')}</div><div class="mcn">${m.note}</div></div>`;
+}
+function drawCal() {   // 장부를 새로 읽었거나 화면 안에서 날짜를 고른 뒤 달력만 다시. 누른 자리(키보드)는 그대로
+  const e = $('mcal'), n = $('tabs'); if (!e) return; const h = miniCal(); if (!h || h === n._cal) return;
+  const f = e.contains(document.activeElement) ? { ...document.activeElement.dataset } : null; e.outerHTML = h; n._h = String(n._h || '').replace(n._cal, () => h); n._cal = h;
+  if (f) { const b = [...document.querySelectorAll(`#mcal [data-a="${f.a}"]`)].find(x => x.dataset.v === f.v); if (b) b.focus({ preventScroll: true }); }
 }
 function dashClick(a, b) {
   const v = b.dataset.v, t = kstToday();
@@ -1074,77 +1083,24 @@ function dashClick(a, b) {
   if (a === 'hdby') HD.by = v;
   if (a === 'hdtoday') { HD.day = HD.wk = MC = null; }
   if (a === 'mcmv') { const [y, m] = (MC || mcMode().sel.slice(0, 7)).split('-').map(Number); MC = new Date(Date.UTC(y, m - 1 + +v, 1)).toISOString().slice(0, 7); }
-  if (a === 'mcday' || a === 'mctoday') { const m = mcMode(); if (a === 'mctoday' && !['home', 'input'].includes(TAB)) MC = null; else { MC = null; if (m.pick(a === 'mctoday' ? t : v)) return; } }
+  if (a === 'mcday' || a === 'mctoday') { const m = mcMode(); if (a === 'mctoday' && !['home', 'book'].includes(TAB)) MC = null; else { MC = null; if (m.pick(a === 'mctoday' ? t : v)) return; } }
   render(); const e = document.querySelector(`[data-a="${a}"]${v == null ? '' : `[data-v="${v}"]`}:not([disabled])`); if (e) e.focus({ preventScroll: true });   // 키보드로 이어서 누르게
 }
-// ---- 입력 탭(3-4): 회사·제품·규격은 정식명(확정·자동 입력 가능)에서만 고름. 저장은 5단계 전까지 꺼짐, 서버 쓰기 없음 ----
-const PKIND = { comp: ['업체', '회사'], prod: ['제품', '제품'], spec: ['규격', '규격'] }, UNITS = ['톤', '포', '말', '세트', 'kg'];
-const canPick = n => n.status === '확정' && !!n.auto_input;
-const picked = f => { const n = IN[f] && NM.names.find(x => x.id === IN[f]); return n && n.kind === PKIND[f][0] && canPick(n) ? n : null; };   // 정식명을 다시 읽어 사라졌으면 빈 칸
 const qtyOf = t => { t = String(t || '').trim(); if (!/^(\d+|\d{1,3}(,\d{3})+)(\.\d+)?$/.test(t)) return null; const n = Number(t.replace(/,/g, '')); return n > 0 && isFinite(n) ? n : null; };
-function inputCheck() {
-  const facs = Object.keys(Ship.CFG.FACTORY || {}), miss = [];
-  if (!IN.date) miss.push('날짜'); if (!picked('comp')) miss.push('회사'); if (!facs.includes(IN.fac)) miss.push('공장'); if (!picked('prod')) miss.push('제품'); if (!picked('spec')) miss.push('규격');
-  if (!IN.qty.trim()) miss.push('수량'); if (!UNITS.includes(IN.unit)) miss.push('단위');
-  return { miss, badQty: !!IN.qty.trim() && qtyOf(IN.qty) == null };
+// ---- 자동 입력 묶음(설계 87): [장부] 화면 맨 위 한 줄로 접힘. 확인할 것이 있으면 저절로 펼쳐짐 ----
+const FOLD = {};   // 열쇠별 {open, bad 그때의 확인할 것 수}. 접은 뒤 확인할 것이 늘면 다시 펼침
+const FOLD_N = { fr: () => foldCount(FR().rows, x => !['들어감', '사본만', '이미 있음'].includes(x.status), frStuck()), pl: () => foldCount(PL().rows, x => !PL_END.includes(x.status), plStuck()), jn: () => foldCount(JN().rows, x => ['확인 필요', '실패', '교체중', '대기'].includes(x.status), jnStuck()) };
+const foldCount = (rows, live, bad) => { const n = rows.filter(live).length; return { bad: bad.length, wait: Math.max(0, n - bad.length), done: rows.length - n }; };
+const foldOn = (k, bad) => FOLD[k] ? FOLD[k].open || bad > FOLD[k].bad : bad > 0;
+const foldText = n => `${n.bad ? `<span class="chip am">확인할 것 ${n.bad}건</span>` : ''}<span class="lb">${[n.wait ? `기다리는 것 ${n.wait}건` : '', n.done ? `끝난 것 ${n.done}건` : ''].filter(Boolean).join(' · ') || (n.bad ? '' : '아직 없어요')}</span>`;
+const foldBox = (k, id, name, body) => { const n = FOLD_N[k](); return `<details class="cd fold" id="${id}" data-fold="${k}" ${foldOn(k, n.bad) ? 'open' : ''}><summary><b>${name}</b><span class="fdn">${foldText(n)}</span></summary>${body}</details>`; };
+function foldDraw(k) {   // 새로 읽은 뒤 줄 글과, 새로 생긴 확인할 것 때문에 펼칠지만
+  const e = document.querySelector(`details[data-fold=${k}]`); if (!e) return; const n = FOLD_N[k](), t = e.querySelector('.fdn'), h = foldText(n), on = foldOn(k, n.bad); if (t._h !== h) { t._h = h; t.innerHTML = h; } if (on && !e.open) e.open = true;
 }
-function inputLine() {
-  const r = inputCheck();
-  if (r.miss.length || r.badQty) return `<div class="lb">${[r.miss.length ? '빈 칸: ' + r.miss.join(', ') : '', r.badQty ? '수량은 0보다 큰 숫자로 적어 주세요' : ''].filter(Boolean).join(' · ')}</div>`;
-  return `<div class="good" id="in_sum" style="display:block">${Ship.md(IN.date)} ${esc(IN.kind)} · ${esc(picked('comp').name)} · ${esc(facName(IN.fac))}<br><b>${esc(picked('prod').name)}</b> · ${esc(picked('spec').name)} · <b class="mono">${qtyOf(IN.qty).toLocaleString('ko-KR', { maximumFractionDigits: 6 })}</b>${esc(IN.unit)}</div><div class="lb">이렇게 장부 한 줄이 돼요. 저장은 다음 단계에서 붙어요.</div>`;
-}
-// 입력 탭의 단추(설계 45): 하는 일마다 하나, 고른 것만 그림. 새 카드는 여기 한 줄만 더하면 됨. [열쇠, 이름, 보일지, 그리기, 확인할 것 수]
-const IN_TABS = [
-  ['make', '생산', () => D.daysBad || dayMode() !== '끔', () => dayCard(), () => dayStuck().length + dayShort().length + fixDays().length],
-  ['in', '입고', () => D.jnBad || jnOn(), () => inCard(), () => 0],
-  ['fr', '운반비', () => D.frBad || frOn(), () => frCard(), () => frStuck().length],
-  ['pl', () => facName(PL_FAC), () => D.plBad || plOn(), () => plCard(), () => plStuck().length],
-  ['jn', '일지', () => D.jnBad || jnOn(), () => jnCard(), () => jnStuck().length],
-  ['free', '직접 입력', () => !IN_TABS.some(x => x[0] !== 'free' && x[2]()), () => freeCard(), () => 0]];   // 아직 저장이 안 되는 화면: 적을 것이 하나도 없을 때만(설계 61)
-let INT = '';   // 누른 단추(이 화면에서만 기억). 안 눌렀으면 첫 단추
-const inNow = on => on.find(x => x[0] === INT) || on[0];
-function renderInput() {
-  const on = IN_TABS.filter(x => x[2]()), me = inNow(on);
-  return (on.length < 2 ? '' : `<div class="chips intabs" id="intabs" role="group" aria-label="적을 것 고르기">${inBar()}</div>`) + me[3]();
-}
-const inBar = () => IN_TABS.filter(x => x[2]()).map(([k, n, , , c], i, on) => { const m = c(), cur = inNow(on)[0]; return `<button class="fc ${k === cur ? 'on' : ''}" data-a="ingo" data-v="${k}" aria-pressed="${k === cur}">${typeof n === 'function' ? esc(n()) : n}${m ? ` <span class="nb nbw" aria-label="확인할 것 ${m}">${m}</span>` : ''}</button>`; }).join('');
+document.addEventListener('toggle', e => { const k = e.target.dataset && e.target.dataset.fold; if (!k || !e.target.isConnected) return; const { bad } = FOLD_N[k](); if (e.target.open !== foldOn(k, bad)) FOLD[k] = { open: e.target.open, bad }; }, true);
 function drawBar() {   // 새로 읽은 뒤 단추의 확인할 것 수만 바꿈. 누른 자리(키보드)는 그대로
-  const e = $('intabs'), h = inBar(); if (!e || e._h === h) return;
+  const e = $('intabs'), h = bxBar(); if (!e || e._h === h) return;
   const f = e.contains(document.activeElement) ? document.activeElement.dataset.v : null; e._h = h; e.innerHTML = h; if (f) { const b = e.querySelector(`[data-v=${f}]`); if (b) b.focus({ preventScroll: true }); }
-}
-function freeCard() {
-  if ((DEMO || uid) && NM.st === 'none') setTimeout(async () => { if (NM.st !== 'none') return; await loadNames(); if (TAB === 'input' && !sheetOpen()) render(); }, 0);
-  const facs = Object.keys(Ship.CFG.FACTORY || {});
-  const S2 = (id, label, list, v, ask) => `<label for="${id}">${label}</label><select id="${id}">${ask ? `<option value="">고르기</option>` : ''}${list.map(([k, t]) => `<option value="${esc(k)}" ${k === v ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>`;
-  const P = f => { const n = picked(f), l = PKIND[f][1]; return `<span>${l}</span><button class="pk ${n ? '' : 'no'}" id="in_${f}" data-a="ipick" data-f="${f}" aria-label="${l} ${n ? esc(n.name) + ' 바꾸기' : '고르기'}" ${NM.st === 'ok' ? '' : 'disabled'}>${n ? esc(n.name) : NM.st === 'ok' ? '고르기' : NM.st === 'err' ? '불러오기 실패' : '불러오는 중…'}</button>`; };
-  return `<div class="cd"><div class="top"><b>기존 장부 기준 입력</b><span class="chip soon">저장 준비 중</span></div>
-  <div class="lb">직접 입력한 건은 서버에 저장했다가, 노트북이 켜지면 임시 사본 확인 후 기존 장부에 줄로 추가할 예정이에요. 저장 기능은 다음 단계에서 붙어요.</div>
-  ${NM.st === 'err' ? `<div class="warn" role="alert">정식명을 불러오지 못했어요: ${esc(NM.err)}</div><button class="bt" data-a="iretry">다시 불러오기</button>` : ''}
-  <div class="fm"><label for="in_date">날짜</label><input id="in_date" type="date" value="${esc(IN.date)}">
-  ${S2('in_kind', '구분', [['출고', '출고']], IN.kind)}${P('comp')}${S2('in_fac', '공장', facs.map(f => [f, facName(f)]), IN.fac, true)}${P('prod')}${P('spec')}
-  <label for="in_qty">수량</label><input id="in_qty" inputmode="decimal" autocomplete="off" class="mono" value="${esc(IN.qty)}">${S2('in_unit', '단위', UNITS.map(u => [u, u]), IN.unit, true)}</div>
-  <div id="in_line" role="status">${inputLine()}</div>
-  <div class="btns"><button class="bt bp" id="in_save" disabled>저장 · 준비 중</button><button class="bt" data-a="iclear">비우기</button></div>
-  <button class="bt" data-a="tab" data-v="pending">대기에서 빈 칸 채우기</button></div>`;
-}
-function setInput(e) {   // 적는 대로 기억하고 아래 줄만 바꿈(칸은 다시 안 그림)
-  const k = { in_date: 'date', in_kind: 'kind', in_fac: 'fac', in_qty: 'qty', in_unit: 'unit' }[e.target && e.target.id]; if (!k) return;
-  IN[k] = e.target.value; const l = $('in_line'); if (l) l.innerHTML = inputLine();
-}
-function pickList() {
-  if (NM.st !== 'ok') return '<div class="lb">정식명을 불러오지 못했어요. 닫고 [다시 불러오기]를 눌러 주세요.</div>';
-  const q = nkey(PK.q), al = {}; NM.aliases.forEach(a => { (al[a.name_id] = al[a.name_id] || []).push(a.alias); });
-  const hits = NM.names.filter(n => n.kind === PKIND[PK.f][0] && canPick(n)).map(n => ({ n, own: !q || nkey(n.name).includes(q), via: q ? (al[n.id] || []).find(a => a !== n.name && nkey(a).includes(q)) : null }))
-    .filter(x => x.own || x.via).sort((a, b) => b.own - a.own || a.n.name.localeCompare(b.n.name, 'ko'));
-  return `<div class="lb"><span class="mono" id="pcount">${hits.length}</span>개</div>` + (hits.slice(0, 50).map(({ n, own, via }) => `<button class="pkrow" data-a="isel" data-n="${esc(n.id)}" aria-pressed="${IN[PK.f] === n.id}"><b>${esc(n.name)}</b>${IN[PK.f] === n.id ? ' <span class="chip ok">지금 값</span>' : ''}${!own ? `<span class="lb" style="display:block">별칭: ${esc(via)}</span>` : ''}</button>`).join('') || '<div class="lb">찾는 이름이 없어요. 글자를 줄여 찾아 주세요.</div>')
-    + (hits.length > 50 ? `<div class="lb" id="pmore">${hits.length - 50}개 더 있어요 · 더 좁혀 찾아 주세요</div>` : '');
-}
-function openPick(f) {
-  PK = { f, q: '' }; cur = { pick: true };
-  $('sh').innerHTML = `<h2 id="shT" style="margin:0;font-size:19px">${PKIND[f][1]} 고르기</h2>
-  <div style="display:flex;flex-direction:column;gap:6px"><label for="pq" class="lb">찾기 (정식명이나 별칭 일부)</label><input id="pq" autocomplete="off"></div><div id="plist">${pickList()}</div>
-  <div class="lb">없는 이름은 PC의 정식명 목록에 먼저 넣어야 해요.${f === 'prod' ? ' 부자재는 자동 입력에서 빠져 안 나와요.' : ''}</div><div class="btns"><button class="bt" data-a="close">닫기</button></div>`;
-  $('sheet').classList.add('on'); $('sh').scrollTop = 0;
 }
 const HF_TABS = [['all', '전체'], ['slip', '출고증'], ['put', '엑셀 장부'], ['bad', '확인 필요'], ['rm', '삭제한 건']];
 function histRows() {   // 컴퓨터용 기록: 건마다 한 줄(출고증과 엑셀 장부를 함께)
@@ -1521,11 +1477,19 @@ function exampleTree() {
   return `<div class="cd"><div class="top"><b>장부 반영 위치</b><span class="chip ex">예시</span><button class="bt sm" style="margin-left:auto" data-a="tree" aria-expanded="${TREE}">${TREE ? '접기' : '열기'}</button></div>
   <div class="tree">기존 장부.xlsx<br>└ 출고 시트 · 줄 추가 예정<br>└ 생산 시트 · 줄 추가 예정${TREE ? `<br><span class="mono lb">A:날짜 | B:구분 | C:업체 | D:공장 | E:품목 | F:규격 | G:수량</span><br><span class="lb">실제 시트·열·행은 장부 지도를 만든 뒤 확정합니다. 새 파일은 만들지 않습니다.</span>` : ''}</div></div>`;
 }
+let KO = null, KO_LATE = false;   // 한글을 조합하는 칸. 저절로 새로 읽은 것은 글자가 다 만들어진 뒤에 그림(조합이 안 끊기게)
+const koEnd = () => { KO = null; if (KO_LATE) { KO_LATE = false; setTimeout(render, 0); } };
+document.addEventListener('compositionstart', e => { KO = e.target; });
+for (const ev of ['compositionend', 'focusout']) document.addEventListener(ev, koEnd);
+document.addEventListener('input', e => { if (KO && e.isComposing === false) koEnd(); });   // 끝났다는 신호를 안 주는 자판
+for (const ev of ['click', 'keydown']) document.addEventListener(ev, e => { if (ev === 'click' || e.key === 'Enter') KO = null; }, true);   // 누르거나 엔터를 치면 미루지 않음: 폰 자판은 낱말이 끝날 때까지 조합 중이라고 함
 function render() {
   if (BOARD) { BOARD.draw(); return; }
+  if (KO && KO === document.activeElement && KO.closest('#app')) { KO_LATE = true; return; }
   const P = todoOf(D.jobs), was = JV, y = window.scrollY || 0, scr = LAY ? Object.fromEntries([...document.querySelectorAll('#app .scr')].map(e => [e.dataset.scr, e.scrollTop])) : {};
   const now = !!(WIDE && WIDE.matches); if (now !== LAY) { LAY = now; if (PV) PV.mo = null; if (LAY && !D.cars && SERVER !== 'err' && D.jobs.length) loadCars().then(render); }
-  const nh = TABS.map(([k, l]) => `<button data-a="tab" data-v="${k}" class="${TAB === k ? 'on' : ''}" ${TAB === k ? 'aria-current="page"' : ''}>${icon(k)}${l}${k === 'pending' ? `<span class="nb mono" id="pbadge">${P.length + waitN()}</span>` : ''}</button>`).join('') + (LAY ? `${miniCal()}<div class="st">${pill()}</div>` : ''); if ($('tabs')._h !== nh) { $('tabs')._h = nh; $('tabs').innerHTML = nh; }   // 바뀐 때만 다시 그림: 달력을 키보드로 넘기다 초점이 안 사라지게
+  if (TAB === 'book') bxFix(); const cal = LAY ? miniCal() : '';
+  const nh = TABS.map(([k, l]) => `<button data-a="tab" data-v="${k}" class="${TAB === k ? 'on' : ''}" ${TAB === k ? 'aria-current="page"' : ''}>${icon(k)}${l}${k === 'pending' ? `<span class="nb mono" id="pbadge">${P.length + waitN()}</span>` : ''}</button>`).join('') + (LAY ? `${cal}<div class="st">${pill()}</div>` : ''); $('tabs')._cal = cal; if ($('tabs')._h !== nh) { $('tabs')._h = nh; $('tabs').innerHTML = nh; }   // 바뀐 때만 다시 그림: 달력을 키보드로 넘기다 초점이 안 사라지게
   let h = msg ? `<div class="warn" role="status">${esc(msg)}</div>` : '';
   if (NEWVER) h += `<div class="good newbar" id="verbar"><span style="flex:1">새 버전 <b class="mono">${esc(NEWVER)}</b>이 있어요</span><button class="bt bp sm" data-a="reload">새로 고침</button></div>`;
   const nn = newJobs().length;
@@ -1535,12 +1499,11 @@ function render() {
   else if (DEFER) h += '<div class="lb" id="deferline">열린 창을 닫으면 업무비서 새 승인 건을 확인해요.</div>';
   if (TAB === 'pending') h += (DEMO ? demoBar() : '') + renderPending();
   else if (TAB === 'home') h += renderHome();
-  else if (TAB === 'input') h += renderInput();
   else if (TAB === 'book') h += renderBook();
   else if (TAB === 'history') h += renderHistory();
   else h += renderSettingsTab();
-  const f = ['input', 'book'].includes(TAB) && document.activeElement && /^in_/.test(document.activeElement.id) ? document.activeElement : null, fs = f && f.tagName === 'INPUT' && f.type !== 'date' ? f.selectionStart : null;   // 입력 중 다시 그려도 커서 그대로
-  const drop = DY.open; $('app').innerHTML = h; DY.open = false; todoFold(); drawHead(); bxDraw(); dvDraw(); skDraw();
+  const f = TAB === 'book' && document.activeElement && /^in_/.test(document.activeElement.id) ? document.activeElement : null, fs = f && f.tagName === 'INPUT' && f.type !== 'date' ? f.selectionStart : null;   // 입력 중 다시 그려도 커서 그대로
+  const drop = DY.open; $('app').innerHTML = h; DY.open = false; todoFold(); drawHead(); bxDraw(); dvDraw();
   document.querySelectorAll('#app .scr').forEach(e => { if (scr[e.dataset.scr]) e.scrollTop = scr[e.dataset.scr]; });
   JV = jobView(); if (JV !== was) { if (JV && PV) PV.y = y; try { window.scrollTo(0, JV || TAB !== 'pending' ? 0 : (PV && PV.y) || 0); } catch (e) {} }   // 건을 열면 맨 위로, 목록으로 돌아오면 누르기 전 자리로
   if (f) { const e = $(f.id); if (e) { e.focus({ preventScroll: true }); if (fs != null) e.setSelectionRange(fs, fs); if (drop && f.id === 'in_dprod') dyDrop(true); } }
@@ -1792,7 +1755,7 @@ async function loadWorks() {
 }
 async function wkChanged() {   // 작업이 시작되거나 끝났으면 건 상태도 새로. 창이 열려 있거나 입력 중이면 화면은 안 바꿈
   const was = JSON.stringify([D.puts, D.files, D.fix]); await loadPuts(); await loadFixes(); await loadFiles(D.jobs.map(j => j.id));
-  await Promise.all([loadDays(), loadJournals(), loadFreights(), loadPlants(), loadMarks()]); if (TAB === 'input' && !sheetOpen()) { drawDays(); drawJournals(); drawFreights(); drawPlants(); }
+  await Promise.all([loadDays(), loadJournals(), loadFreights(), loadPlants(), loadMarks()]); if (TAB === 'book' && !sheetOpen()) { drawDays(); drawJournals(); drawFreights(); drawPlants(); }
   if (JSON.stringify([D.puts, D.files, D.fix]) !== was && !sheetOpen() && !picking() && ['home', 'pending', 'history'].includes(TAB)) render();
 }
 if (!BOARD) setInterval(() => { if (document.visibilityState === 'hidden' || (!DEMO && !uid)) return; if (Date.now() >= WK.next) loadWorks(); else wkDraw(); }, 1000);
@@ -2123,7 +2086,7 @@ function drawDays(force) {
   const e = $('daylist'); if (e && (force || !DE)) { const f = e.contains(document.activeElement) ? { ...document.activeElement.dataset } : {}; e.innerHTML = dayList(); const b = f.a && [...e.querySelectorAll(`[data-a="${f.a}"]`)].find(x => x.dataset.d === f.d); if (b) b.focus({ preventScroll: true }); }   // 누르던 자리(키보드)는 그대로
   drawBar();
 }   // 줄을 고치는 중이면 안 건드림
-async function pollDays() { if (TAB !== 'input' || !(dayBusy() || dayShort().length || fixBusy()) || sheetOpen() || document.visibilityState === 'hidden') return; await loadDays(); await loadFixes(); if (!picking()) drawDays(); }   // 적는 칸은 안 건드림
+async function pollDays() { if (TAB !== 'book' || !$('daylist') || !(dayBusy() || dayShort().length || fixBusy()) || sheetOpen() || document.visibilityState === 'hidden') return; await loadDays(); await loadFixes(); if (!picking()) drawDays(); }   // 적는 칸은 안 건드림
 if (!BOARD) setInterval(pollDays, 30e3);
 function wkDay(id) {   // 생산일보 줄 하나의 진행. 모르면 ''
   const x = D.days.find(y => y.id === id), w = wkOf(WK_DAY, id); if (!x || dyMode(x) === '끔') return '';
@@ -2217,10 +2180,10 @@ function inCard() {
 }
 function jnCard() {
   if (D.jnBad) return '<div class="cd" id="jncard"><b>일일생산일지 · 일일업무일지</b><div class="lb">일지 상태를 못 읽었어요. 잠시 뒤 다시 열어 주세요.</div></div>';
-  return !jnOn() ? '' : `<div class="cd" id="jncard"><b>일일생산일지 · 일일업무일지</b><div class="chips"><button class="bt sm" data-a="jlgo">날짜별 일지 보기</button></div><div id="jnlist">${jnList()}</div></div>`;
+  return !jnOn() ? '' : foldBox('jn', 'jncard', '일지 자동 입력', `<div id="jnlist">${jnList()}</div>`);
 }
 const jnHome = () => { const n = jnStuck().length; return n ? `<div id="homejn">${tdl('data-a="ingo" data-v="jn"', `일지에서 확인할 것 ${n}건`)}</div>` : ''; };
-function drawJournals() { if ($('inlist')) $('inlist').innerHTML = inList(); if ($('jnlist')) $('jnlist').innerHTML = jnList(); drawBar(); }   // 적는 칸은 안 건드림
+function drawJournals() { if ($('inlist')) $('inlist').innerHTML = inList(); if ($('jnlist')) $('jnlist').innerHTML = jnList(); foldDraw('jn'); drawBar(); }   // 적는 칸은 안 건드림
 async function jnClick(a, b) {
   if (a === 'infac') { GI.fac = b.dataset.v; render(); return; }
   if (a === 'inpick') { const [item, unit, maker] = inKnown()[+b.dataset.v]; Object.assign(GI, { item, unit: GI_UNIT.includes(unit) ? unit : '', maker }); render(); const q = $('in_iqty'); if (q) q.focus(); return; }
@@ -2272,10 +2235,10 @@ function frList() {
 }
 function frCard() {
   if (D.frBad) return '<div class="cd" id="frcard"><b>운반비</b><div class="lb">운반비 상태를 못 읽었어요. 잠시 뒤 다시 열어 주세요.</div></div>';
-  return !frOn() ? '' : `<div class="cd" id="frcard"><b>운반비</b><div class="chips"><button class="bt sm" data-a="fvgo">날짜별 운반비 장부 보기</button></div><div id="frlist">${frList()}</div></div>`;
+  return !frOn() ? '' : foldBox('fr', 'frcard', '운반비 자동 입력 · 차량', `<div id="frlist">${frList()}</div>`);
 }
 const frHome = () => { const n = frStuck().length; return n ? `<div id="homefr">${tdl('data-a="ingo" data-v="fr"', `운반비에서 확인할 것 ${n}건`)}</div>` : ''; };
-function drawFreights() { if ($('frlist') && !GF.id) $('frlist').innerHTML = frList(); drawBar(); }   // 차량을 적는 중이면 안 건드림
+function drawFreights() { if (GF.id && !D.frBad && !FR().rows.some(y => y.id === GF.id)) GF = GF0(); if ($('frlist') && !GF.id) $('frlist').innerHTML = frList(); foldDraw('fr'); drawBar(); }   // 차량을 적는 중이면 안 건드림
 const frSave = async (x, car) => { await API.freightCar(x.id, car); if (FR_BAD.includes(x.status)) await API.freightAsk(x.id); };   // 물었던 건은 다시 걸어야 '적을 차례'가 됨
 async function frClick(a, b) {
   if (a === 'frmore') { FR_ALL = !FR_ALL; $('frlist').innerHTML = frList(); return; }
@@ -2283,7 +2246,7 @@ async function frClick(a, b) {
   const x = FR().rows.find(y => y.id === b.dataset.d); if (!x) { GF = GF0(); await refresh(); return; }
   if (a === 'frview') { await openPutView(null, { ...x, fr: true }); return; }
   if (a === 'frpick') { const c = frCar(x).find(y => y.no === b.dataset.n); if (!c) return; b.disabled = true; await act(() => frSave(x, { no: c.no, tons: c.tons || '', sub: (x.car || {}).sub || '' })); if (!msg) toast('이 차로 정했어요. 노트북이 운반비에 적어요.'); return; }
-  if (a === 'frcar') { const c = frCar(x)[0] || {}; GF = { id: x.id, no: c.no || '', tons: c.tons || '', sub: (x.car || {}).sub || '' }; $('frlist').innerHTML = frList(); const q = $('fr_no'); if (q) q.focus(); return; }
+  if (a === 'frcar') { const c = frCar(x)[0] || {}; GF = { id: x.id, no: c.no || '', tons: c.tons || '', sub: (x.car || {}).sub || '' }; $('frlist').innerHTML = frList(); foldDraw('fr'); const q = $('fr_no'); if (q) q.focus(); return; }
   if (a === 'frsave') {
     const c = frCheck(); if (!c.car) return; b.disabled = true; b.textContent = '저장 중…';
     await act(async () => { await frSave(x, c.car); GF = GF0(); }); if (!msg) toast('차량을 적었어요. 노트북이 운반비에 적어요.'); return;
@@ -2310,10 +2273,10 @@ function plList() {
 }
 function plCard() {
   if (D.plBad) return `<div class="cd" id="plcard"><b>${esc(plName())}</b><div class="lb">상태를 못 읽었어요. 잠시 뒤 다시 열어 주세요.</div></div>`;
-  return !plOn() ? '' : `<div class="cd" id="plcard"><b>${esc(plName())}</b><div id="pllist">${plList()}</div></div>`;
+  return !plOn() ? '' : foldBox('pl', 'plcard', `${esc(plName())} 자동 입력`, `<div id="pllist">${plList()}</div>`);
 }
 const plHome = () => { const n = plStuck().length; return n ? `<div id="homepl">${tdl('data-a="ingo" data-v="pl"', `${esc(plName())}에서 확인할 것 ${n}건`)}</div>` : ''; };
-function drawPlants() { if ($('pllist')) $('pllist').innerHTML = plList(); drawBar(); }
+function drawPlants() { if ($('pllist')) $('pllist').innerHTML = plList(); foldDraw('pl'); drawBar(); }
 async function plClick(a, b) {
   if (a === 'plmore') { PL_ALL = !PL_ALL; drawPlants(); return; }
   const x = PL().rows.find(y => y.id === b.dataset.d); if (!x) { await refresh(); return; }
@@ -2508,62 +2471,19 @@ async function copySheet(btn, b, s, list, say) {
     say(bad ? `${name}${png ? '을' : '를'} 복사하지 못했어요 · ${(bad && bad.message) || bad}` : k && !btn.dataset.again ? `${name} 준비가 끝났어요. 한 번 더 누르면 복사돼요.` : `브라우저가 복사를 막았어요. [크게 보기]의 [엑셀 파일 받기]로 받아 주세요.`); if (!bad) btn.dataset.again = '1';
   } finally { btn.disabled = false; btn.textContent = was; }
 }
-// ---- 재고 총괄표 늘 보기(설계 71): 입력 > 생산에서 고른 회사의 생산일보 재고 시트 ----
-const SK_SHEET = '재고총괄', SK_KEY = 'ledger_stock_off', SK_AGE = 300e3, SK = { list: null, at: 0, err: '', busy: false, off: (() => { try { return localStorage.getItem(SK_KEY) === '1'; } catch (e) { return false; } })(), pic: {}, msg: {} };
-const skTag = () => TAB === 'book' ? bxTag() : DY.book ? 'b2' : 'a2', skShut = () => SK.off && TAB !== 'book', skName = () => { if (TAB === 'book') return bxName(); const x = dayBooks().find(y => y[0] === DY.book); return x ? bookShort(x[1]) : DY.book ? bookShort(DY.book) : bookShort((putCfg().companies || [])[0] || ''); };
+// ---- 서버에 올라온 장부 목록. 날짜별 보기·제품별·운반비·일지·홈 재고가 함께 씀 ----
+const SK_SHEET = '재고총괄', SK_AGE = 300e3, SK = { list: null, at: 0, err: '', busy: false };
 const skFind = tag => { const l = (SK.list || []).filter(x => x.tag === tag), b = l.length === 1 ? l[0] : null; return { b, s: b && b.sheets.find(x => x.sheet.replace(/\s/g, '') === SK_SHEET) }; };
-const stockBox = () => `<section id="stk" class="stk" aria-label="재고 총괄표"></section>`;
-const skOn = () => ['input', 'book'].includes(TAB) && !!$('stk') && !skShut() && (DEMO || !!uid) && document.visibilityState !== 'hidden';
-function skDraw() {   // 화면을 다시 그릴 때마다. 그림은 들고 있던 것을 다시 붙임
-  const box = $('stk'); if (!box) return; const tag = skTag(), { b, s } = skFind(tag), p = SK.pic[tag], say = SK.msg[tag] || '', f = box.contains(document.activeElement) ? document.activeElement.dataset : null;
-  let st = ''; if (!skShut()) {
-    const again = '<button class="bt sm" data-a="skre">다시</button>';
-    if (SK.err && !SK.list) st = `<div class="warn" role="alert">재고표를 못 불러왔어요 · ${esc(SK.err)}</div>${again}`;
-    else if (!SK.list) st = '<div class="lb">재고표를 불러오는 중…</div>';
-    else if (!b) st = '<div class="lb">노트북이 이 회사 생산일보를 아직 안 올렸어요.</div>';
-    else if (!s) st = `<div class="warn">생산일보에서 '${SK_SHEET}' 시트를 못 찾았어요.</div>`;
-    else if (!s.key) st = `<div class="${s.why ? 'warn' : 'lb'}">${s.why ? `그림이 없어요: ${esc(s.why)}` : '노트북이 재고표 그림을 뽑는 중이에요. 몇 분 뒤 저절로 보여요.'}</div>`;
-    else {
-      if (!s.fresh) st = `<div class="warn">${s.why ? `새 그림을 못 뽑았어요: ${esc(s.why)}` : '장부가 바뀌어서 새 그림을 뽑는 중이에요.'} 아래는 앞서 뽑은 그림이에요${s.at ? `(${tm(s.at)})` : ''}.</div>`;
-      if (p && p.err) st += `<div class="warn" role="alert">그림을 못 불러왔어요 · ${esc(p.err)}</div>${again}`; else if (!p || !p.key) st += '<div class="lb">그림을 불러오는 중…</div>';
-    }
-    if (SK.err && SK.list) st = `<div class="lb">새로 저장했는지 확인하지 못했어요. 조금 뒤 다시 봐요.</div>` + st;
-  }
-  box.innerHTML = `<div class="skh"><b>${esc(skName())} 재고 총괄표</b><span class="lb">${!skShut() && b && b.file_at ? `${tm(b.file_at)}에 저장한 장부` : ''}</span><span class="skb">${skShut() ? '' : `${cpBtns('skcp', b, s)}<button class="bt" data-a="skbig" ${b ? '' : 'disabled'}>크게 보기</button>`}${TAB === 'book' ? '' : `<button class="bt" data-a="skoff" aria-expanded="${!skShut()}">${skShut() ? '펼치기 ▾' : '접기 ▴'}</button>`}</span></div>${skShut() ? '' : `<div class="lb" id="skmsg" role="status" ${say ? '' : 'hidden'}>${esc(say)}</div><div id="skst">${st}</div>`}`;
-  if (skShut()) return;
-  if (p && p.el && s && s.key) { box.append(p.el); p.el.scrollLeft = p.x; p.el.scrollTop = p.y; }
-  if (f && f.a) { const e = [...box.querySelectorAll(`[data-a="${f.a}"]`)].find(x => x.dataset.v === f.v); if (e) e.focus({ preventScroll: true }); }
-  if (skOn()) skLoad();
-}
-const skWide = () => { const w = ($('stk') || {}).clientWidth || 360; return isPhone() || !LAY ? Math.max(w, 1100) : w; };
 const skStale = age => !SK.busy && Date.now() - SK.at > age;
 function skList() { return SK.p = skListGo(); }   // 장부 목록. 재고표·[장부] 탭·홈 재고가 함께 씀
 async function skListGo() {
   SK.busy = true; SK.at = Date.now();
-  try { SK.list = await API.shotList() || []; SK.err = ''; Object.values(SK.pic).forEach(p => { p.err = ''; }); } catch (e) { SK.err = /PGRST202|could not find/i.test(`${e && e.code} ${e && e.message}`) ? '서버에 엑셀 보기가 아직 안 들어갔어요' : (e && e.message) || String(e); } SK.busy = false;
+  try { SK.list = await API.shotList() || []; SK.err = ''; } catch (e) { SK.err = /PGRST202|could not find/i.test(`${e && e.code} ${e && e.message}`) ? '서버에 엑셀 보기가 아직 안 들어갔어요' : (e && e.message) || String(e); } SK.busy = false;
 }
-async function skLoad(age = SK_AGE) {   // 목록은 오래됐을 때만, 그림은 지문이 바뀌었을 때만
-  if (skStale(age)) { await skList(); if ($('stk')) skDraw(); return; }
-  const tag = skTag(), { b, s } = skFind(tag); if (!s || !s.key) return; const w = skWide(), p = SK.pic[tag] = SK.pic[tag] || { key: '', el: null, x: 0, y: 0, w: 0, err: '', busy: '' };
-  const want = s.key + '|' + Math.round(w / 100); if (p.busy === want || p.err || (p.key === s.key && Math.abs(p.w - w) < 100)) return; p.busy = want;
-  try {
-    const doc = await shotPdf(b.rel, s.key); let c; try { c = await pdfShot(doc, w * Math.min(Math.max(window.devicePixelRatio || 1, 1.5), 2), 12e6); } finally { doc.destroy(); }
-    if (p.busy !== want) return; c.className = 'skc'; if (!p.el) { p.el = document.createElement('div'); p.el.className = 'skpic'; p.el.tabIndex = 0; p.el.setAttribute('role', 'img'); p.el.addEventListener('scroll', () => { if (p.el.isConnected) { p.x = p.el.scrollLeft; p.y = p.el.scrollTop; } }, { passive: true }); }
-    p.el.setAttribute('aria-label', `${skName()} 재고 총괄표 그림`); p.el.innerHTML = ''; p.el.append(c); p.key = s.key; p.w = w; p.err = '';
-  } catch (e) { if (p.busy === want) p.err = (e && e.message) || String(e); } finally { if (p.busy === want) p.busy = ''; }
-  if ($('stk') && skTag() === tag) skDraw();
-}
-async function skClick(a, b) {
-  const tag = skTag(), x = skFind(tag);
-  if (a === 'skoff') { SK.off = !SK.off; try { if (SK.off) localStorage.setItem(SK_KEY, '1'); else localStorage.removeItem(SK_KEY); } catch (e) {} skDraw(); return; }
-  if (a === 'skre') { SK.at = 0; SK.err = ''; const p = SK.pic[tag]; if (p) p.err = ''; skDraw(); return; }
-  if (a === 'skbig') { await openXl({ rel: x.b.rel, sheet: x.s && x.s.sheet }); return; }
-  if (a === 'skcp' && x.s) await copySheet(b, x.b, x.s, SK.list, t => { SK.msg[tag] = t; const e = $('skmsg'); if (e && skTag() === tag) { e.textContent = t; e.hidden = !t; } });
-}
-// ---- 날짜별 출고·생산(설계 79): [장부] 출고내역 · [입력] 생산. 장부 파일을 읽기만 함 ----
+// ---- 날짜별 출고·생산(설계 79): [장부] 출고내역·생산. 장부 파일을 읽기만 함 ----
 const DV = { day: { out: null, make: null }, end: { out: null, make: null }, by: 'ship', m: {}, pic: {}, msg: {} };
-const dvKind = () => TAB === 'book' ? 'out' : 'make', dvTag = (k, co) => co + (k === 'out' ? '0' : '2');
-const dvOn = () => ['input', 'book'].includes(TAB) && !!$('dvbox') && (DEMO || !!uid) && document.visibilityState !== 'hidden';
+const dvKind = () => BX.tab === 'out' ? 'out' : 'make', dvTag = (k, co) => co + (k === 'out' ? '0' : '2');
+const dvOn = () => TAB === 'book' && !!$('dvbox') && (DEMO || !!uid) && document.visibilityState !== 'hidden';
 const dvBox = () => '<section id="dvbox" class="dv" aria-label="날짜별 보기"></section>';
 function dvState(k, co) {   // {b 서버의 장부, rows 읽은 줄, bad 까닭, wait 읽는 중}
   const tag = dvTag(k, co), { b } = skFind(tag);
@@ -2654,11 +2574,11 @@ function dvDraw() {   // 화면을 다시 그릴 때와 장부를 새로 읽었�
   box.innerHTML = `${errs}${dvStrip(k, day)}<div class="dvg">${cos.map(([co, n]) => dvCard(k, co, n, day)).join('')}</div><div class="dvg">${cos.map(([co, n]) => dvPrev(k, co, n, day)).join('')}</div>`;
   if (k === 'out' && $('bxfiles')) $('bxfiles').innerHTML = bxListHtml();
   if (f) { const e = f.id ? $(f.id) : [...box.querySelectorAll(`[data-a="${f.a}"]`)].find(x => x.dataset.v === f.v); if (e) e.focus({ preventScroll: true }); }
-  dvPics(); if (dvOn() && !ready) dvLoad(); else if (dvOn() && cos.some(([co]) => dvState(k, co).wait)) dvLoad();
+  drawCal(); dvPics(); if (dvOn() && !ready) dvLoad(); else if (dvOn() && cos.some(([co]) => dvState(k, co).wait)) dvLoad();
 }
 async function dvPics() {   // 미리보기 그림: 지문이 같으면 들고 있던 것을 다시 붙임
   for (const e of document.querySelectorAll('#dvbox .dvpic, #frv .dvpic')) {
-    const id = e.dataset.pic; if (!id || e.querySelector('canvas')) continue;
+    const id = e.dataset.pic; if (!id || !e.isConnected || e.querySelector('canvas')) continue;   // 기다리는 사이 새로 그려져 떨어진 옛 칸이 그림을 가져가면 화면이 비어 보임
     const have = DV.pic[id]; if (have && have.c) { e.querySelector('.lb').remove(); e.prepend(have.c); continue; }
     if (have || !(DEMO || uid)) continue; const p = DV.pic[id] = {}, i = id.indexOf('|');
     try { const doc = await shotPdf(id.slice(0, i), id.slice(i + 1)); try { p.c = await pdfShot(doc, 1400, 4e6); } finally { doc.destroy(); } dvPics(); }
@@ -2723,7 +2643,7 @@ function fvPend(who, day, books) {   // 앱의 운반비 대기 건 중 원본�
   const rows = books.flatMap(x => x.f ? x.f.sheets.all.rows : []), second = fvName('c2', books), isB = x => String(x.company || '').startsWith(second);
   const l = FR().rows.filter(x => x.load_date === day && !['들어감', '이미 있음'].includes(x.status) && (who === 'all' || isB(x) === (who === 'c2'))
     && !rows.some(q => q.no && q.no === (x.no || x.site_name) && Math.abs(Date.parse(q.ship) - Date.parse(day)) <= 10 * 864e5));
-  return l.length ? `<div class="dvw"><b>장부 반영 전 ${l.length}건</b>${l.map(x => `<div class="dvp"><b>${esc(x.no || x.site_name || '번호 없음')}</b><span>${esc(x.company || '회사 미정')}</span><span class="chip">${esc(frSt(x) === '사본만' ? '시험(사본만)' : frSt(x))}</span></div>`).join('')}</div>` : '';
+  return l.length ? `<div class="dvw dvw1"><b>장부 반영 전 ${l.length}건</b><span class="lb">앱에는 있고 원본 장부에는 아직 없어요. 위 건수에 안 더했어요.</span><button class="bt sm" data-a="bxfold" data-v="fr">위에서 보기</button></div>` : '';
 }
 function fvCard(k, books, day, who, rows, title) {   // 표 한 칸
   const meta = FV.all ? `${title} 전체 ${rows.length}건` : `${Ship.md(day)} ${FV.by === 'ship' ? '상차' : '도착'} ${rows.length}건`;
@@ -2779,11 +2699,10 @@ function fvDraw() {   // 화면을 다시 그릴 때와 장부를 새로 읽었�
   box.innerHTML = `${errs}${tabs}${fvStrip(books, day)}${by}${ready ? fvCheck(books) + fvSum(books, day) : ''}${cards}${prev}<div class="lb">서버에 올라온 두 달(${books.map(x => x.month).join(', ')})만 볼 수 있어요.</div>`;
   if ($('bxfiles')) $('bxfiles').innerHTML = bxListHtml();
   if (f) { const e = f.id ? $(f.id) : [...box.querySelectorAll(`[data-a="${f.a}"]`)].find(x => x.dataset.v === f.v); if (e) e.focus({ preventScroll: true }); }
-  dvPics(); if (fvOn() && !ready) fvLoad();
+  drawCal(); dvPics(); if (fvOn() && !ready) fvLoad();
 }
 async function fvClick(a, b) {
   const v = b.dataset.v;
-  if (a === 'fvgo') { BX.tab = 'fr'; BX.open = false; go('book'); return; }
   if (a === 'fvtab') { FV.tab = v; FV.msg = ''; fvDraw(); }
   else if (a === 'fvday') { FV.day = v; FV.all = ''; FV.msg = ''; fvDraw(); }
   else if (a === 'fvall') { FV.all = v; FV.msg = ''; fvDraw(); }
@@ -2850,7 +2769,7 @@ function jlDraw() {   // 화면을 다시 그릴 때와 목록·그림이 새로
   box.innerHTML = `${err}${jlStrip(day, seg)}${SK.list ? `${jlLate(last, day)}<div class="dvg">${jlShown().map(([tag, n]) => jlCard(tag, n, day)).join('')}</div>` : SK.err ? '' : '<div class="cd dvc"><div class="lb" role="status">일지를 불러오는 중…</div></div>'}`;
   jlPut(); box.querySelectorAll('.jlpic').forEach(e => { if (at[e.dataset.pic]) e.scrollLeft = at[e.dataset.pic]; });
   if (f) { const e = f.id ? $(f.id) : f.pic ? [...box.querySelectorAll('.jlpic')].find(x => x.dataset.pic === f.pic) : [...box.querySelectorAll(`[data-a="${f.a}"]`)].find(x => x.dataset.v === f.v && !x.disabled); if (e) e.focus({ preventScroll: true }); }
-  if (jlOn()) { jlPics(); jlViews(); }
+  drawCal(); if (jlOn()) { jlPics(); jlViews(); }
 }
 function jlPut() {   // 들고 있는 그림을 자기 자리에 붙임
   document.querySelectorAll('#jlv .jlpic').forEach(e => { const p = JL.pic.get(e.dataset.pic); if (p && p.c && p.c.parentNode !== e) { e.innerHTML = ''; e.append(p.c); } });
@@ -2873,8 +2792,7 @@ async function jlViews() {   // 시험 사본 표
 }
 async function jlClick(a, b) {
   const v = b.dataset.v;
-  if (a === 'jlgo') { BX.tab = 'jn'; BX.open = false; go('book'); }
-  else if (a === 'jlday') { JL.msg = {}; const end = jlEnd(JL.day || jlLast(kstToday()) || kstToday()); JL.end = v > end || v <= addDay(end, -jlN()) ? v : end; JL.day = v; jlDraw(); }
+  if (a === 'jlday') { JL.msg = {}; const end = jlEnd(JL.day || jlLast(kstToday()) || kstToday()); JL.end = v > end || v <= addDay(end, -jlN()) ? v : end; JL.day = v; jlDraw(); }
   else if (a === 'jlmove') { const e = addDay(jlEnd(JL.day || jlLast(kstToday()) || kstToday()), +v), t = kstToday(); JL.end = e > t ? t : e; jlDraw(); }
   else if (a === 'jlone') { JL.one = v; jlDraw(); }
   else if (a === 'jlz') { const tag = v.slice(0, 2), z = JL.zoom[tag] = Math.max(0, Math.min(JL_ZOOM.length - 1, jlZoom(tag) + (v[2] === '+' ? 1 : -1))), c = b.closest('.jlc'), p = c.querySelector('.jlpic'); if (p) p.style.setProperty('--z', JL_ZOOM[z]); c.querySelectorAll('[data-a=jlz]').forEach((x, i) => { x.disabled = i ? z === JL_ZOOM.length - 1 : !z; }); }
@@ -2892,11 +2810,13 @@ document.addEventListener('change', async e => {
   else if (t.dataset && t.dataset.jlx && t.value !== '') { const x = jlSheets(t.dataset.jlx).filter(y => !y.days.length)[+t.value]; t.value = ''; if (x) await openXl({ rel: x.b.rel, sheet: x.s.sheet }); }
 });
 // ---- [장부] 탭 1단계(설계 72): 서버에 올라온 생산일보 엑셀을 그대로 읽어 제품·줄로 보임. 보기만, 쓰기 없음 ----
-const BX_TABS = [['stock', '재고'], ['day', '생산일보'], ['out', '출고내역'], ['fr', '운반비'], ['jn', '일지']], BX_BOOKS = { out: ['a0', 'a1', 'b0', 'b1', 'p'], fr: ['f0', 'f1'] }, BX_N = 22;
-const BX = { tab: 'day', co: 'a', open: false, sel: { a: '', b: '' }, fac: {}, all: false, more: false, q: '', y: 0, bk: {} };   // open 폰에서 제품 하나를 보는 중 · sel 'd:이름'(분말)·'w:이름'(액상)·'o:시트'(총괄표에 없음) · bk 회사별 읽은 장부
+const BX_TABS = [   // [열쇠, 이름, 보일지, 확인할 것 수]. 위 = 적는 칸·자동 입력, 아래 = 장부(설계 87)
+  ['make', '생산', () => true, () => dayStuck().length + dayShort().length + fixDays().length], ['in', '입고', () => D.jnBad || jnOn(), () => 0], ['out', '출고내역', () => true, () => plStuck().length], ['fr', '운반비', () => true, () => frStuck().length], ['jn', '일지', () => true, () => jnStuck().length]];
+const BX_BOOKS = { out: ['a0', 'a1', 'b0', 'b1', 'p'], fr: ['f0', 'f1'] }, BX_N = 22;
+const BX = { tab: 'make', mk: 'date', co: 'a', open: false, sel: { a: '', b: '' }, fac: {}, all: false, more: false, q: '', y: 0, bk: {} };   // open 폰에서 제품 하나를 보는 중 · sel 'd:이름'(분말)·'w:이름'(액상)·'o:시트'(총괄표에 없음) · bk 회사별 읽은 장부
 const bxCos = () => [['a', bookShort((putCfg().companies || [])[0] || '첫 회사')], ...(book2() ? [['b', bookShort(book2().name)]] : [])];
 const bxTag = () => BX.co === 'b' ? 'b2' : 'a2', bxName = () => (bxCos().find(x => x[0] === BX.co) || bxCos()[0])[1];
-const bookView = () => !LAY && TAB === 'book' && BX.tab === 'day' && BX.open && !!BX.sel[BX.co];
+const bookView = () => !LAY && TAB === 'book' && BX.tab === 'make' && BX.mk === 'item' && BX.open && !!BX.sel[BX.co];
 const bxOn = () => TAB === 'book' && !!$('bkb') && (DEMO || !!uid) && document.visibilityState !== 'hidden';
 const bxKey = b => [b.rel, ...['a2', 'b2'].map(t => (skFind(t).b || {}).file_at || '')].join('|');   // 이어진 다른 회사 장부만 바뀌어도 다시 읽음
 const bxN = v => v == null || v === '' ? '' : Number(v).toLocaleString('ko-KR', { maximumFractionDigits: 3 });
@@ -2922,15 +2842,20 @@ function mkClick(a, b) {
   if (a === 'mkxl') { const x = mkOf().rows.find(y => y.key === b.dataset.v); if (x) return openXl({ rel: x.rel, sheet: x.sheet }); }
 }
 document.addEventListener('toggle', e => { if (e.target.id !== 'mkbox' || e.target.open === MK.open) return; MK.open = e.target.open; MK.n = 20; render(); const s = document.querySelector('#mkbox summary'); if (s) s.focus({ preventScroll: true }); if (MK.open) mkSeen(); }, true);
+const bxBar = () => BX_TABS.filter(x => x[2]()).map(([k, n, , c]) => { const m = c(); return `<button class="fc ${k === BX.tab ? 'on' : ''}" data-a="bxtab" data-v="${k}" aria-pressed="${k === BX.tab}">${n}${m ? ` <span class="nb nbw" aria-label="확인할 것 ${m}">${m}</span>` : ''}</button>`; }).join('');
+function bxFix() { if (!bxCos().some(x => x[0] === BX.co)) BX.co = 'a'; if (!BX_TABS.some(x => x[0] === BX.tab && x[2]())) BX.tab = 'make'; }   // 설정에서 꺼진 것을 보고 있었으면 생산으로
+function bookGo(k) {   // 홈·대기에서 [장부]의 그 자리로. 확인할 것이 든 묶음은 펼쳐 둠
+  const f = { fr: 'fr', pl: 'pl', jn: 'jn' }[k]; BX.tab = k === 'pl' ? 'out' : k; BX.mk = 'date'; if (f) FOLD[f] = { open: true, bad: 0 }; go('book');
+}
 function renderBook() {
-  if (!bxCos().some(x => x[0] === BX.co)) BX.co = 'a';
-  return `${bookView() ? '' : `${mkBox()}<div class="chips intabs" role="group" aria-label="장부 고르기">${BX_TABS.map(([k, n]) => `<button class="fc ${k === BX.tab ? 'on' : ''}" data-a="bxtab" data-v="${k}" aria-pressed="${k === BX.tab}">${n}</button>`).join('')}</div>`}<div id="bkb"></div>`;
+  if (bookView()) return '<div id="bkb"></div>'; const k = BX.tab, box = '<div id="bkb"></div>';
+  const how = `<div class="dys bxk" role="group" aria-label="생산 보는 법">${[['date', '날짜별'], ['item', '제품별']].map(([v, n]) => `<button data-a="bxmk" data-v="${v}" class="${v === BX.mk ? 'on' : ''}" aria-pressed="${v === BX.mk}">${n}</button>`).join('')}</div>`;
+  return `${mkBox()}<div class="chips intabs" id="intabs" role="group" aria-label="장부 고르기">${bxBar()}</div>${k === 'make' ? how + (BX.mk === 'item' ? box : dayCard()) : k === 'in' ? inCard() : (k === 'out' ? plCard() : k === 'fr' ? frCard() : jnCard()) + box}`;
 }
 const bxSeg = () => bxCos().length < 2 ? '' : `<div class="dys" role="group" aria-label="회사">${bxCos().map(([k, n]) => `<button data-a="bxco" data-v="${k}" class="${k === BX.co ? 'on' : ''}" aria-pressed="${k === BX.co}">${esc(n)}</button>`).join('')}</div>`;
 const bxRe = '<button class="bt sm" data-a="bxre">다시</button>';
 function bxDraw() {   // 화면을 다시 그릴 때와 장부를 새로 읽었을 때
   const box = $('bkb'); if (!box) return; const f = box.contains(document.activeElement) ? document.activeElement : null, fd = f && { ...f.dataset }, old = box.querySelector('.scr'), y = old ? old.scrollTop : null;
-  if (BX.tab === 'stock') { if (!$('stk') || !box.contains($('stk'))) { box.innerHTML = `<div class="cd bxs">${bxSeg()}${stockBox()}</div>`; } return; }
   if (BX.tab === 'out') { if (!$('dvbox') || !box.contains($('dvbox'))) box.innerHTML = dvBox() + '<div id="bxfiles"></div>'; $('bxfiles').innerHTML = bxListHtml(); dvDraw(); } else if (BX.tab === 'fr') { if (!$('frv') || !box.contains($('frv'))) box.innerHTML = fvBox() + '<div id="bxfiles"></div>'; $('bxfiles').innerHTML = bxListHtml(); fvDraw(); } else if (BX.tab === 'jn') { if (!$('jlv') || !box.contains($('jlv'))) box.innerHTML = jlBox(); jlDraw(); } else box.innerHTML = bxDayHtml();
   const now = box.querySelector('.scr'); if (now && y != null) now.scrollTop = y;
   if (fd && fd.a) { const e = [...box.querySelectorAll(`[data-a="${fd.a}"]`)].find(x => x.dataset.v === fd.v); if (e) e.focus({ preventScroll: true }); }
@@ -2938,9 +2863,9 @@ function bxDraw() {   // 화면을 다시 그릴 때와 장부를 새로 읽었�
   if (bxOn()) bxLoad();
 }
 async function bxLoad(age = SK_AGE) {   // 목록은 오래됐을 때만, 엑셀은 저장한 때가 바뀌었을 때만
-  if (!bxOn() || BX.tab === 'stock') return; if (skStale(age)) { await skList(); Object.values(BX.bk).forEach(m => { m.bad = ''; }); if ($('bkb')) bxDraw(); return; }
-  if (BX.tab === 'fr') await fvLoad(age); if (BX.tab !== 'day' || !SK.list) return; const tag = bxTag();
-  if (await bkRead(tag) && $('bkb') && BX.tab === 'day' && bxTag() === tag) { bxDraw(); drawHead(); }
+  if (!bxOn()) return; if (skStale(age)) { await skList(); Object.values(BX.bk).forEach(m => { m.bad = ''; }); if ($('bkb')) bxDraw(); return; }
+  if (BX.tab === 'fr') await fvLoad(age); if (BX.tab !== 'make' || !SK.list) return; const tag = bxTag();
+  if (await bkRead(tag) && $('bkb') && BX.tab === 'make' && bxTag() === tag) { bxDraw(); drawHead(); }
 }
 function bkRead(tag) {   // 생산일보 한 권 읽기. 새로 읽었거나 실패했으면 true. [장부] 탭과 홈 재고가 함께 씀
   const { b } = skFind(tag); if (!b || !b.has) return Promise.resolve(false);
@@ -3008,7 +2933,9 @@ function bxShut() { BX.open = false; render(); try { window.scrollTo(0, BX.y); }
 function bxPick(k) { BX.sel[BX.co] = k; BX.all = false; if (!LAY) { if (!BX.open) BX.y = window.scrollY || 0; BX.open = true; } render(); if (!LAY) { try { window.scrollTo(0, 0); } catch (e) {} } }
 async function bxClick(a, b) {
   const v = b.dataset.v;
-  if (a === 'bxtab') { BX.tab = v; BX.open = false; render(); const e = document.querySelector(`[data-a=bxtab][data-v="${v}"]`); if (e) e.focus({ preventScroll: true }); }
+  if (a === 'bxfold') { FOLD[v] = { open: true, bad: 0 }; foldDraw(v); const e = document.querySelector(`details[data-fold=${v}] summary`); if (e) { try { e.scrollIntoView({ block: 'center' }); } catch (x) {} e.focus({ preventScroll: true }); } }
+  else if (a === 'bxmk') { if (v === BX.mk) return; BX.mk = v; BX.open = false; render(); const e = document.querySelector(`[data-a=bxmk][data-v="${v}"]`); if (e) e.focus({ preventScroll: true }); }
+  else if (a === 'bxtab') { BX.tab = v; BX.open = false; MC = null; render(); const e = document.querySelector(`[data-a=bxtab][data-v="${v}"]`); if (e) e.focus({ preventScroll: true }); }
   else if (a === 'bxco') { if (v === BX.co) return; BX.co = v; BX.all = false; BX.q = ''; render(); const e = document.querySelector(`[data-a=bxco][data-v="${v}"]`); if (e) e.focus({ preventScroll: true }); }
   else if (a === 'bxsel') bxPick(v);
   else if (a === 'bxlink') { BX.co = BX.co === 'a' ? 'b' : 'a'; BX.q = ''; bxPick('w:' + v); }
@@ -3020,9 +2947,8 @@ async function bxClick(a, b) {
   else if (a === 'bxshot') { const x = skFind(bxTag()).b, s = x && x.sheets.find(y => y.sheet === v || y.sheet.replace(/\s/g, '') === v); if (x) await openXl({ rel: x.rel, sheet: s ? s.sheet : v }); }
 }
 document.addEventListener('input', e => { if (!e.target || e.target.id !== 'in_bxq') return; BX.q = e.target.value; const m = BX.bk[bxTag()], l = $('bxlist'); if (m && m.s && l) l.innerHTML = bxListOf(m); });
-setInterval(() => { if (sheetOpen()) return; if (dvOn()) dvLoad(); if (bxOn()) bxLoad(); if (skOn()) skLoad(); if (hsOn()) hsLoad(); }, 60e3);
-document.addEventListener('visibilitychange', () => { if (dvOn()) dvLoad(120e3); if (bxOn()) bxLoad(120e3); if (skOn()) skLoad(120e3); if (hsOn()) hsLoad(120e3); });
-{ let t = 0; window.addEventListener('resize', () => { clearTimeout(t); t = setTimeout(() => { if (skOn()) skLoad(); }, 400); }); }
+setInterval(() => { if (sheetOpen()) return; if (dvOn()) dvLoad(); if (bxOn()) bxLoad(); if (hsOn()) hsLoad(); }, 60e3);
+document.addEventListener('visibilitychange', () => { if (dvOn()) dvLoad(120e3); if (bxOn()) bxLoad(120e3); if (hsOn()) hsLoad(120e3); });
 async function getPutFile(b) {
   const me = LV, i = +b.dataset.v, say = t => { if (LV === me && $('shMsg')) $('shMsg').textContent = t; }; if (!me || !me.files || !me.files[i]) return;
   b.disabled = true; say('엑셀을 받는 중…');
@@ -3913,7 +3839,7 @@ document.addEventListener('click', async e => {
   if (BOARD) return; const b = e.target.closest('[data-a]'); if (!b) return;
   const a = b.dataset.a, job = id => D.jobs.find(j => String(j.id) === String(id));
   if (a === 'tab') { go(b.dataset.v); return; }
-  if (a === 'ingo') { INT = b.dataset.v; const bar = TAB === 'input'; go('input'); if (bar) { const e = document.querySelector(`#intabs [data-v=${INT}]`); if (e) e.focus({ preventScroll: true }); } return; }
+  if (a === 'ingo') { bookGo(b.dataset.v); return; }
   if (/^(hd|mc)/.test(a)) { dashClick(a, b); return; }
   if (/^hs/.test(a)) { hsClick(a, b); return; }
   if (a === 'chkgo') { FILTER = '전체'; go('pending', () => { if (PV_CHK[b.dataset.v]) PV.chk = b.dataset.v; }); return; }
@@ -3933,7 +3859,6 @@ document.addEventListener('click', async e => {
   if (a === 'todoall') { TODO_ALL = !TODO_ALL; render(); const e = document.querySelector('.tdmore'); if (e) e.focus({ preventScroll: true }); return; }
   if (a === 'hf') { HF = b.dataset.v; render(); const e = document.querySelector(`[data-a=hf][data-v=${HF}]`); if (e) e.focus({ preventScroll: true }); return; }
   if (a.startsWith('xl')) { await xlClick(a, b); return; }
-  if (a.startsWith('sk')) { await skClick(a, b); return; }
   if (a.startsWith('dv')) { await dvClick(a, b); return; }
   if (a.startsWith('fv')) { await fvClick(a, b); return; }
   if (a.startsWith('jl')) { await jlClick(a, b); return; }
@@ -3988,10 +3913,6 @@ document.addEventListener('click', async e => {
   if (a === 'nadd') { if (NM.saving) return; NM.adding = b.dataset.n; drawNames(true); return; }
   if (a === 'nacancel') { if (NM.saving) return; NM.adding = null; drawNames(); return; }
   if (a === 'nasave') { await saveAlias(); return; }
-  if (a === 'ipick') { if (NM.st === 'ok') openPick(b.dataset.f); return; }
-  if (a === 'isel') { if (PK) IN[PK.f] = b.dataset.n; closeSheet(); return; }
-  if (a === 'iclear') { IN = IN0(); render(); return; }
-  if (a === 'iretry') { await loadNames(); render(); return; }
   if (a === 'nlink') { const m = b.closest('.nmneed'); if (m) openLink(m.dataset.k, m.dataset.t); return; }
   if (a === 'nfretry') { Object.keys(NF.m).forEach(k => { if (NF.m[k].st === 'err') delete NF.m[k]; }); if (NM.st === 'err') NM.st = 'none'; drawMarks(); await checkNames(); return; }
   if (a === 'lpick') { LK.pick = b.dataset.n; drawLink(); return; }
@@ -4091,8 +4012,7 @@ document.addEventListener('change', e => { if (e.target && e.target.id === 'xlsh
 document.addEventListener('change', e => { const t = e.target; if (t && t.dataset && t.dataset.pick) setPick(t.dataset.pick, +t.dataset.q, t.value); });
 document.addEventListener('change', e => { if (e.target && e.target.id === 'fmFile' && e.target.files[0]) { putForms(e.target.files[0]); e.target.value = ''; } });
 document.addEventListener('input', e => { if (e.target && e.target.id === 'nq' && !NM.saving) { NM.q = e.target.value; NM.adding = null; drawNames(); }
-  setInput(e); setDay(e); setIn(e); setFreight(e);
-  if (e.target && e.target.id === 'pq' && PK) { PK.q = e.target.value; const el = $('plist'); if (el) el.innerHTML = pickList(); }
+  setDay(e); setIn(e); setFreight(e);
   if (e.target && e.target.id === 'lq' && LK) { LK.q = e.target.value; const el = $('llist'); if (el) el.innerHTML = linkList(); }
   if (e.target && e.target.id === 'bq') { BK.q = e.target.value; const el = $('brlist'); if (el) { const q = nkey(BK.q), hits = refs().filter(b => !q || nkey(b.rel_path).includes(q));
     el.innerHTML = (hits.slice(0, 50).map(bookRow).join('') || '<div class="lb">찾는 장부가 없어요.</div>') + (hits.length > 50 ? `<div class="lb" id="bmore">${hits.length - 50}개 더 있어요 · 더 좁혀 찾아 주세요</div>` : ''); } } });
