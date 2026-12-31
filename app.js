@@ -63,7 +63,7 @@ function freshJobs(list) {
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.48.0';
+const APP_VERSION = '0.49.0';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -2217,7 +2217,7 @@ function inCard() {
 }
 function jnCard() {
   if (D.jnBad) return '<div class="cd" id="jncard"><b>일일생산일지 · 일일업무일지</b><div class="lb">일지 상태를 못 읽었어요. 잠시 뒤 다시 열어 주세요.</div></div>';
-  return !jnOn() ? '' : `<div class="cd" id="jncard"><b>일일생산일지 · 일일업무일지</b><div id="jnlist">${jnList()}</div></div>`;
+  return !jnOn() ? '' : `<div class="cd" id="jncard"><b>일일생산일지 · 일일업무일지</b><div class="chips"><button class="bt sm" data-a="jlgo">날짜별 일지 보기</button></div><div id="jnlist">${jnList()}</div></div>`;
 }
 const jnHome = () => { const n = jnStuck().length; return n ? `<div id="homejn">${tdl('data-a="ingo" data-v="jn"', `일지에서 확인할 것 ${n}건`)}</div>` : ''; };
 function drawJournals() { if ($('inlist')) $('inlist').innerHTML = inList(); if ($('jnlist')) $('jnlist').innerHTML = jnList(); drawBar(); }   // 적는 칸은 안 건드림
@@ -2797,8 +2797,102 @@ async function fvClick(a, b) {
   }
 }
 document.addEventListener('change', e => { const t = e.target; if (!t || t.id !== 'in_frday' || !/^\d{4}-\d\d-\d\d$/.test(t.value)) return; FV.day = t.value; FV.all = ''; FV.end = t.value >= kstToday() ? null : t.value; fvDraw(); });
+// ---- [장부] 일지(설계 85): 고른 날의 생산일지·업무일지를 서버의 실제 엑셀 그림으로 바로 보임. 보기만, 쓰기 없음 ----
+const JL_FILES = [['d0', '생산일지'], ['d1', '업무일지']], JL_ZOOM = [1, 1.5, 2.2, 3], JL_KEEP = () => LAY ? 6 : 3;
+const JL = { day: null, end: null, one: '', zoom: {}, msg: {}, pic: new Map(), view: {}, list: null, by: {} };   // one '' 나란히(폰은 생산일지) · pic 그림 지문별 · view 시험 사본 표
+const jlBox = () => '<section id="jlv" class="dv" aria-label="날짜별 일지"></section>';
+const jlOn = () => TAB === 'book' && BX.tab === 'jn' && !!$('jlv') && (DEMO || !!uid) && document.visibilityState !== 'hidden';
+const jlShown = () => LAY && !JL.one ? JL_FILES : JL_FILES.filter(x => x[0] === (JL.one || 'd0')), jlZoom = tag => JL.zoom[tag] ?? (LAY ? 0 : 2);
+function jlSheets(tag) {   // [{b, s, days}] 새로 저장한 장부부터. 해가 바뀌면 같은 이름표의 장부가 둘일 수 있음
+  if (JL.list !== SK.list) { JL.list = SK.list; JL.by = {}; }
+  return JL.by[tag] = JL.by[tag] || (SK.list || []).filter(b => b.tag === tag).sort((a, b) => String(b.file_at || '').localeCompare(String(a.file_at || ''))).flatMap(b => b.sheets.map(s => ({ b, s, days: DayBook.journalDays(s.sheet) })));
+}
+const jlAt = (tag, day) => { const l = jlSheets(tag).filter(x => x.days.includes(day)); return l.find(x => x.b.name.includes(day.slice(0, 4))) || l[0]; };   // 그 해의 파일 먼저: 옛 파일을 다시 저장해도 안 바뀜
+const jlTry = (file, day) => jnOn() ? JN().rows.find(x => x.file === file && ((x.days || []).length ? x.days : [x.day]).includes(day) && x.status !== '이미 있음') : undefined;   // 노트북이 저절로 적은 것(시험이면 사본에만)
+const jlBad = x => ['확인 필요', '실패'].includes(x.status) || jnLate(x), jlLast = t => JL_FILES.flatMap(([tag]) => jlSheets(tag).flatMap(x => x.days)).filter(d => d <= t).reduce((a, b) => a > b ? a : b, '');
+function jlMark(day) {   // 날짜 단추 아래 글: [글, 색]
+  const n = JL_FILES.filter(([tag]) => jlAt(tag, day)), t = JL_FILES.map(([, f]) => jlTry(f, day)).filter(Boolean);
+  return n.length === 2 ? ['원본', 'ok'] : t.some(jlBad) ? ['확인 필요', 'am'] : n.length ? [`${n[0][1]}만`, 'ok'] : t.some(x => x.status === '사본만') ? ['시험 사본', 'am'] : t.length ? [stWord(t[0].status), 'am'] : ['없음', ''];
+}
+const jlN = () => LAY ? 9 : 3, jlEnd = day => JL.end || (day <= addDay(kstToday(), -jlN()) ? addDay(day, jlN() - 1) : kstToday());   // 날짜 줄의 마지막 날. 고른 날이 늘 줄 안에 보이게
+function jlStrip(day, seg) {
+  const n = jlN(), end = jlEnd(day), shown = []; for (let i = n - 1; i >= 0; i--) shown.push(addDay(end, -i));
+  return `<div class="dvt"><button class="dvn" data-a="jlmove" data-v="-${n}" aria-label="앞 날짜">◀</button>${shown.map(d => { const [t, c] = SK.list ? jlMark(d) : ['…', '']; return `<button class="dvd ${d === day ? 'on' : ''}" data-a="jlday" data-v="${d}" aria-pressed="${d === day}">${Ship.md(d)}<small class="jl${c}">${esc(t)}</small></button>`; }).join('')}<button class="dvn" data-a="jlmove" data-v="${n}" aria-label="뒤 날짜">▶</button>${LAY ? '' : '</div><div class="jlr">'}<input type="date" id="in_jlday" aria-label="날짜 고르기" value="${day}">${seg}</div>`;
+}
+function jlCard(tag, file, day) {
+  const x = jlAt(tag, day), l = jlSheets(tag), name = `일일${file}`, t = x ? null : jlTry(file, day), again = v => `<button class="bt sm" data-a="jlre" data-v="${v}">다시</button>`; let chip = '', meta = '', size = '', btn = '', body = '';
+  if (x) {
+    const { b, s } = x, id = s.key ? b.rel + '|' + s.key : '', p = JL.pic.get(id), z = jlZoom(tag); chip = '<span class="chip ok">원본</span>'; meta = `${esc(s.sheet)}${b.file_at ? ` · ${tm(b.file_at)} 저장` : ''}`;
+    size = `<span class="xlz" role="group" aria-label="${name} 크기"><button class="pvn" data-a="jlz" data-v="${tag}-" aria-label="작게" ${z ? '' : 'disabled'}>−</button><button class="pvn" data-a="jlz" data-v="${tag}+" aria-label="크게" ${z < JL_ZOOM.length - 1 ? '' : 'disabled'}>+</button></span>`; btn = `${cpBtns('jlcp', b, s)}<button class="bt" data-a="jlbig" data-v="${tag}">크게 보기</button>${openBtn('book', b.rel, '노트북 엑셀로 열기')}`;
+    body = !s.key ? `<div class="${s.why ? 'warn' : 'lb'}">${s.why ? `그림이 없어요: ${esc(s.why)}` : '노트북이 이 시트의 그림을 뽑는 중이에요. 몇 분 뒤 저절로 보여요.'}</div>`
+      : `${s.fresh ? '' : `<div class="warn">${s.why ? `새 그림을 못 뽑았어요: ${esc(s.why)}` : '일지가 바뀌어서 새 그림을 뽑는 중이에요.'} 아래는 앞서 뽑은 그림이에요${s.at ? `(${tm(s.at)})` : ''}.</div>`}${p && p.err ? `<div class="warn" role="alert">그림을 못 불러왔어요 · ${esc(p.err)}</div>${again(tag)}` : `<div class="jlpic" data-pic="${esc(id)}" data-t="${tag}" style="--z:${JL_ZOOM[z]}" tabindex="0" role="img" aria-label="${name} ${esc(s.sheet)} 엑셀 그림"><span class="lb">그림을 불러오는 중…</span></div>`}`;
+  } else if (t) {
+    const why = (t.reasons || []).map(r => `<div>${esc(r)}</div>`).join(''), has = t.view && ['사본만', '들어감'].includes(t.status), v = JL.view[t.id]; meta = esc(t.sheet || '');
+    chip = `<span class="chip am">${esc(t.status === '사본만' ? '시험 사본' : stWord(t.status))}</span>`; btn = has ? dayBtn(t, 'jltry', '엑셀 사본 받기 · 자세히', '') : '';
+    body = `<div class="warn">${t.status === '사본만' ? '<b>원본 일지에는 아직 없어요.</b> 노트북이 시험으로 사본에만 적은 모습이에요.' : t.status === '들어감' ? '원본에 적었어요. 새 그림이 올라올 때까지 적은 직후의 표를 보여요.' : jlBad(t) ? '<b>이 날 일지를 저절로 못 적었어요.</b>' : '이 날 일지는 노트북이 적을 차례예요.'}${why}</div>`
+      + (!has ? '' : v && v.err ? `<div class="warn" role="alert">표를 못 불러왔어요 · ${esc(v.err)}</div>${again(tag)}` : v && v.v && v.at === t.updated_at ? v.v.map(putTable).join('') || '<div class="lb">노트북이 표를 아직 안 올렸어요.</div>' : `<div class="lb" data-try="${esc(t.id)}" role="status">표를 불러오는 중…</div>`);
+  } else {
+    const prev = l.flatMap(y => y.days).filter(d => d < day).reduce((a, b) => a > b ? a : b, '');
+    body = !l.length ? '<div class="lb">노트북이 이 일지를 아직 안 올렸어요.</div>' : `<div class="lb">이 날 일지가 없어요.${D.jnBad ? ' 저절로 적는 상태도 못 읽었어요.' : ''}</div>${prev ? `<button class="bt sm" data-a="jlday" data-v="${prev}">앞 일지 보기 · ${Ship.md(prev)}</button>` : ''}`;
+  }
+  const rest = l.filter(y => !y.days.length), more = rest.length ? `<select class="jlx" data-jlx="${tag}" aria-label="${name}의 날짜 없는 시트"><option value="">날짜 없는 시트 ${rest.length}개</option>${rest.map((y, i) => `<option value="${i}">${esc(y.s.sheet)}</option>`).join('')}</select>` : '';
+  return `<div class="cd dvc jlc" data-t="${tag}"><div class="dvh"><h3>${name}</h3>${chip}<span class="lb">${meta}</span>${size}</div>${btn || more ? `<div class="skb jlb">${btn}${more}</div>` : ''}<div class="lb" role="status" id="jlmsg_${tag}" ${JL.msg[tag] ? '' : 'hidden'}>${esc(JL.msg[tag] || '')}</div>${body}</div>`;
+}
+function jlLate(last, day) {   // 마지막 원본 뒤로 시험 사본에만 있는 날
+  const d = [...new Set(jnOn() ? JN().rows.filter(x => x.status === '사본만').flatMap(x => x.days || [x.day]) : [])].filter(x => x > last && x <= kstToday() && JL_FILES.some(([tag]) => !jlAt(tag, x))).sort(); if (!d.length || d.includes(day)) return '';   // 그 날을 보고 있으면 칸 안에 적혀 있음
+  return `<div class="warn jlw"><span><b>${d.length > 3 ? `${Ship.md(d[0])}부터 ${d.length}일치` : d.map(x => Ship.md(x)).join(', ')} 일지는 시험 사본에만 있어요.</b> 원본 엑셀에는 아직 안 적었어요.</span><button class="bt sm" data-a="jlday" data-v="${d.at(-1)}">${Ship.md(d.at(-1))} 보기</button></div>`;
+}
+function jlDraw() {   // 화면을 다시 그릴 때와 목록·그림이 새로 왔을 때
+  const box = $('jlv'); if (!box) return; const a = document.activeElement, f = box.contains(a) ? { ...a.dataset, id: a.id } : null, at = {}; box.querySelectorAll('.jlpic').forEach(e => { at[e.dataset.pic] = e.scrollLeft; });
+  const last = jlLast(kstToday()), day = JL.day || last || kstToday(), one = JL.one || (LAY ? '' : 'd0');
+  const err = SK.err ? `<div class="${SK.list ? 'lb' : 'warn'}" role="alert">${SK.list ? '새로 저장했는지 확인하지 못했어요' : '장부 목록을 못 불러왔어요'} · ${esc(SK.err)}</div>${bxRe}` : '';
+  const seg = `<div class="dys jls" role="group" aria-label="볼 일지">${[...(LAY ? [['', '나란히']] : []), ...JL_FILES].map(([k, n]) => `<button data-a="jlone" data-v="${k}" class="${k === one ? 'on' : ''}" aria-pressed="${k === one}">${n}</button>`).join('')}</div>`;
+  box.innerHTML = `${err}${jlStrip(day, seg)}${SK.list ? `${jlLate(last, day)}<div class="dvg">${jlShown().map(([tag, n]) => jlCard(tag, n, day)).join('')}</div>` : SK.err ? '' : '<div class="cd dvc"><div class="lb" role="status">일지를 불러오는 중…</div></div>'}`;
+  jlPut(); box.querySelectorAll('.jlpic').forEach(e => { if (at[e.dataset.pic]) e.scrollLeft = at[e.dataset.pic]; });
+  if (f) { const e = f.id ? $(f.id) : f.pic ? [...box.querySelectorAll('.jlpic')].find(x => x.dataset.pic === f.pic) : [...box.querySelectorAll(`[data-a="${f.a}"]`)].find(x => x.dataset.v === f.v && !x.disabled); if (e) e.focus({ preventScroll: true }); }
+  if (jlOn()) { jlPics(); jlViews(); }
+}
+function jlPut() {   // 들고 있는 그림을 자기 자리에 붙임
+  document.querySelectorAll('#jlv .jlpic').forEach(e => { const p = JL.pic.get(e.dataset.pic); if (p && p.c && p.c.parentNode !== e) { e.innerHTML = ''; e.append(p.c); } });
+}
+async function jlPics() {   // 화면에 있는 것만 받음. 지문이 같으면 다시 안 받고, 최근 것만 남김(폰 메모리)
+  const want = [...document.querySelectorAll('#jlv .jlpic')].map(e => e.dataset.pic);
+  for (const id of want) { const p = JL.pic.get(id); if (p) { JL.pic.delete(id); JL.pic.set(id, p); } }
+  await Promise.all(want.filter(id => !JL.pic.has(id)).map(async id => {
+    const p = {}, i = id.indexOf('|'); JL.pic.set(id, p);
+    try { const doc = await shotPdf(id.slice(0, i), id.slice(i + 1)); try { p.c = await pdfShot(doc, LAY ? 2000 : 1500, LAY ? 12e6 : 6e6); } finally { doc.destroy(); } jlPut(); }
+    catch (e) { p.err = (e && e.message) || String(e); if ([...document.querySelectorAll('#jlv .jlpic')].some(x => x.dataset.pic === id)) jlDraw(); else JL.pic.delete(id); }
+  }));
+  const here = new Set([...document.querySelectorAll('#jlv .jlpic')].map(e => e.dataset.pic)); for (const [id, p] of [...JL.pic]) { if (JL.pic.size <= JL_KEEP()) break; if (!here.has(id) && (p.c || p.err)) { JL.pic.delete(id); if (p.c) p.c.width = p.c.height = 0; } }   // 너비 0 = 그림 메모리를 바로 돌려줌
+}
+async function jlViews() {   // 시험 사본 표
+  for (const e of document.querySelectorAll('#jlv [data-try]')) {
+    const id = e.dataset.try, t = JN().rows.find(x => x.id === id); if (!t || (JL.view[id] && JL.view[id].busy === t.updated_at)) continue; const v = JL.view[id] = { busy: t.updated_at };
+    API.journalView(id).then(r => { v.v = Object.values((r && r.view) || {}); v.at = t.updated_at; }, x => { v.err = (x && x.message) || String(x); }).then(() => { v.busy = ''; if (JL.view[id] === v && $('jlv')) jlDraw(); });
+  }
+}
+async function jlClick(a, b) {
+  const v = b.dataset.v;
+  if (a === 'jlgo') { BX.tab = 'jn'; BX.open = false; go('book'); }
+  else if (a === 'jlday') { JL.msg = {}; const end = jlEnd(JL.day || jlLast(kstToday()) || kstToday()); JL.end = v > end || v <= addDay(end, -jlN()) ? v : end; JL.day = v; jlDraw(); }
+  else if (a === 'jlmove') { const e = addDay(jlEnd(JL.day || jlLast(kstToday()) || kstToday()), +v), t = kstToday(); JL.end = e > t ? t : e; jlDraw(); }
+  else if (a === 'jlone') { JL.one = v; jlDraw(); }
+  else if (a === 'jlz') { const tag = v.slice(0, 2), z = JL.zoom[tag] = Math.max(0, Math.min(JL_ZOOM.length - 1, jlZoom(tag) + (v[2] === '+' ? 1 : -1))), c = b.closest('.jlc'), p = c.querySelector('.jlpic'); if (p) p.style.setProperty('--z', JL_ZOOM[z]); c.querySelectorAll('[data-a=jlz]').forEach((x, i) => { x.disabled = i ? z === JL_ZOOM.length - 1 : !z; }); }
+  else if (a === 'jltry') { const x = JN().rows.find(y => y.id === b.dataset.d); if (x) await openPutView(null, x); else await refresh(); }
+  else {
+    const tag = a === 'jlcp' ? b.closest('.jlc').dataset.t : v, day = JL.day || jlLast(kstToday()), x = jlAt(tag, day);
+    if (a === 'jlre') { if (x && x.s.key) JL.pic.delete(x.b.rel + '|' + x.s.key); for (const k of Object.keys(JL.view)) if (JL.view[k].err) delete JL.view[k]; jlDraw(); }
+    else if (!x) return; else if (a === 'jlbig') await openXl({ rel: x.b.rel, sheet: x.s.sheet });
+    else await copySheet(b, x.b, x.s, SK.list, t => { JL.msg[tag] = t; const e = $('jlmsg_' + tag); if (e) { e.textContent = t; e.hidden = !t; } });
+  }
+}
+document.addEventListener('change', async e => {
+  const t = e.target; if (!t) return;
+  if (t.id === 'in_jlday' && /^\d{4}-\d\d-\d\d$/.test(t.value)) { JL.day = t.value; JL.msg = {}; JL.end = t.value > kstToday() ? null : t.value; jlDraw(); }
+  else if (t.dataset && t.dataset.jlx && t.value !== '') { const x = jlSheets(t.dataset.jlx).filter(y => !y.days.length)[+t.value]; t.value = ''; if (x) await openXl({ rel: x.b.rel, sheet: x.s.sheet }); }
+});
 // ---- [장부] 탭 1단계(설계 72): 서버에 올라온 생산일보 엑셀을 그대로 읽어 제품·줄로 보임. 보기만, 쓰기 없음 ----
-const BX_TABS = [['stock', '재고'], ['day', '생산일보'], ['out', '출고내역'], ['fr', '운반비'], ['jn', '일지']], BX_BOOKS = { out: ['a0', 'a1', 'b0', 'b1', 'p'], fr: ['f0', 'f1'], jn: ['d0', 'd1'] }, BX_N = 22;
+const BX_TABS = [['stock', '재고'], ['day', '생산일보'], ['out', '출고내역'], ['fr', '운반비'], ['jn', '일지']], BX_BOOKS = { out: ['a0', 'a1', 'b0', 'b1', 'p'], fr: ['f0', 'f1'] }, BX_N = 22;
 const BX = { tab: 'day', co: 'a', open: false, sel: { a: '', b: '' }, fac: {}, all: false, more: false, q: '', y: 0, bk: {} };   // open 폰에서 제품 하나를 보는 중 · sel 'd:이름'(분말)·'w:이름'(액상)·'o:시트'(총괄표에 없음) · bk 회사별 읽은 장부
 const bxCos = () => [['a', bookShort((putCfg().companies || [])[0] || '첫 회사')], ...(book2() ? [['b', bookShort(book2().name)]] : [])];
 const bxTag = () => BX.co === 'b' ? 'b2' : 'a2', bxName = () => (bxCos().find(x => x[0] === BX.co) || bxCos()[0])[1];
@@ -2837,7 +2931,7 @@ const bxRe = '<button class="bt sm" data-a="bxre">다시</button>';
 function bxDraw() {   // 화면을 다시 그릴 때와 장부를 새로 읽었을 때
   const box = $('bkb'); if (!box) return; const f = box.contains(document.activeElement) ? document.activeElement : null, fd = f && { ...f.dataset }, old = box.querySelector('.scr'), y = old ? old.scrollTop : null;
   if (BX.tab === 'stock') { if (!$('stk') || !box.contains($('stk'))) { box.innerHTML = `<div class="cd bxs">${bxSeg()}${stockBox()}</div>`; } return; }
-  if (BX.tab === 'out') { if (!$('dvbox') || !box.contains($('dvbox'))) box.innerHTML = dvBox() + '<div id="bxfiles"></div>'; $('bxfiles').innerHTML = bxListHtml(); dvDraw(); } else if (BX.tab === 'fr') { if (!$('frv') || !box.contains($('frv'))) box.innerHTML = fvBox() + '<div id="bxfiles"></div>'; $('bxfiles').innerHTML = bxListHtml(); fvDraw(); } else box.innerHTML = BX.tab === 'day' ? bxDayHtml() : bxListHtml();
+  if (BX.tab === 'out') { if (!$('dvbox') || !box.contains($('dvbox'))) box.innerHTML = dvBox() + '<div id="bxfiles"></div>'; $('bxfiles').innerHTML = bxListHtml(); dvDraw(); } else if (BX.tab === 'fr') { if (!$('frv') || !box.contains($('frv'))) box.innerHTML = fvBox() + '<div id="bxfiles"></div>'; $('bxfiles').innerHTML = bxListHtml(); fvDraw(); } else if (BX.tab === 'jn') { if (!$('jlv') || !box.contains($('jlv'))) box.innerHTML = jlBox(); jlDraw(); } else box.innerHTML = bxDayHtml();
   const now = box.querySelector('.scr'); if (now && y != null) now.scrollTop = y;
   if (fd && fd.a) { const e = [...box.querySelectorAll(`[data-a="${fd.a}"]`)].find(x => x.dataset.v === fd.v); if (e) e.focus({ preventScroll: true }); }
   if (f && f.id === 'in_bxq') { const e = $('in_bxq'), n = f.selectionStart; if (e) { e.focus({ preventScroll: true }); try { e.setSelectionRange(n, n); } catch (x) {} } }
@@ -2906,7 +3000,7 @@ function bxOne(m) {   // 제품 하나의 줄
   <div class="nums">${nm('지금 재고', now, it.places[0].f ? 'kg' : it.u)}${bag || q.bag ? nm('지대 재고', bag, '장') : ''}${nm(`${mm}월 ${q.put}`, mo.i, u)}${nm(`${mm}월 출고`, mo.o, u)}</div>${note.map(t => `<div class="warn">${t}</div>`).join('')}
   ${!seen.length ? '<div class="lb">아직 적은 줄이 없어요.</div>' : LAY ? more + table() : cards() + more}</div>`;
 }
-function bxListHtml() {   // 출고내역·운반비·일지: 지금의 엑셀 보기 창으로
+function bxListHtml() {   // 출고내역·운반비: 지금의 엑셀 보기 창으로
   const l = SK.list && BX_BOOKS[BX.tab].map(t => SK.list.find(x => x.tag === t)).filter(Boolean);
   return `<div class="cd bxs">${SK.err ? `<div class="warn" role="alert">장부 목록을 못 불러왔어요 · ${esc(SK.err)}</div>${bxRe}` : ''}${!SK.list ? (SK.err ? '' : '<div class="lb">장부를 불러오는 중…</div>') : !l.length ? '<div class="lb">노트북이 이 장부를 아직 안 올렸어요.</div>' : `<div class="lb">누르면 실제 엑셀 모양으로 열려요.</div>${l.map(b => `<button class="pkrow" data-a="bxbook" data-v="${esc(b.rel)}"><b>${esc(xlName(b))}</b><span class="lb" style="display:block">${esc(xlFolder(b))}${b.file_at ? ` · ${tm(b.file_at)} 저장` : ''}</span></button>`).join('')}`}</div>`;
 }
@@ -3842,6 +3936,7 @@ document.addEventListener('click', async e => {
   if (a.startsWith('sk')) { await skClick(a, b); return; }
   if (a.startsWith('dv')) { await dvClick(a, b); return; }
   if (a.startsWith('fv')) { await fvClick(a, b); return; }
+  if (a.startsWith('jl')) { await jlClick(a, b); return; }
   if (a.startsWith('bx')) { await bxClick(a, b); return; }
   if (a.startsWith('mk')) { await mkClick(a, b); return; }
   if (a === 'reset') { S = SEED(); demoSave(); DEMO_LAPTOP = DEMO_SCHEMA = DEMO_REJECT = false; REJ = null; clearTimeout(sigTimer); DEFER = AGAIN = false; setSeen(new Date().toISOString()); try { localStorage.removeItem(FRESH_KEY); } catch (e) {} await refresh(); return; }

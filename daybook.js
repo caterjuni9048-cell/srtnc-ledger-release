@@ -95,6 +95,19 @@
     }
     return out;
   }
-  const api = { monthOf, sheetRows, ledger, made, FR_KEYS, FR_WHAT, freight, freightDiff };
+  /** 일지 시트 이름 → 그 시트의 날짜들 ['YYYY-MM-DD']. '26년12월25일(금)_26일(토)' · '26년5월22~25일(…)' · '26년08월15일(토)-18일(화)'. 날짜 시트가 아니거나 없는 날짜면 [] */
+  function journalDays(name) {
+    const n = sq(name).replace(/\([^)]*\)*/g, ''), m = /^(\d\d)년(\d{1,2})월/.exec(n); if (!m) return [];
+    let yr = 2000 + +m[1]; const out = [], day = (mo, d) => { const x = new Date(Date.UTC(yr, mo - 1, d)); return x.getUTCMonth() === mo - 1 && x.getUTCDate() === d ? x.toISOString().slice(0, 10) : ''; };
+    let mo = +m[2], sep = '', rest = n.slice(m[0].length), p;
+    while (rest) {
+      if (!(p = /^([_,~-])?(?:(\d{1,2})월)?(\d{1,2})일?/.exec(rest))) return [];
+      if (out.length && !p[1]) return []; if (p[2]) { if (mo === 12 && +p[2] === 1) yr++; mo = +p[2]; } sep = p[1]; const d = day(mo, +p[3]); if (!d || (out.length && d <= out.at(-1))) return [];
+      if (sep === '~' || sep === '-') for (let x = Date.parse(out.at(-1)) + 864e5, i = 0; x < Date.parse(d); x += 864e5) { if (++i > 10) return []; out.push(new Date(x).toISOString().slice(0, 10)); }
+      out.push(d); rest = rest.slice(p[0].length);
+    }
+    return out;
+  }
+  const api = { monthOf, journalDays, sheetRows, ledger, made, FR_KEYS, FR_WHAT, freight, freightDiff };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.DayBook = api;
 })(this);
