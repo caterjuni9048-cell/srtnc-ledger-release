@@ -47,6 +47,54 @@
     for (const [sheet, x] of sheets) { const q = Rd.rows(b, sheet); if (!q || q.put !== '생산') continue; for (const r of q.rows) if (r.day && typeof r.i === 'number' && r.i > 0) out.push({ day: r.day, sheet, item: x.name, factory: x.f, unit: x.u, qty: r.i, stock: typeof r.s === 'number' ? r.s : null }); }
     return out;
   }
-  const api = { monthOf, sheetRows, ledger, made };
+  // ---- 운반비 장부(설계 81): 시트 다섯 개. 읽기만 함 ----
+  // 시트 열쇠: 총 · 업체 시트 둘(c1·c2) · 물류 시트 · 택배. 업체 이름은 코드에 적지 않고 시트 이름에서 읽음
+  const FR_KEYS = ['all', 'c1', 'c2', 'jj', 'pk'], frLabel = n => words(n).replace(/_\s*\d{1,2}월$/, '');
+  const FR_WHAT = { all: '총운반비', c1: '첫 업체', c2: '둘째 업체', jj: '물류', pk: '택배 및 기타' };
+  const FR_HEAD = { 업체명: 'co', 상차일: 'ship', 도착일: 'arr', 제품명: 'item', 송장번호: 'no', 상차지: 'from', 하차지: 'to', 운송구간: 'route', '톤수(t)': 'tons', 차량번호: 'car', 공급가액: 'fare', 물류업체: 'by', 비고: 'memo' };
+  function freightSheet(b, sheet) {   // 머리글 '구분' 줄부터 '합계' 줄 앞까지. 못 찾으면 null
+    const cells = b.cells(sheet).cells, val = (c, r) => { const x = cells.get(c + r); return x ? x.v : ''; };
+    let head = 0; for (let r = 1; r < 12; r++) if (sq(val('A', r)) === '구분') { head = r; break; }
+    if (!head) return null;
+    const H = {}; for (let i = 2; i <= 30; i++) { const k = FR_HEAD[sq(val(col(i), head))]; if (k && !H[k]) H[k] = col(i); }
+    if (!H.ship || !H.item || !H.car || !H.fare) return null;
+    let max = head; for (const k of cells.keys()) { const r = +k.replace(/^[A-Z]+/, ''); if (r > max) max = r; }
+    const rows = []; let end = 0;
+    for (let r = head + 1; r <= max; r++) {
+      if (sq(val('A', r)) === '합계') { end = r; break; }
+      const at = k => H[k] ? val(H[k], r) : '', t = k => words(at(k));
+      if (!t('item') && !t('ship') && !t('no')) continue;
+      const fare = at('fare');
+      rows.push({ r, co: t('co'), ship: iso(b, at('ship')), arr: iso(b, at('arr')), item: t('item'), no: t('no'), route: t('route') || [t('from'), t('to')].filter(Boolean).join(' → '), tons: t('tons'), car: t('car'), fare: typeof fare === 'number' ? fare : null, fareText: typeof fare === 'number' ? '' : words(fare), by: t('by'), memo: t('memo') });
+    }
+    if (!end) return null;
+    let total = null, net = null, vat = null;   // '총액' 줄: 첫 숫자 = 총액, '(공급가액)'·'(부가세)' 오른쪽 첫 숫자
+    for (let r = end + 1; r <= end + 3 && total === null; r++) {
+      if (sq(val('A', r)) !== '총액') continue; let want = 'total';
+      for (let i = 2; i <= 20; i++) { const v = val(col(i), r); if (typeof v === 'number') { if (want === 'total') total = v; else if (want === 'net') net = v; else if (want === 'vat') vat = v; want = ''; } else if (sq(v) === '(공급가액)') want = 'net'; else if (sq(v) === '(부가세)') want = 'vat'; }
+    }
+    return { sheet, rows, total, net, vat, sum: rows.reduce((a, q) => a + (q.fare || 0), 0) };
+  }
+  /** 운반비 장부 → {sheets: {all|c1|c2|jj|pk: {sheet, label, rows, total, net, vat, sum}}, bad: [못 읽은 시트]} */
+  function freight(b) {
+    const sheets = {}, bad = [], names = b.names, only = l => l.length === 1 ? l[0] : null;
+    const all = only(names.filter(n => /^총운반비/.test(sq(n)))), pk = only(names.filter(n => /^택배/.test(sq(n))));
+    const co = names.filter(n => n !== all && /_\d{1,2}월$/.test(sq(n))), rest = names.filter(n => n !== all && n !== pk && !co.includes(n) && /물류/.test(sq(n)));
+    const pick = { all, c1: co.length === 2 ? co[0] : null, c2: co.length === 2 ? co[1] : null, jj: only(rest), pk };
+    for (const k of FR_KEYS) { const n = pick[k], one = n ? freightSheet(b, n) : null; if (one) sheets[k] = { ...one, label: k === 'all' || k === 'pk' ? FR_WHAT[k] : frLabel(n) }; else bad.push(n ? words(n) : `${FR_WHAT[k]} 시트`); }
+    if (!sheets.all) throw new Error('총 운반비 시트를 못 읽었어요');
+    return { sheets, bad };
+  }
+  /** 건수 규칙: 총 = 업체 시트 둘 = 물류 + 택배. 한쪽에만 있는 줄을 돌려줌 → [{q, in: 있는 쪽, out: 없는 쪽}] */
+  function freightDiff(f) {
+    const S = f.sheets, key = q => [q.ship, q.no, q.car, q.item].map(sq).join('|'), out = [];
+    for (const [a, b, what] of [['c1', 'c2', '업체 시트'], ['jj', 'pk', '물류 시트']]) {
+      if (!S[a] || !S[b]) continue; const name = `${what}(${S[a].label}·${S[b].label})`; const left = new Map(); for (const q of [...S[a].rows, ...S[b].rows]) (left.get(key(q)) || left.set(key(q), []).get(key(q))).push(q);
+      for (const q of S.all.rows) { const l = left.get(key(q)); if (l && l.length) l.shift(); else out.push({ q, has: '총운반비', no: name }); }
+      for (const l of left.values()) for (const q of l) out.push({ q, has: name, no: '총운반비' });
+    }
+    return out;
+  }
+  const api = { monthOf, sheetRows, ledger, made, FR_KEYS, FR_WHAT, freight, freightDiff };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.DayBook = api;
 })(this);

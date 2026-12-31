@@ -63,7 +63,7 @@ function freshJobs(list) {
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.45.0';
+const APP_VERSION = '0.45.1';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -2269,7 +2269,7 @@ function frList() {
 }
 function frCard() {
   if (D.frBad) return '<div class="cd" id="frcard"><b>운반비</b><div class="lb">운반비 상태를 못 읽었어요. 잠시 뒤 다시 열어 주세요.</div></div>';
-  return !frOn() ? '' : `<div class="cd" id="frcard"><b>운반비</b><div id="frlist">${frList()}</div></div>`;
+  return !frOn() ? '' : `<div class="cd" id="frcard"><b>운반비</b><div class="chips"><button class="bt sm" data-a="fvgo">날짜별 운반비 장부 보기</button></div><div id="frlist">${frList()}</div></div>`;
 }
 const frHome = () => { const n = frStuck().length; return n ? `<div id="homefr">${tdl('data-a="ingo" data-v="fr"', `운반비에서 확인할 것 ${n}건`)}</div>` : ''; };
 function drawFreights() { if ($('frlist') && !GF.id) $('frlist').innerHTML = frList(); drawBar(); }   // 차량을 적는 중이면 안 건드림
@@ -2654,12 +2654,12 @@ function dvDraw() {   // 화면을 다시 그릴 때와 장부를 새로 읽었�
   dvPics(); if (dvOn() && !ready) dvLoad(); else if (dvOn() && cos.some(([co]) => dvState(k, co).wait)) dvLoad();
 }
 async function dvPics() {   // 미리보기 그림: 지문이 같으면 들고 있던 것을 다시 붙임
-  for (const e of document.querySelectorAll('#dvbox .dvpic')) {
+  for (const e of document.querySelectorAll('#dvbox .dvpic, #frv .dvpic')) {
     const id = e.dataset.pic; if (!id || e.querySelector('canvas')) continue;
     const have = DV.pic[id]; if (have && have.c) { e.querySelector('.lb').remove(); e.prepend(have.c); continue; }
     if (have || !(DEMO || uid)) continue; const p = DV.pic[id] = {}, i = id.indexOf('|');
     try { const doc = await shotPdf(id.slice(0, i), id.slice(i + 1)); try { p.c = await pdfShot(doc, 1400, 4e6); } finally { doc.destroy(); } dvPics(); }
-    catch (x) { delete DV.pic[id]; const s = [...document.querySelectorAll('#dvbox .dvpic')].find(y => y.dataset.pic === id); if (s && s.querySelector('.lb')) s.querySelector('.lb').textContent = '그림을 못 불러왔어요. 누르면 장부가 열려요.'; }
+    catch (x) { delete DV.pic[id]; const s = [...document.querySelectorAll('#dvbox .dvpic, #frv .dvpic')].find(y => y.dataset.pic === id); if (s && s.querySelector('.lb')) s.querySelector('.lb').textContent = '그림을 못 불러왔어요. 누르면 장부가 열려요.'; }
   }
 }
 async function dvClick(a, b) {
@@ -2675,6 +2675,125 @@ async function dvClick(a, b) {
   }
 }
 document.addEventListener('change', e => { const t = e.target; if (!t || t.id !== 'in_dvday' || !/^\d{4}-\d\d-\d\d$/.test(t.value)) return; const k = dvKind(); DV.day[k] = t.value; DV.end[k] = t.value >= kstToday() ? null : t.value; dvDraw(); });
+// ---- [장부] 운반비 시트 다섯 개(설계 81): 운반비 장부 파일을 읽기만 함. 건수는 총 = 업체 시트 둘의 합 = 물류 + 택배 ----
+const FV = { tab: 'all', day: null, all: '', end: null, by: 'ship', m: {}, msg: '' };   // all = 'f0'·'f1' 이면 그 달 전체
+const FV_BOOKS = ['f0', 'f1'], fvBox = () => '<section id="frv" class="dv" aria-label="운반비 보기"></section>';
+const fvOn = () => TAB === 'book' && BX.tab === 'fr' && !!$('frv') && (DEMO || !!uid) && document.visibilityState !== 'hidden';
+function fvBooks() {   // 서버에 올라온 운반비 장부(이번 달, 지난달)
+  return FV_BOOKS.map(tag => { const { b } = skFind(tag); if (!b) return null; const m = FV.m[tag] || {}, mm = /(\d{1,2})월/.exec(b.name || '');
+    return { tag, b, m, f: m.f, month: mm ? `${+mm[1]}월` : tag === 'f0' ? '이번 달' : '지난달', wait: !m.f && !m.err, bad: !b.has ? b.why || '엑셀 파일이 아직 안 올라왔어요.' : m.err }; }).filter(Boolean);
+}
+async function fvRead(tag) {   // 새로 읽었거나 실패했으면 true
+  const { b } = skFind(tag); if (!b || !b.has) return false;
+  const key = b.file_at, m = FV.m[tag] = FV.m[tag] || { key: '', tried: '', busy: '', f: null, diff: [], err: '' };
+  if (m.key === key || m.tried === key || m.busy === key) return false; m.busy = key;
+  try { const f = DayBook.freight(await xlBook(b)); if (m.busy !== key) return false; Object.assign(m, { f, diff: DayBook.freightDiff(f), key, err: '', tried: '' }); }
+  catch (e) { if (m.busy !== key) return false; m.err = (e && e.message) || String(e); m.tried = key; }
+  m.busy = ''; return true;
+}
+async function fvLoad(age = SK_AGE) {
+  if (!fvOn()) return; if (skStale(age)) { await skList(); Object.values(FV.m).forEach(m => { m.tried = ''; }); if ($('frv')) fvDraw(); return; }
+  if (!SK.list) return; const got = await Promise.all(FV_BOOKS.map(fvRead)); if (got.some(Boolean) && $('frv')) fvDraw(); else dvPics();
+}
+const fvDate = q => FV.by === 'ship' ? q.ship : q.arr;
+const fvName = (k, books) => { const x = books.find(y => y.f && y.f.sheets[k]); return x ? x.f.sheets[k].label : DayBook.FR_WHAT[k]; };   // 시트 이름에서 읽은 글
+function fvRows(k, books, day) {   // 고른 시트의 그 날(또는 그 달) 줄
+  if (FV.all) { const x = books.find(y => y.tag === FV.all); return (x && x.f && x.f.sheets[k] && x.f.sheets[k].rows) || []; }
+  return books.flatMap(x => (x.f && x.f.sheets[k] && x.f.sheets[k].rows) || []).filter(q => fvDate(q) === day);
+}
+function fvLast(books) {
+  const t = kstToday(), l = books.flatMap(x => x.f ? x.f.sheets.all.rows.map(fvDate) : []).filter(d => d && d <= t);
+  return l.length ? l.reduce((a, b) => a > b ? a : b) : t;
+}
+const fvMd = d => d ? Ship.md(d) : '-', fvTons = t => !t ? '-' : /^\d+(\.\d+)?$/.test(t) ? t + '톤' : t;
+const fvFare = q => q.fare != null ? bxN(q.fare) : q.fareText ? esc(q.fareText) : '<span class="lb">빈 칸</span>';
+function fvTable(rows, co) {   // co = 업체명 칸을 보임
+  if (!LAY) return rows.map(q => `<div class="dvr"><div><b>${esc(q.no || '-')}</b><b>${fvMd(q[FV.by === 'ship' ? 'arr' : 'ship'])} ${FV.by === 'ship' ? '도착' : '상차'}</b></div><div><span>${esc(q.item || '-')}</span><span>${esc(fvTons(q.tons))} · 차 ${esc(q.car || '-')}</span></div>
+    <small>${FV.all ? `${fvMd(fvDate(q))} ${FV.by === 'ship' ? '상차' : '도착'} · ` : ''}${co ? `${esc(q.co || '-')} · ` : ''}${esc(q.route || '-')} · ${esc(q.by || '-')} · 공급가액 ${fvFare(q)}${q.memo ? ' · ' + esc(q.memo) : ''}</small></div>`).join('');
+  return `<div class="tblw"><table class="lt dvl"><thead><tr><th class="l">상차</th><th class="l">도착</th>${co ? '<th class="l">업체</th>' : ''}<th class="l">송장번호</th><th class="l">제품</th><th class="l">상차지 → 하차지</th><th>톤수</th><th>차량번호</th><th>공급가액</th><th class="l">물류업체 · 비고</th></tr></thead><tbody>${rows.map(q =>
+    `<tr><td class="l">${fvMd(q.ship)}</td><td class="l">${fvMd(q.arr)}</td>${co ? `<td class="l">${esc(q.co || '-')}</td>` : ''}<td class="l"><b>${esc(q.no || '-')}</b></td><td class="l w">${esc(q.item || '-')}</td><td class="l w">${esc(q.route || '-')}</td><td>${esc(fvTons(q.tons))}</td><td><b>${esc(q.car || '-')}</b></td><td>${fvFare(q)}</td><td class="l w">${esc([q.by, q.memo].filter(Boolean).join(' · ') || '-')}</td></tr>`).join('')}</tbody></table></div>`;
+}
+function fvPend(who, day, books) {   // 앱의 운반비 대기 건 중 원본에 같은 송장번호가 없는 것. 건수·합계에 안 더함
+  if (FV.all || FV.by !== 'ship' || !['all', 'c1', 'c2'].includes(who)) return '';
+  if (D.frBad) return '<div class="warn">앱의 운반비 대기 건을 못 읽어서 장부 반영 전 것은 안 보여요.</div>';
+  if (!frOn()) return '';
+  const rows = books.flatMap(x => x.f ? x.f.sheets.all.rows : []), second = fvName('c2', books), isB = x => String(x.company || '').startsWith(second);
+  const l = FR().rows.filter(x => x.load_date === day && !['들어감', '이미 있음'].includes(x.status) && (who === 'all' || isB(x) === (who === 'c2'))
+    && !rows.some(q => q.no && q.no === (x.no || x.site_name) && Math.abs(Date.parse(q.ship) - Date.parse(day)) <= 10 * 864e5));
+  return l.length ? `<div class="dvw"><b>장부 반영 전 ${l.length}건</b>${l.map(x => `<div class="dvp"><b>${esc(x.no || x.site_name || '번호 없음')}</b><span>${esc(x.company || '회사 미정')}</span><span class="chip">${esc(frSt(x) === '사본만' ? '시험(사본만)' : frSt(x))}</span></div>`).join('')}</div>` : '';
+}
+function fvCard(k, books, day, who, rows, title) {   // 표 한 칸
+  const meta = FV.all ? `${title} 전체 ${rows.length}건` : `${Ship.md(day)} ${FV.by === 'ship' ? '상차' : '도착'} ${rows.length}건`;
+  return `<div class="cd dvc"><div class="dvh"><h3>${esc(who)}</h3><span class="lb">${meta} (장부에 적힌 것)</span></div>${rows.length ? fvTable(rows, ['all', 'jj', 'pk', 'c2'].includes(k)) : '<div class="lb">장부에 적힌 운반비가 없어요.</div>'}</div>`;
+}
+function fvCheck(books) {   // 건수 규칙
+  return books.filter(x => x.f).map(x => {
+    const S = x.f.sheets, n = k => S[k] ? S[k].rows.length : '?', at = k => `${S[k] ? S[k].label : DayBook.FR_WHAT[k]} ${n(k)}`, line = `${x.month} 총 ${n('all')} = ${at('c1')} + ${at('c2')} = ${at('jj')} + ${at('pk')}`;
+    const bad = x.f.bad.length || x.m.diff.length || n('all') !== n('c1') + n('c2') || n('all') !== n('jj') + n('pk');
+    if (!bad) return `<div class="lb">✓ 건수가 맞아요 · ${line}</div>`;
+    return `<div class="warn" role="alert"><b>${x.month} 운반비 건수가 안 맞아요</b> · ${line.replace(/ = /g, ' / ')}${x.f.bad.length ? `<div>못 읽은 시트: ${x.f.bad.map(esc).join(', ')}</div>` : ''}${x.m.diff.slice(0, 20).map(d => `<div>${fvMd(d.q.ship)} ${esc(d.q.no || d.q.item)} ${esc(d.q.car)} · ${esc(d.has)}에는 있고 ${esc(d.no)}에는 없어요 (${d.q.r}행)</div>`).join('')}${x.m.diff.length > 20 ? `<div>그 밖 ${x.m.diff.length - 20}건</div>` : ''}</div>`;
+  }).join('');
+}
+function fvShotSheet(books, day) {   // 그림을 볼 {b, s}
+  const hit = x => x.f && x.f.sheets[FV.tab] && x.f.sheets[FV.tab].rows.some(q => fvDate(q) === day);
+  const x = FV.all ? books.find(y => y.tag === FV.all) : books.find(hit) || books.find(y => y.f && y.f.sheets.all.rows.some(q => String(fvDate(q)).slice(0, 7) === day.slice(0, 7))) || books[0];
+  if (!x) return { x: null, b: null, s: null };
+  const sh = x.f && x.f.sheets[FV.tab]; return { x, b: x.b, s: (sh && x.b.sheets.find(y => y.sheet === sh.sheet)) || null };
+}
+function fvSum(books, day) {   // 시트의 총액 줄(엑셀이 저장한 값)
+  const { x } = fvShotSheet(books, day), s = x && x.f && x.f.sheets[FV.tab]; if (!s) return '';
+  const v = n => n == null ? '-' : bxN(Math.round(n)), blank = s.rows.filter(q => q.fare == null).length, off = s.net != null && Math.abs(s.net - s.sum) > 0.5;
+  return `<div class="dvs"><div><small>${x.month} ${esc(s.label)} 공급가액</small><b>${v(s.net)}</b></div><div><small>부가세</small><b>${v(s.vat)}</b></div><div><small>총액</small><b>${v(s.total)}</b></div><div><small>금액 빈 칸</small><b>${blank}건</b></div></div>${off ? `<div class="warn">합계 줄의 공급가액(${v(s.net)})이 줄마다 더한 값(${v(s.sum)})과 달라요.</div>` : ''}`;
+}
+function fvStrip(books, day) {
+  const n = LAY ? 9 : 4, end = FV.end || kstToday(), shown = []; for (let i = n - 1; i >= 0; i--) shown.push(addDay(end, -i));
+  const count = d => books.reduce((a, x) => a + (x.f && x.f.sheets[FV.tab] ? x.f.sheets[FV.tab].rows.filter(q => fvDate(q) === d).length : 0), 0);
+  const btn = d => { const on = !FV.all && d === day, c = count(d); return `<button class="dvd ${on ? 'on' : ''}" data-a="fvday" data-v="${d}" aria-pressed="${on}">${Ship.md(d)}<small>${c ? c + '건' : '없음'}</small></button>`; };
+  return `<div class="dvt"><button class="dvn" data-a="fvmove" data-v="-${n}" aria-label="앞 날짜">◀</button>${shown.map(btn).join('')}<button class="dvn" data-a="fvmove" data-v="${n}" aria-label="뒤 날짜">▶</button><input type="date" id="in_frday" aria-label="날짜 고르기" value="${day}">${books.map(x => `<button class="dvd ${FV.all === x.tag ? 'on' : ''}" data-a="fvall" data-v="${x.tag}" aria-pressed="${FV.all === x.tag}">${x.month} 전체<small>${x.f && x.f.sheets[FV.tab] ? x.f.sheets[FV.tab].rows.length + '건' : '…'}</small></button>`).join('')}</div>`;
+}
+function fvDraw() {   // 화면을 다시 그릴 때와 장부를 새로 읽었을 때
+  const box = $('frv'); if (!box) return; const books = fvBooks(), ready = SK.list && books.every(x => !x.wait || x.bad);
+  const f = box.contains(document.activeElement) ? { ...document.activeElement.dataset, id: document.activeElement.id } : null;
+  if (FV.all && !books.some(x => x.tag === FV.all)) FV.all = '';
+  const day = FV.day || (ready ? fvLast(books) : kstToday()), errs = (SK.err ? `<div class="${SK.list ? 'lb' : 'warn'}">${SK.list ? '새로 저장했는지 확인하지 못했어요' : '장부 목록을 못 불러왔어요'} · ${esc(SK.err)}</div>` : '')
+    + books.filter(x => x.bad).map(x => `<div class="warn" role="alert">${x.month} 운반비 장부: ${esc(x.bad)} <button class="bt sm" data-a="fvre">다시</button></div>`).join('');
+  if (SK.list && !books.length) { box.innerHTML = `${errs}<div class="cd dvc"><div class="lb">노트북이 운반비 장부를 아직 안 올렸어요.</div></div>`; return; }
+  const count = k => ready ? fvRows(k, books, day).length : '…';
+  const tabs = `<div class="chips" role="group" aria-label="운반비 시트">${DayBook.FR_KEYS.map(k => `<button class="fc ${k === FV.tab ? 'on' : ''}" data-a="fvtab" data-v="${k}" aria-pressed="${k === FV.tab}">${esc(fvName(k, books))} ${count(k)}</button>`).join('')}</div>`;
+  const by = `<div class="chips">${[['ship', '상차일로 보기'], ['arr', '도착일로 보기']].map(([k, t]) => `<button class="bt sm ${FV.by === k ? 'bp' : ''}" data-a="fvby" data-v="${k}" aria-pressed="${FV.by === k}">${t}</button>`).join('')}</div>`;
+  let cards = '<div class="cd dvc"><div class="lb" role="status">운반비 장부를 읽는 중…</div></div>';
+  if (ready) {
+    const rows = fvRows(FV.tab, books, day), title = FV.all ? books.find(x => x.tag === FV.all).month : '';
+    if (FV.tab === 'all') {   // 총운반비는 업체별 두 칸으로 나눠 보임
+      const two = ['c1', 'c2'].map(k => [k, fvName(k, books)]), in1 = n => q => q.co.startsWith(n), rest = rows.filter(q => !two.some(([, n]) => in1(n)(q)));
+      cards = two.map(([k, n]) => fvCard('split', books, day, `${n} 운반비`, rows.filter(in1(n)), title) + fvPend(k, day, books)).join('') + (rest.length ? fvCard('all', books, day, '그 밖', rest, title) : '');
+    } else cards = fvCard(FV.tab, books, day, `${fvName(FV.tab, books)} 시트`, rows, title) + fvPend(FV.tab, day, books);
+  }
+  const shot = fvShotSheet(books, day), { b, s } = shot, name = `${shot.x ? shot.x.month + ' ' : ''}${fvName(FV.tab, books)} 원본`;
+  const prev = `<div class="cd dvc"><div class="dvh"><h3>${esc(name)}</h3><span class="lb">${s ? esc(s.sheet) + ' · 실제 엑셀에서 뽑은 그림' : ''}</span><span class="skb">${cpBtns('fvcp', b, s)}</span></div>
+  <div class="lb" role="status" id="fvmsg" ${FV.msg ? '' : 'hidden'}>${esc(FV.msg)}</div>${s && s.key && !s.fresh ? '<div class="lb">장부가 바뀌어 새 그림을 뽑는 중이에요. 앞서 뽑은 그림이에요.</div>' : ''}
+  <button class="dvpic" data-a="fvbig" data-pic="${s && s.key ? esc(b.rel + '|' + s.key) : ''}" ${b ? '' : 'disabled'} aria-label="${esc(name)} 크게 보기"><span class="lb">${s && s.key ? '그림을 불러오는 중…' : b ? '그림이 아직 없어요. 누르면 장부가 열려요.' : '장부가 아직 없어요.'}</span><i>누르면 크게</i></button></div>`;
+  box.innerHTML = `${errs}${tabs}${fvStrip(books, day)}${by}${ready ? fvCheck(books) + fvSum(books, day) : ''}${cards}${prev}<div class="lb">서버에 올라온 두 달(${books.map(x => x.month).join(', ')})만 볼 수 있어요.</div>`;
+  if ($('bxfiles')) $('bxfiles').innerHTML = bxListHtml();
+  if (f) { const e = f.id ? $(f.id) : [...box.querySelectorAll(`[data-a="${f.a}"]`)].find(x => x.dataset.v === f.v); if (e) e.focus({ preventScroll: true }); }
+  dvPics(); if (fvOn() && !ready) fvLoad();
+}
+async function fvClick(a, b) {
+  const v = b.dataset.v;
+  if (a === 'fvgo') { BX.tab = 'fr'; BX.open = false; go('book'); return; }
+  if (a === 'fvtab') { FV.tab = v; FV.msg = ''; fvDraw(); }
+  else if (a === 'fvday') { FV.day = v; FV.all = ''; FV.msg = ''; fvDraw(); }
+  else if (a === 'fvall') { FV.all = v; FV.msg = ''; fvDraw(); }
+  else if (a === 'fvmove') { const e = addDay(FV.end || kstToday(), +v); FV.end = e >= kstToday() ? null : e; fvDraw(); }
+  else if (a === 'fvby') { FV.by = v; FV.msg = ''; fvDraw(); }
+  else if (a === 'fvre') { Object.values(FV.m).forEach(m => { m.tried = m.err = ''; m.key = ''; m.f = null; }); SK.at = 0; SK.err = ''; fvDraw(); }
+  else {
+    const books = fvBooks(), { b: book, s } = fvShotSheet(books, FV.day || fvLast(books)); if (!book) return;
+    if (a === 'fvbig') await openXl({ rel: book.rel, sheet: s ? s.sheet : undefined });
+    else if (s) await copySheet(b, book, s, SK.list, t => { FV.msg = t; const e = $('fvmsg'); if (e) { e.textContent = t; e.hidden = !t; } });
+  }
+}
+document.addEventListener('change', e => { const t = e.target; if (!t || t.id !== 'in_frday' || !/^\d{4}-\d\d-\d\d$/.test(t.value)) return; FV.day = t.value; FV.all = ''; FV.end = t.value >= kstToday() ? null : t.value; fvDraw(); });
 // ---- [장부] 탭 1단계(설계 72): 서버에 올라온 생산일보 엑셀을 그대로 읽어 제품·줄로 보임. 보기만, 쓰기 없음 ----
 const BX_TABS = [['stock', '재고'], ['day', '생산일보'], ['out', '출고내역'], ['fr', '운반비'], ['jn', '일지']], BX_BOOKS = { out: ['a0', 'a1', 'b0', 'b1', 'p'], fr: ['f0', 'f1'], jn: ['d0', 'd1'] }, BX_N = 22;
 const BX = { tab: 'day', co: 'a', open: false, sel: { a: '', b: '' }, fac: {}, all: false, more: false, q: '', y: 0, bk: {} };   // open 폰에서 제품 하나를 보는 중 · sel 'd:이름'(분말)·'w:이름'(액상)·'o:시트'(총괄표에 없음) · bk 회사별 읽은 장부
@@ -2694,7 +2813,7 @@ const bxRe = '<button class="bt sm" data-a="bxre">다시</button>';
 function bxDraw() {   // 화면을 다시 그릴 때와 장부를 새로 읽었을 때
   const box = $('bkb'); if (!box) return; const f = box.contains(document.activeElement) ? document.activeElement : null, fd = f && { ...f.dataset }, old = box.querySelector('.scr'), y = old ? old.scrollTop : null;
   if (BX.tab === 'stock') { if (!$('stk') || !box.contains($('stk'))) { box.innerHTML = `<div class="cd bxs">${bxSeg()}${stockBox()}</div>`; } return; }
-  if (BX.tab === 'out') { if (!$('dvbox') || !box.contains($('dvbox'))) box.innerHTML = dvBox() + '<div id="bxfiles"></div>'; $('bxfiles').innerHTML = bxListHtml(); dvDraw(); } else box.innerHTML = BX.tab === 'day' ? bxDayHtml() : bxListHtml();
+  if (BX.tab === 'out') { if (!$('dvbox') || !box.contains($('dvbox'))) box.innerHTML = dvBox() + '<div id="bxfiles"></div>'; $('bxfiles').innerHTML = bxListHtml(); dvDraw(); } else if (BX.tab === 'fr') { if (!$('frv') || !box.contains($('frv'))) box.innerHTML = fvBox() + '<div id="bxfiles"></div>'; $('bxfiles').innerHTML = bxListHtml(); fvDraw(); } else box.innerHTML = BX.tab === 'day' ? bxDayHtml() : bxListHtml();
   const now = box.querySelector('.scr'); if (now && y != null) now.scrollTop = y;
   if (fd && fd.a) { const e = [...box.querySelectorAll(`[data-a="${fd.a}"]`)].find(x => x.dataset.v === fd.v); if (e) e.focus({ preventScroll: true }); }
   if (f && f.id === 'in_bxq') { const e = $('in_bxq'), n = f.selectionStart; if (e) { e.focus({ preventScroll: true }); try { e.setSelectionRange(n, n); } catch (x) {} } }
@@ -2702,7 +2821,7 @@ function bxDraw() {   // 화면을 다시 그릴 때와 장부를 새로 읽었�
 }
 async function bxLoad(age = SK_AGE) {   // 목록은 오래됐을 때만, 엑셀은 저장한 때가 바뀌었을 때만
   if (!bxOn() || BX.tab === 'stock') return; if (skStale(age)) { await skList(); Object.values(BX.bk).forEach(m => { m.bad = ''; }); if ($('bkb')) bxDraw(); return; }
-  if (BX.tab !== 'day' || !SK.list) return; const tag = bxTag();
+  if (BX.tab === 'fr') await fvLoad(age); if (BX.tab !== 'day' || !SK.list) return; const tag = bxTag();
   if (await bkRead(tag) && $('bkb') && BX.tab === 'day' && bxTag() === tag) { bxDraw(); drawHead(); }
 }
 function bkRead(tag) {   // 생산일보 한 권 읽기. 새로 읽었거나 실패했으면 true. [장부] 탭과 홈 재고가 함께 씀
@@ -3698,6 +3817,7 @@ document.addEventListener('click', async e => {
   if (a.startsWith('xl')) { await xlClick(a, b); return; }
   if (a.startsWith('sk')) { await skClick(a, b); return; }
   if (a.startsWith('dv')) { await dvClick(a, b); return; }
+  if (a.startsWith('fv')) { await fvClick(a, b); return; }
   if (a.startsWith('bx')) { await bxClick(a, b); return; }
   if (a === 'reset') { S = SEED(); demoSave(); DEMO_LAPTOP = DEMO_SCHEMA = DEMO_REJECT = false; REJ = null; clearTimeout(sigTimer); DEFER = AGAIN = false; setSeen(new Date().toISOString()); try { localStorage.removeItem(FRESH_KEY); } catch (e) {} await refresh(); return; }
   if (a === 'import') { await runImport(false); return; }
