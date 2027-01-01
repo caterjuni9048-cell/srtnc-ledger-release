@@ -73,7 +73,7 @@
     const H = {}; for (let i = 2; i <= 30; i++) { const k = FR_HEAD[sq(val(col(i), head))]; if (k && !H[k]) H[k] = col(i); }
     if (!H.ship || !H.item || !H.car || !H.fare) return null;
     let max = head; for (const k of cells.keys()) { const r = +k.replace(/^[A-Z]+/, ''); if (r > max) max = r; }
-    const rows = [], top = { head, cols: { no: H.no || '', memo: H.memo || '', car: H.car, tons: H.tons || '', fare: H.fare } }; let end = 0;
+    const rows = [], top = { head, cols: { no: H.no || '', memo: H.memo || '', car: H.car, tons: H.tons || '', fare: H.fare }, by: H.by || '' }; let end = 0;
     for (let r = head + 1; r <= max; r++) {
       if (sq(val('A', r)) === '합계') { end = r; break; }
       const at = k => H[k] ? val(H[k], r) : '', t = k => words(at(k));
@@ -150,6 +150,21 @@
     }
     return out;
   }
+  // ---- 운반비에서 고칠 칸·확인할 칸(설계 118). 띠의 수와 표의 칠이 모두 이 결과를 씀 ----
+  const FR_ASK = { by: '물류업체', car: '차량번호', tons: '톤수', no: '송장번호' };
+  /** f = 운반비 시트들, o = { fare 금액을 볼 달인지, diff freightDiff 결과 } → Map(줄 → { fix, ask, wait }). fix: 'fare'|'diff', wait: 걸어 둔 고침이 채울 칸. 걸린 것이 없는 줄은 안 나옴 */
+  function freightSpots(f, o = {}) {
+    const S = f.sheets, key = q => [q.ship, q.no, q.car, q.item].map(sq).join('|'), out = new Map(), at = q => q.sheet + '|' + q.r, off = new Set((o.diff || []).map(d => at(d.q)));
+    const pk = S.pk && new Set(S.pk.rows.map(key)), parcel = q => pk ? (S.pk.sheet === q.sheet || pk.has(key(q))) : /택배|화물/.test(q.by);
+    for (const s of Object.values(S)) for (const q of s.rows) {
+      const e = q.ed, run = e && ['대기', '교체중'].includes(e.status), to = k => run && k in e.sets ? e.sets[k] : null, x = { fix: [], ask: [], wait: [] };
+      if (o.fare && q.fare == null) (edFare(to('fare')) != null ? x.wait : x.fix).push('fare');
+      if (off.has(at(q))) x.fix.push('diff');
+      for (const k of Object.keys(FR_ASK)) if (q.top && (k === 'by' ? q.top.by : q.top.cols[k]) && !sq(q[k]) && (k === 'by' || !parcel(q))) (sq(to(k)) ? x.wait : x.ask).push(k);
+      if (x.fix.length || x.ask.length || x.wait.length) out.set(q, x);
+    }
+    return out;
+  }
   // ---- 비고 글씨색(설계 110). 노트북 ledger_core.hot 과 같은 규칙(tests/memo_hot.json 으로 함께 시험) ----
   const NUM_ = String.raw`[^/,]*[^\s/,\d-]\s*-\s?\d+(?:\s*,\s*-\d+)*(?![\d.])(?:\s*<[^<>/\s]+>)?`, AMT_ = String.raw`[\d,.]+\s*(?:톤|말|포|세트|set|kg|장|통|box)`;
   const USUAL = new RegExp(String.raw`^(?:${NUM_}|약?\s*${AMT_}(?:\s*생산\s*완료)?|입고\s*(?:\(\s*${AMT_}\s*\)|${AMT_}|확인)?|\S+\s입고|\S*물류|\S*(?:화물|택배)(?:\(\S+?\))?(?:\s\S+\d+)?)$`, 'i'), SELF = new Set();   // 회사 이름은 코드에 안 적음(공개 저장소): 공장·물류회사 이름은 usual 로 받음
@@ -162,6 +177,6 @@
   }
   /** 늘 적히는 공장·물류회사 이름(서버 설정과 장부에서 읽은 것) */
   function usual(names) { for (const n of names || []) if (typeof n === 'string' && n.trim()) SELF.add(n.trim()); }
-  const api = { hot, usual, ED_KIND, edGet, edKey, edited, edFare, monthOf, journalDays, sheetRows, ledger, made, FR_KEYS, FR_WHAT, freight, freightDiff };
+  const api = { hot, usual, FR_ASK, freightSpots, ED_KIND, edGet, edKey, edited, edFare, monthOf, journalDays, sheetRows, ledger, made, FR_KEYS, FR_WHAT, freight, freightDiff };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.DayBook = api;
 })(this);
