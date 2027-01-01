@@ -77,7 +77,7 @@ function freshUndo() { const u = FRK.undo; FRK.undo = null; hideToast(); if (!u)
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.71.0';
+const APP_VERSION = '0.71.1';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -690,12 +690,12 @@ function putChip(j) {
 }
 // 완료(설계 76) = 지금 내용의 출고증을 보냈고 장부에도 들어간 건. 손볼 것(바뀜·빈 칸·저장 안 한 수정)이 있으면 아님
 const jobDone = j => slipChip(j)[1] === '출고증 보냄' && ['보냄', '전부터'].includes(slipSt(j)) && (putChip(j) || [])[0] === 'ok' && !chgOf(j) && !aiOf(j) && !pvMiss(j) && !draftOf(j.id);
-function jobRow(j, fresh, sel, nx) {   // nx = 다른 날의 건(누르면 그날로). 배차를 읽는 컴퓨터용에서는 배차도 보임
+function jobRow(j, fresh, sel) {
   const it = j.items || [], d = (n, v) => `${n} ${v ? Ship.md(v) : '미정'}`, L = d('상차', j.load_date), A = `${d('도착', j.arrive_date)} ${esc(j.arrive_time || '')}`.trim();
   const when = PV.chk ? `${L} → ${A}` : PV.by === 'load_date' ? A : `${L}${j.arrive_time ? ' · ' + esc(j.arrive_time) : ''}`;
   const nw = needWhy(j), chips = [nw.length ? nw.some(whyFix) ? ['fix', '고쳐야 해요'] : ['need', '확인 필요'] : null, chgOf(j) ? CHG_CHIP : null, aiOf(j) ? AI_CHIP : null, pvMiss(j) ? ['am', `빈 칸 ${Ship.missing(j).length}`] : null, draftOf(j.id) ? ['am', '저장 안 한 수정'] : null, slipChip(j), putChip(j)].filter(Boolean), done = jobDone(j);
   if (done) chips.unshift(['dn', '✓ 완료']);
-  return `<button class="pvr ${facTone(j.factory)}${fresh ? ' fresh' : ''}${sel ? ' sel' : ''}${PV.hit === String(j.id) ? ' hit' : ''}${done ? ' done' : ''}" data-a="${nx ? 'pvnext' : 'pvopen'}" data-j="${esc(j.id)}"${LAY && !nx ? ` aria-pressed="${!!sel}"` : ''}><span class="bd"><b>${esc(jobName(j))}</b><span>${itemLines(j)}</span><span class="lb">${esc(j.factory || '공장 미정')}${j.ship_type ? ' · ' + esc(j.ship_type) : ''} · ${when}</span><span class="cs">${nx && D.cars ? carChip(j) : ''}${chips.map(([c, t]) => `<span class="chip ${c}">${esc(t)}</span>`).join('')}<span data-bzj="${esc(j.id)}">${(z => z ? `<span class="chip ${z[0]}">${z[1]}</span>` : '')(bzChip(j))}</span></span>${nw.some(whyFix) ? PV.chk === 'need' ? '' : whyLine(whyRows(j)) : ''}${PV.chk === 'need' && nw.some(whyFix) ? '' : nw.filter(x => !whyFix(x)).map(x => whySpan(x.text)).join('')}</span><span class="ar" aria-hidden="true">›</span></button>`;
+  return `<button class="pvr ${facTone(j.factory)}${fresh ? ' fresh' : ''}${sel ? ' sel' : ''}${PV.hit === String(j.id) ? ' hit' : ''}${done ? ' done' : ''}" data-a="pvopen" data-j="${esc(j.id)}"${LAY ? ` aria-pressed="${!!sel}"` : ''}><span class="bd"><b>${esc(jobName(j))}</b><span>${itemLines(j)}</span><span class="lb">${esc(j.factory || '공장 미정')}${j.ship_type ? ' · ' + esc(j.ship_type) : ''} · ${when}</span><span class="cs">${chips.map(([c, t]) => `<span class="chip ${c}">${esc(t)}</span>`).join('')}<span data-bzj="${esc(j.id)}">${(z => z ? `<span class="chip ${z[0]}">${z[1]}</span>` : '')(bzChip(j))}</span></span>${nw.some(whyFix) ? PV.chk === 'need' ? '' : whyLine(whyRows(j)) : ''}${PV.chk === 'need' && nw.some(whyFix) ? '' : nw.filter(x => !whyFix(x)).map(x => whySpan(x.text)).join('')}</span><span class="ar" aria-hidden="true">›</span></button>`;
 }
 function pvItems() {   // 지금 목록에 보일 건, 보이는 차례대로
   if (PV.chk) { const l = PV_CHK[PV.chk][1](pvVis()), key = j => pvDate(j) || ''; return ['fresh', 'need'].includes(PV.chk) ? l : l.slice().sort((a, b) => key(a).localeCompare(key(b))); }
@@ -752,7 +752,7 @@ function pvAct(a, b) {
   if (el) el.focus({ preventScroll: true });   // 다시 그려도 누른 자리 그대로(키보드)
 }
 // ---- 빈 날 화면 + 큰 달력(설계 108). 읽기만 함. 센 수와 눌러서 나오는 목록은 같은 함수(PV_CHK) ----
-const ED_DAYS = 3, ED_MAX = 6, ED_CELL = 4;
+const ED_DAYS = 5, ED_CELL = 4;
 const pvDays = vis => [...new Set([...vis.map(pvDate).filter(Boolean), ...WDL.filter(x => wdFac(x)).map(x => x.day)])].sort();   // 무엇이든 있는 날
 const edSee = () => LAY && TAB === 'pending' && !!PV && !PV.big && !PV.chk && !pvOn(PV.day).length;   // 오른쪽이 빈 날 화면일 때
 const edGo = l => carAhead(l).filter(j => carOf(j).k !== '취소'), edCar = (l, ...k) => edGo(l).filter(j => k.includes(carOf(j).k));
@@ -779,15 +779,14 @@ function edTodo(vis) {
     + (LAY ? edRow('car0', vis, '배차 전') + edRow('car1', vis, '배차 답·차 확인이 남음') : '') + edRow('nomake', vis, '출고증이 아직 없음') + edRow('nosend', vis, '출고증을 만들고 안 보냄') + edRow('resend', vis, '내용이 바뀌어 출고증을 다시 보낼 것');
   return `<div class="cd edc" id="edtodo"><div class="top"><b>미리 해 둘 일</b><span class="lb">${go.length ? `오늘부터 상차할 출고 ${go.length}건` : ''}</span></div>${h ? `<div>${h}</div>` : no.length ? '' : `<div class="lb">${go.length ? '미리 할 일이 없어요.' : '오늘부터 상차할 출고가 없어요.'}</div>`}${no.length ? `<div class="warn">${no.join(', ')}은 확인 불가: 지금 못 읽었어요.</div>` : ''}</div>`;
 }
-function edNext(vis, fr) {   // 고른 날 뒤의 업무를 날짜별로. 없으면 ''
-  const t = kstToday(), ds = pvDays(vis).filter(d => d > PV.day); let h = '', n = 0, i = 0;
-  for (; i < ds.length && i < ED_DAYS; i++) {
-    const d = ds[i], l = pvOn(d).sort((a, b) => `${a.factory || ''}|${a.ship_type || ''}`.localeCompare(`${b.factory || ''}|${b.ship_type || ''}`, 'ko')), o = wdOn(d); if (n && n + l.length > ED_MAX) break;
-    const cut = l.slice(0, ED_MAX), ton = tonSum(l), w = [['m', '생산'], ['i', '입고'], ['o', '자동 등록']].map(([k, s]) => [s, o.filter(x => x.k === k).length]).filter(x => x[1]).map(x => x.join(' ')).join(' · ');
-    n += cut.length; h += `<div class="edd"><button class="edh" data-a="pvday" data-v="${d}"><b>${Ship.md(d)}${d === t ? ' 오늘' : d === addDay(t, 1) ? ' 내일' : ''}</b><i>${l.length + o.length}건</i>${w ? `<span>${w}</span>` : ''}<em>${ton ? tonsText(ton) : ''}</em><span class="ar" aria-hidden="true">›</span></button>${cut.map(j => jobRow(j, fr.has(j.id), false, true)).join('')}${l.length > cut.length ? `<button class="bt" data-a="pvday" data-v="${d}">이날 ${l.length - cut.length}건 더 보기</button>` : ''}</div>`;
-  }
-  const rest = ds.slice(i); if (rest.length) h += `<button class="bt" data-a="pvday" data-v="${rest[0]}">그 뒤 ${rest.reduce((a, d) => a + pvOn(d).length + wdOn(d).length, 0)}건 · ${Ship.md(rest[0])}부터 보기</button>`;
-  return h && `<div class="col" id="ednext"><div class="sec">다음 ${askOn() && PV.by === 'load_date' ? '업무' : pvWord()}</div>${h}</div>`;
+function edNext(vis, fr) {   // 고른 날 뒤의 업무를 날짜별 한 줄로(이미 그 날짜에 있는 건이라 카드로 안 늘어놓음). 누르면 그날. 없으면 ''
+  const t = kstToday(), wk = askOn() && PV.by === 'load_date', ds = pvDays(vis).filter(d => d > PV.day), cut = ds.slice(0, ED_DAYS), rest = ds.slice(ED_DAYS), cnt = d => pvOn(d).length + wdOn(d).length;
+  const line = d => {
+    const l = pvOn(d), o = wdOn(d), ton = tonSum(l), fx = l.filter(needFix).length, nd = l.filter(j => !needFix(j) && (needJob(j) || fr.has(j.id))).length + o.filter(x => x.need).length;
+    const w = [...new Set(l.map(j => j.company || '회사 미정'))].concat([['m', '생산'], ['i', '입고'], ['o', '자동 등록']].map(([k, s]) => [s, o.filter(x => x.k === k).length]).filter(x => x[1]).map(x => x.join(' '))).join(' · ');
+    return `<button class="edh${fx || nd ? ' ck' : ''}" data-a="pvday" data-v="${d}"><b>${Ship.md(d)}${d === t ? ' 오늘' : d === addDay(t, 1) ? ' 내일' : ''}</b><i>${cnt(d)}건</i><span class="edn">${esc(w)}</span>${fx ? `<span class="chip fix">고칠 것 ${fx}</span>` : ''}${nd ? `<span class="chip need">확인할 것 ${nd}</span>` : ''}<em>${ton ? tonsText(ton) : ''}</em><span class="ar" aria-hidden="true">›</span></button>`;
+  };
+  return cut.length ? `<div id="ednext"><div class="sec">${wk ? '날짜로 옮겨진 업무' : '다음 ' + pvWord()} <span class="lb">누르면 그날로 가요</span></div>${cut.map(line).join('')}${rest.length ? `<button class="bt" data-a="pvday" data-v="${rest[0]}">그 뒤 ${rest.reduce((a, d) => a + cnt(d), 0)}건 · ${Ship.md(rest[0])}부터 보기</button>` : ''}</div>` : '';
 }
 function edLast(vis) {
   const l = edPast(vis), t = kstToday(), no = D.outsErr || D.putsBad, ok = l.filter(edDone).length; if (!l.length) return '';
