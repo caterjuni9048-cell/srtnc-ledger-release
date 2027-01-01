@@ -77,7 +77,7 @@ function freshUndo() { const u = FRK.undo; FRK.undo = null; hideToast(); if (!u)
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.64.0';
+const APP_VERSION = '0.65.0';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -284,6 +284,7 @@ const DemoAPI = {
     Object.assign(j, patch); if (items) j.items = items;
     demoSave();
   },
+  async savePrint(id, key, e) { if (window.__demoPrintFail) throw new Error('시험: 저장 실패'); const j = S.jobs.find(x => x.id === id), p = { ...(j.slip_print || {}) }; if (e) p[key] = JSON.parse(JSON.stringify(e)); else delete p[key]; j.slip_print = p; demoSave(); },
   async savePlt(id, rows) { if (window.__demoPltFail) throw new Error('시험: 저장 실패'); const j = S.jobs.find(x => x.id === id);
     for (const r of rows) { const x = j && j.items.find(y => y.id === r.id && y.qty === r.qty && y.unit === r.unit && (y.pallets ?? null) === r.was); if (!x) throw Object.assign(new Error(r.name), { stale: true }); x.pallets = r.pallets; r.done = true; } demoSave(); },
   async removeJob(id) {   // 서버 ship_job_remove 와 같은 규칙
@@ -541,6 +542,7 @@ const CloudAPI = {
   async outAdd(o) { return CloudAPI.rpc('ship_slip_out_add', { p_job: o.job_id, p_key: o.item_key, p_rev: o.rev, p_how: o.how, p_name: o.file_name, p_content: o.content }); },
   async freshSettings() { const { data, error } = await sb.from('ship_settings').select('data'); if (error) throw error; SETTINGS = (data && data[0] && data[0].data) || {}; },
   async rpc(fn, args) { const { data, error } = await sb.rpc(fn, args); if (error) throw error; return data; },
+  async savePrint(id, key, e) { return CloudAPI.rpc('ship_slip_print', { p_job: id, p_key: key, p_edit: e }); },   // 출고증만 고쳐 쓴 글(SQL 057). 건의 다른 칸·판 번호는 안 바뀜
   async saveJob(job, patch, items, ver) {   // ver: 이 판일 때만 저장(다른 기기가 방금 고친 것을 덮지 않게)
     const diff = Object.keys(patch).filter(k => (patch[k] ?? '') !== (job[k] ?? ''));   // 실제로 바꾼 칸만 '준이 고침'
     const edited = [...new Set([...(job.user_edited || []), ...diff])];
@@ -4382,7 +4384,7 @@ const keyIn = j => x => itemKey(j, x, j.items.indexOf(x));
 const paperKeys = j => wholeJob(j) ? [jobForm(j) ? '*' : '~'] : (j.items || []).map(keyIn(j));
 function paperNow(j, key, ks) {   // 지금 그 출고증에 찍힐 값. ks = 전에 그 장에 넣은 품목(차가 여러 대일 때)
   const its = j.items || [], it = its.find(x => keyIn(j)(x) === key), more = looseOf(j).filter(x => x !== it);
-  return SlipMake.paperContent(j, key === '*' || key === '~' ? its : [it, ...(tonsOf(j).length < 2 ? more : more.filter(x => ks.includes(keyIn(j)(x))))], keyIn(j), key === '*', x => ownText(ownUsed(j, x)));
+  return SlipMake.paperContent(j, key === '*' || key === '~' ? its : [it, ...(tonsOf(j).length < 2 ? more : more.filter(x => ks.includes(keyIn(j)(x))))], keyIn(j), key === '*', x => ownText(ownUsed(j, x)), key);
 }
 function outStates(j) {   // 내보낸 출고증마다 마지막 것 [{key, out, diff}]
   if (FM.st !== 'ok' || !FM.list.length || !outsOf(j).length) return [];   // 양식 목록을 알아야 한 장 단위를 앎
@@ -4621,7 +4623,7 @@ function slipLibs() {   // 처음 쓸 때만 받음(약 4MB). 실패하면 다�
   return LIBS;
 }
 const siteNames = j => D.jobs.concat(D.removed).filter(x => x.id !== j.id).map(x => x.site_name).filter(Boolean);
-async function makeSlip(j, it, okNo, picks, wet) {   // wet: 말통만 있는 건 { form: 고른 양식 이름 }.
+async function makeSlip(j, it, okNo, picks, wet, onPrint) {   // wet: 말통만 있는 건 { form: 고른 양식 이름 }.
   // it 가 없으면 건 전체를 한 장으로. picks: 차가 여러 대일 때 이 장에 넣기로 고른 품목
   let extra = [], left = [], wf = null;
   if (wet) {
@@ -4646,18 +4648,22 @@ async function makeSlip(j, it, okNo, picks, wet) {   // wet: 말통만 있는 �
   if ((lay.not_for || []).some(x => x && String(j.company || '').includes(x))) throw new SlipMake.SlipStop('이 회사 출고증은 양식이 달라 아직 앱에서 못 만들어요');   // 회사 이름은 양식 묶음(비공개)에만
   if ((lay.only_for || []).length && !lay.only_for.some(x => String(j.company || '').includes(x))) throw new SlipMake.SlipStop('이 회사는 이 양식을 쓰는 회사가 아니에요. 회사 이름을 확인해 주세요');
   if (!it && (lay.per !== 'job' || canon(lay.names) !== canon(d.names))) throw new Error('양식 이름표가 안 맞아요. 만들지 않았어요');
-  const vals = it ? SlipMake.values(j, it, lay, extra, { own }) : SlipMake.refineValues(j, lay);
+  const on0 = wet || !it ? j.items : [it, ...extra], key = wet ? '~' : it ? keyIn(j)(it) : '*', pe = SlipMake.printEdit(j, key, on0), edit = pe && !pe.stale ? pe.rows : null;   // 출고증만 고쳐 쓴 것(설계 104)
+  const P = { key, base: SlipMake.printBase(on0), rows: SlipMake.printRows(j, on0, lay, own), max: 0, refine: lay.kind === 'refine', on: edit, stale: pe && pe.stale ? pe.rows : null, real: on0.map(qtyName).join(' · ') };
+  try { P.max = SlipMake.printMax(lay); } catch (e) {}   // 품목 줄 자리를 모르는 옛 양식은 고쳐 쓰기 없음
+  if (onPrint) onPrint(P);
+  const vals = it ? SlipMake.values(j, it, lay, extra, { own, edit }) : SlipMake.refineValues(j, lay, edit);
   if (!it && okNo !== vals.site.v && SlipMake.siteNoOk(vals.site.v) && siteNames(j).includes(vals.site.v)) { const e = new SlipMake.SlipStop(`${vals.site.v}은(는) 다른 건에도 있는 현장명이에요. 그대로 써도 되면 아래를 눌러 주세요`); e.code = 'no'; throw e; }
   const items = SlipMake.place(vals, lay), gulim = items.some(x => x.font === 'g'), [L, G] = await Promise.all([slipLibs(), gulim ? gulimFont() : null]);
   const img = await createImageBitmap(new Blob([unb64(d.png)], { type: 'image/png' })), c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
   SlipMake.drawPreview(c.getContext('2d'), img, items, lay, { d: 'SlipDotum', g: gulim ? 'SlipGulim' : '' });
   const png = await new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(new Error('미리보기 그림을 못 만들었어요')), 'image/png'));
   const pdf = await SlipMake.makePdf(unb64(d.pdf), { d: L.font, g: G }, items, L.lib, L.fk), xlsx = await SlipMake.makeXlsx(unb64(d.xlsx), lay, vals, `app:${j.id}`);
-  const key = wet ? '~' : it ? keyIn(j)(it) : '*', R = outRev(j, key, SlipMake.paperContent(j, wet || !it ? j.items : [it, ...extra], keyIn(j), !it, x => ownText(ownUsed(j, x))));
-  const name = (it ? SlipMake.fileName(lay.maker, own ? own.name : f.product, it, j, extra, own ? [] : lay.alias) : SlipMake.refineFileName(lay, j)) + SlipMake.revTail(R.rev), F = (b, ext, type) => new File([b], `${name}.${ext}`, { type });
+  const R = outRev(j, key, SlipMake.paperContent(j, wet || !it ? j.items : [it, ...extra], keyIn(j), !it, x => ownText(ownUsed(j, x)), key));
+  const name = (edit ? SlipMake.printFileName(lay.maker, it ? own ? own.name : f.product : (SlipMake.jobRow(lay, j.items[0].product) || {}).short || f.product, j, edit, P.rows[0]) : it ? SlipMake.fileName(lay.maker, own ? own.name : f.product, it, j, extra, own ? [] : lay.alias) : SlipMake.refineFileName(lay, j)) + SlipMake.revTail(R.rev), F = (b, ext, type) => new File([b], `${name}.${ext}`, { type });
   const ton = it && !wet ? SlipMake.noteTon(j) : null;
   const on = (wet || !it ? j.items : [it, ...extra]).filter(x => x.unit !== '톤'), re = on.filter(x => SlipMake.printName(x) !== String(x.product || '').trim());
-  return { product: own ? own.name : f.product, keys: (wet || !it ? j.items : [it, ...extra]).map(keyIn(j)), names: (it ? re.map(x => `${String(x.product).trim()} → ${SlipMake.printName(x)}`) : j.items.filter(x => !ownUsed(j, x) && !Object.prototype.hasOwnProperty.call(lay.names, String(x.product || '').trim())).map(x => `${String(x.product).trim()} → ${SlipMake.jobRow(lay, x.product).name}`)), warn: [...(on.length && NM.st !== 'ok' ? ['정식명 목록을 못 읽어서 품명을 건에 적힌 그대로 찍었어요. 닫고 다시 열면 또 읽어요'] : []), ...vals._warn, ...sameNo(j, vals._no), ...(left.length ? [`이 장에 안 넣은 품목: ${left.map(qtyName).join(', ')} — 다른 장에 넣었는지 확인해 주세요`] : [])], info: vals._no && !wet && tonsOf(j).length > 1 ? `차가 ${tonsOf(j).length}대라 출고번호를 나눠 찍어요: ${tonsOf(j).map(x => SlipMake.shipNo(j, x)).join(' · ')} (이 장은 ${vals._no})` : '', ask: ton && ton !== Number(it.qty) ? ton : null, name, rev: R.rev, con: R.con, chg: R.diff, was: R.last, png: F(png, 'png', 'image/png'), pdf: F(pdf, 'pdf', 'application/pdf'), xlsx: F(xlsx, 'xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') };
+  return { product: own ? own.name : f.product, keys: (wet || !it ? j.items : [it, ...extra]).map(keyIn(j)), names: edit ? [] : (it ? re.map(x => `${String(x.product).trim()} → ${SlipMake.printName(x)}`) : j.items.filter(x => !ownUsed(j, x) && !Object.prototype.hasOwnProperty.call(lay.names, String(x.product || '').trim())).map(x => `${String(x.product).trim()} → ${SlipMake.jobRow(lay, x.product).name}`)), warn: [...(on.length && NM.st !== 'ok' ? ['정식명 목록을 못 읽어서 품명을 건에 적힌 그대로 찍었어요. 닫고 다시 열면 또 읽어요'] : []), ...vals._warn, ...sameNo(j, vals._no), ...(left.length ? [`이 장에 안 넣은 품목: ${left.map(qtyName).join(', ')} — 다른 장에 넣었는지 확인해 주세요`] : [])], info: vals._no && !wet && tonsOf(j).length > 1 ? `차가 ${tonsOf(j).length}대라 출고번호를 나눠 찍어요: ${tonsOf(j).map(x => SlipMake.shipNo(j, x)).join(' · ')} (이 장은 ${vals._no})` : '', ask: !edit && ton && ton !== Number(it.qty) ? ton : null, print: P, name, rev: R.rev, con: R.con, chg: R.diff, was: R.last, png: F(png, 'png', 'image/png'), pdf: F(pdf, 'pdf', 'application/pdf'), xlsx: F(xlsx, 'xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') };
 }
 const nosOf = j => jobForm(j) ? [] : [...new Set(tonsOf(j).length ? tonsOf(j).map(x => SlipMake.shipNo(j, x)) : [SlipMake.shipNo(j)])].filter(Boolean);
 const sameNo = (j, no) => no && D.jobs.some(x => x.id !== j.id && nosOf(x).includes(no)) ? [`출고번호 ${no}은(는) 다른 건에도 있어요. 확인해 주세요`] : [];
@@ -4669,13 +4675,14 @@ async function openSlipView(j, key, from, okNo, picks, form) {   // key '*' = �
   svDrop(); const n = ++SV_N; cur = { slipview: j }; SV = { n, j, key, from, okNo, picks, form }; drawSlipView(it, '<div class="lb" id="svwait">만드는 중… 처음 한 번은 글꼴을 받느라 조금 걸려요.</div>');
   try {
     await Promise.all([loadOuts([j.id]), NM.st === 'ok' ? null : loadNames(), ckLoad(j)]); if (!SV || SV.n !== n) return;   // 다른 기기에서 보낸 것까지 보고 차례를 정함
-    const r = await makeSlip(j, it, okNo, picks, key === '~' ? { form } : null); if (!SV || SV.n !== n) return;
+    const r = await makeSlip(j, it, okNo, picks, key === '~' ? { form } : null, P => { if (SV && SV.n === n) SV.print = P; }); if (!SV || SV.n !== n) return;
     Object.assign(SV, r, { url: URL.createObjectURL(r.png) });
     const rv = r.rev > 1 ? `<div class="${r.chg.length ? 'warn' : 'lb'}" id="svrev">변경본이에요(파일 이름 끝 ${esc(SlipMake.revTail(r.rev))}).${r.chg.length ? ` ${outWord(r.was)} 출고증(${tm(r.was.created_at)})에서 바뀌었어요.${chgList(r.chg)}받는 분께 앞의 출고증 대신 이것을 쓰라고 알려 주세요.` : ''}</div>`
       : D.outsErr ? '<div class="warn" id="svrev">전에 보낸 기록을 못 읽어서 변경본인지 확인하지 못했어요. 파일 이름에 _변경이 안 붙었을 수 있어요.</div>' : '';
     drawSlipView(it, `${rv}${r.info ? `<div class="lb" id="svinfo">${esc(r.info)}</div>` : ''}${r.names.length ? `<div class="lb" id="svname">품명은 연결해 둔 정식명으로 찍어요: ${r.names.map(esc).join(' · ')}</div>` : ''}${ownLine(j, it)}${ckBox(j, true)}${r.warn.filter(x => !thinOf(j).length || !/^주소에 시·도 없음/.test(x)).map(x => `<div class="warn">${esc(x)}</div>`).join('')}
     ${r.ask ? `<div class="warn" id="svask">참조에 송장 ${r.ask}톤이 적혀 있어요. 지금 출고증에는 실제 수량(${esc(it.qty)}톤)만 있어요.<button class="bt sm" data-a="svinv" data-v="${r.ask}톤" style="margin-top:8px">비고에 송장 ${r.ask}톤 기준도 함께 적기</button></div>` : ''}
     <div id="svsite" style="display:flex;justify-content:space-between;align-items:center;gap:8px"><div style="min-width:0;overflow-wrap:anywhere"><span class="lb">현장명</span> <b>${esc(String(j.site_name || '').trim() || '없음')}</b></div><button class="bt sm" data-a="svsite" style="width:auto;flex:none">현장명 고치기</button></div>
+    ${printBox()}
     <img id="svimg" src="${SV.url}" alt="출고증 미리보기" style="width:100%;background:#fff;border-radius:8px">
     <div id="svsend" style="display:flex;flex-direction:column;gap:10px"></div>
     <div id="svfax" style="display:flex;flex-direction:column;gap:10px"></div>`);
@@ -4697,8 +4704,48 @@ async function openSlipView(j, key, from, okNo, picks, form) {   // key '*' = �
       return;
     }
     if (e && e.code === 'no') { drawSite(j, it, e.message); return; }
-    drawSlipView(it, `${ckBox(j, true)}<div class="warn" id="sverr">${esc(e && e.name === 'SlipStop' ? '만들지 않았어요 · ' + e.message : '못 만들었어요 · ' + ((e && e.message) || e))}</div>${ownLine(j, it)}`);
+    drawSlipView(it, `${ckBox(j, true)}<div class="warn" id="sverr">${esc(e && e.name === 'SlipStop' ? '만들지 않았어요 · ' + e.message : '못 만들었어요 · ' + ((e && e.message) || e))}</div>${ownLine(j, it)}${printBox()}`);
   }
+}
+// ---- 출고증만 고쳐 쓰기(설계 104): 제품명·규격·수량·비고를 적은 대로 찍음. 업무와 장부의 수량은 그대로 ----
+function printBox() {
+  const P = SV && SV.print; if (!P || !P.max) return '';
+  const b = '<button class="bt sm" data-a="svprint" style="width:auto;flex:none">제품·수량 고쳐 쓰기</button>', L = xs => xs.map(r => `<div>${esc(SlipMake.printLine(r))}</div>`).join('');
+  if (P.on) return `<div class="cd" id="svprint"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b>출고증만 고쳐 썼어요</b>${b}</div>${L(P.on)}<div class="lb">실제 출고: ${esc(P.real)}. 업무와 장부에는 실제 수량이 그대로 남아요.</div></div>`;
+  return `${P.stale ? `<div class="warn" id="svstale">업무의 품목이 바뀌어서 전에 고쳐 쓴 글은 안 찍었어요. 필요하면 다시 고쳐 써 주세요.${L(P.stale)}</div>` : ''}<div id="svprint" style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span class="lb">출고증에 찍는 제품·수량이 실제와 다르면</span>${b}</div>`;
+}
+function drawPrint(rows) {
+  const v = SV, P = v && v.print; if (!P) return; const j = v.j, xs = rows || (P.on || P.rows).map(r => ({ ...r }));
+  cur = { slipview: j, print: true };
+  const F = (i, k, label, val, more) => `<div style="min-width:0;width:100%"><label for="pr_${k}${i}">${label}</label><input style="width:100%;box-sizing:border-box" id="pr_${k}${i}" data-s="print.${k}.${i}" value="${esc(val)}" autocomplete="off" ${more}></div>`;
+  drawSlipView(/^[*~]$/.test(v.key) ? null : j.items.find((x, i) => itemKey(j, x, i) === v.key), `<div class="warn" id="prhelp">여기서 고친 글은 <b>출고증에만</b> 찍혀요. 업무와 장부에는 실제 수량(${esc(P.real)})이 그대로 남아요. 실제 수량도 바꾸려면 아래 [내용 수정]에서 고쳐 주세요.</div>
+  ${xs.map((r, i) => `<section class="cd fm fst prrow" data-per="${esc(r.per || 0)}" aria-label="${i + 1}번째 줄"><div style="display:flex;justify-content:space-between;align-items:center;width:100%;min-height:44px"><b>${i + 1}번째 줄</b>${xs.length > 1 ? `<button class="bt sm" data-a="prdel" data-v="${i}" style="width:auto">이 줄 빼기</button>` : ''}</div>
+    ${F(i, 'name', '제품명', r.name, 'maxlength="40"')}
+    <div style="display:grid;grid-template-columns:${P.refine ? '1fr 1fr' : '1fr'};gap:8px;width:100%">${F(i, 'spec', '규격', r.spec, 'maxlength="30"')}${P.refine ? F(i, 'unit', '단위', r.unit || '', 'maxlength="20" placeholder="예: 25 KG,포"') : ''}</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;width:100%">${F(i, 'kg', '수량 (kg)', r.kg === '' ? '' : Number(r.kg).toLocaleString('ko-KR'), 'inputmode="numeric" maxlength="12" placeholder="예: 24,000"')}${F(i, 'rem', '비고 (포·말 수)', r.rem, 'maxlength="40" placeholder="예: 960포"')}</div>
+    <div class="lb" data-pr="${i}" role="status"></div></section>`).join('')}
+  ${xs.length < P.max ? '<button class="bt" data-a="pradd">줄 더하기</button>' : `<div class="lb">이 양식은 한 장에 ${P.max}줄까지예요.</div>`}
+  <button class="bt bp" data-a="prsave">이대로 출고증 만들기</button>
+  ${P.on ? '<button class="bt" data-a="prreset">실제 제품·수량으로 되돌리기</button>' : ''}<button class="bt" data-a="svkeep">그만두기</button>`);
+  cur.snap = formNow(); printTon();
+}
+const printRead = () => [...document.querySelectorAll('.prrow')].map((e, i) => { const g = k => $(`pr_${k}${i}`).value.replace(/\s+/g, ' ').trim(); return { name: g('name'), spec: g('spec'), kg: g('kg').replace(/,|\s|kg$/gi, ''), rem: g('rem'), per: +e.dataset.per || 0, ...(SV.print.refine ? { unit: g('unit') } : {}) }; });
+function printTon() { printRead().forEach((r, i) => { const e = document.querySelector(`[data-pr="${i}"]`), n = Number(r.kg); if (e) e.textContent = r.kg && n > 0 ? `= ${(n / 1000).toLocaleString('ko-KR')}톤${r.per && !Number.isInteger(n / r.per) ? ` · ${r.per}kg로 나누어 떨어지지 않아요. 비고를 확인해 주세요` : ''}` : ''; }); }
+/** 수량을 고치면 비고의 맨 앞 숫자(포·말 수)를 맞춰 줌. 비고를 직접 고친 줄은 안 건드림 */
+function printType(e) {
+  const m = /^print\.(kg|rem)\.(\d+)$/.exec(e.dataset.s || ''); if (!m) return; const sec = e.closest('.prrow'), i = +m[2];
+  if (m[1] === 'rem') { sec.dataset.mine = '1'; return; }
+  const r = printRead()[i], n = Number(r.kg) / r.per; if (!sec.dataset.mine && r.per && Number.isInteger(n) && n > 0 && /^[\d,]+/.test(r.rem)) $('pr_rem' + i).value = r.rem.replace(/^[\d,]+/, SV.print.refine ? n.toLocaleString('ko-KR') : String(n)).replace(/\(송장[^)]*\)/, ''); printTon();
+}
+async function printSave(b, reset) {
+  const v = SV, P = v && v.print; if (!P) return; const rows = reset ? null : printRead(), bad = rows && SlipMake.printBad(rows, P.max);
+  if (bad) { shSay(`${rows.length > 1 ? `${bad[0] + 1}번째 줄: ` : ''}${bad[2]}`); const e = $(`pr_${bad[1]}${bad[0]}`); if (e) e.focus(); return; }
+  const me = cur; b.disabled = true; shSay('저장 중…');
+  try { await API.savePrint(v.j.id, P.key, rows ? { base: P.base, rows: rows.map(r => ({ ...r, kg: Number(r.kg) })) } : null); }
+  catch (e) { b.disabled = false; if (cur === me) shSay('저장하지 못했어요: ' + ((e && e.message) || e) + ' · 적은 내용은 그대로 있어요. 다시 눌러 주세요.'); return; }
+  await refresh(); if (cur !== me || SV !== v) return;
+  const j = D.jobs.find(x => String(x.id) === String(v.j.id)); if (!j) { closeSheet(); return; }
+  cur = { slipview: j }; render(); await openSlipView(j, v.key, v.from, v.okNo, v.picks, v.form);
 }
 /** 현장명 적기(설계 74): 비었거나 다른 건과 번호가 같을 때, 또는 [현장명 고치기]. 모양은 안 따지고 누르기 전에는 저장 안 함 */
 function drawSite(j, it, why) {
@@ -5054,7 +5101,7 @@ function readSettings() {   // 준이 바꾼 칸만 얹음(나머지는 서버 �
 }
 // ---- 적는 창 지키기(설계 26): 수정·설정 창은 바깥 누름·Esc·뒤로 가기로 안 닫히고, 적던 내용은 이 기기에 잠시 보관. 직접 적은 제품(설계 65)과 현장명(설계 74)은 적기 시작한 뒤부터 ----
 const DRAFT = DEMO ? 'ledger_edit_draft_demo' : 'ledger_edit_draft', DRAFT_MS = 24 * 3600e3;
-const writing = () => !!(cur && (cur.edit || cur.settings || ((cur.own || cur.site || cur.plt) && cur.snap !== undefined && formNow() !== cur.snap))) && sheetOpen();
+const writing = () => !!(cur && (cur.edit || cur.settings || ((cur.own || cur.site || cur.plt || cur.print) && cur.snap !== undefined && formNow() !== cur.snap))) && sheetOpen();
 const formNow = () => JSON.stringify([[...$('sh').querySelectorAll('[data-k],[data-s]')].map(e => [e.dataset.k || e.dataset.s, e.value]), [...$('sh').querySelectorAll('.it')].map(r => [...r.querySelectorAll('[data-f]')].map(e => [e.dataset.f, e.value]))]);
 const dirty = () => writing() && cur.snap !== undefined && formNow() !== cur.snap;
 const draftOf = id => { try { const d = JSON.parse(localStorage.getItem(DRAFT) || 'null'); return d && String(d.id) === String(id) && d.uid === (uid || null) && Date.now() - d.at < DRAFT_MS ? d : null; } catch (e) { return null; } };
@@ -5297,6 +5344,10 @@ document.addEventListener('click', async e => {
     await openSlipView(j2, key, from, v, picks, form); return;
   }
   if (a === 'svsite') { const j = SV && job(SV.j.id); if (j) drawSite(j, /^[*~]$/.test(SV.key) ? null : j.items.find((x, i) => itemKey(j, x, i) === SV.key)); return; }
+  if (a === 'svprint') { drawPrint(); return; }
+  if (a === 'pradd') { const xs = printRead(), P = SV.print; xs.push({ name: '', spec: '', kg: '', rem: '', per: 0, ...(P.refine ? { unit: '' } : {}) }); const s = cur.snap; drawPrint(xs); cur.snap = s; $('pr_name' + (xs.length - 1)).focus(); return; }
+  if (a === 'prdel') { const xs = printRead(); xs.splice(+b.dataset.v, 1); const s = cur.snap; drawPrint(xs); cur.snap = s; return; }
+  if (a === 'prsave' || a === 'prreset') { await printSave(b, a === 'prreset'); return; }
   if (a === 'svnext') { $('svno').value = b.dataset.v; $('svno').focus(); return; }
   if (a === 'svkeep') { const j = SV && job(SV.j.id); if (j) await openSlipView(j, SV.key, SV.from, SV.okNo, SV.picks, SV.form); return; }
   if (a === 'svpick') { const j = SV && job(SV.j.id); if (j) await openSlipView(j, SV.key, SV.from, SV.okNo, [...document.querySelectorAll('.svpk')].filter(x => x.checked).map(x => x.value)); return; }
@@ -5365,7 +5416,7 @@ document.addEventListener('input', e => { if (e.target && e.target.id === 'nq' &
 let downOut = false;   // 창 안에서 글을 끌어 고르다 바깥에서 뗀 것은 바깥 누름이 아님
 $('sheet').addEventListener('pointerdown', e => { downOut = e.target.id === 'sheet'; });
 $('sheet').addEventListener('click', e => { if (e.target.id === 'sheet' && downOut) outside(); downOut = false; });
-$('sh').addEventListener('input', () => { if (writing()) { askOff(); keepDraft(); ownCount(); } });
+$('sh').addEventListener('input', e => { if (cur && cur.print) printType(e.target); if (writing()) { askOff(); keepDraft(); ownCount(); } });
 $('sh').addEventListener('change', () => { if (writing()) keepDraft(); });
 
 // ---- 윈도우 출고 대시보드(설계 80)가 읽는 것. 쓰기 없음. 화면은 board.js ----
