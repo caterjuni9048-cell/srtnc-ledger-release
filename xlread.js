@@ -104,31 +104,34 @@
     }
     return res;
   }
-  /** 시트 → {html, text, rows, cols}. 글자가 하나도 없으면 null */
-  function table(b, sheet) {
+  /** 시트 → {html, text, rows, cols}. 글자가 하나도 없으면 null.
+      o.rows = 그 행들만(화면에 보일 조각: 엑셀에 보이는 글로 적음), o.set = {칸: 새 글} 적힌 것처럼 보이고 표시함, o.on = 눈에 띄게 할 행들 */
+  function table(b, sheet, o = {}) {
     const t = b.cells(sheet); if (!t) throw new Error('그 시트가 엑셀 파일에 없어요'); const sty = b.styles();
     let r1 = 1e9, r2 = 0, c1 = 1e9, c2 = 0; const grow = (r, c) => { r1 = Math.min(r1, r); r2 = Math.max(r2, r); c1 = Math.min(c1, c); c2 = Math.max(c2, c); };
-    for (const x of t.cells.values()) if (x.k && !t.hideR.has(x.r) && !t.hideC.has(x.c)) grow(x.r, x.c); if (!r2) return null;
-    for (const m of t.merges) { const x = t.cells.get(colName(m.a.c) + m.a.r); if (x && x.k && m.b.r - m.a.r < 500 && m.b.c - m.a.c < 100) grow(m.b.r, m.b.c); }
-    const R = [], C = []; for (let r = r1; r <= r2; r++) if (!t.hideR.has(r)) R.push(r); for (let c = c1; c <= c2; c++) if (!t.hideC.has(c)) C.push(c);
+    const only = o.rows && new Set(o.rows), put = new Map(Object.entries(o.set || {})), on = new Set(o.on || []); for (const k of put.keys()) { const p = pos(k); grow(p.r, p.c); }
+    for (const x of t.cells.values()) if (x.k && !t.hideR.has(x.r) && !t.hideC.has(x.c) && (!only || only.has(x.r))) grow(x.r, x.c); if (!r2) return null;
+    for (const m of t.merges) { const x = t.cells.get(colName(m.a.c) + m.a.r); if (x && x.k && m.b.r - m.a.r < 500 && m.b.c - m.a.c < 100 && (!only || only.has(m.a.r))) grow(only ? m.a.r : m.b.r, m.b.c); }
+    const R = [], C = []; for (let r = r1; r <= r2; r++) if (only ? only.has(r) : !t.hideR.has(r)) R.push(r); for (let c = c1; c <= c2; c++) if (!t.hideC.has(c)) C.push(c);
     const top = new Map(), under = new Set();
     for (const m of t.merges) { const rs = R.filter(r => r >= m.a.r && r <= m.b.r), cs = C.filter(c => c >= m.a.c && c <= m.b.c); if (!rs.length || !cs.length) continue; top.set(rs[0] + ',' + cs[0], { from: colName(m.a.c) + m.a.r, last: colName(m.b.c) + m.b.r, rs: rs.length, cs: cs.length }); rs.forEach(r => cs.forEach(c => { if (r !== rs[0] || c !== cs[0]) under.add(r + ',' + c); })); }
     const px = c => Math.round((t.width[c] ?? t.usual) * 7 + 5), text = [], html = [];
     for (const r of R) {
       const tx = [], td = [];
       for (const c of C) {
-        const k = r + ',' + c; if (under.has(k)) { tx.push(''); continue; } const m = top.get(k), x = t.cells.get(m ? m.from : colName(c) + r), st = x && sty[x.s] || { f: 'General', css: '' }; let shown = '', cell = '', fmt = '';
+        const k = r + ',' + c; if (under.has(k)) { tx.push(''); continue; } const m = top.get(k), x = t.cells.get(m ? m.from : colName(c) + r), st = x && sty[x.s] || { f: 'General', css: '' }, ref = m ? m.from : colName(c) + r; let shown = '', cell = '', fmt = '';
         if (x && x.k === 'n') {
           const kd = kindOf(st.f); shown = show(x.v, st.f, b.y1904); fmt = st.f;
           if (kd === 'num' || kd === 'text') cell = /%/.test(bare(st.f)) ? num(x.v * 100) + '%' : num(x.v);   // 엑셀이 숫자로 읽는 글. 보이는 모양은 서식(mso-number-format)이 정함
           else { const d = dateOf(x.v, b.y1904); cell = !d ? num(x.v) : kd === 'time' ? (x.v < 1 ? `${d.h}:${z2(d.mi)}:${z2(d.s)}` : (fmt = 'General', num(x.v))) : `${d.y}-${z2(d.mo)}-${z2(d.d)}${kd === 'both' ? ` ${d.h}:${z2(d.mi)}:${z2(d.s)}` : ''}`; }
         } else if (x && x.k) { shown = cell = x.k === 'b' ? (x.v ? 'TRUE' : 'FALSE') : String(x.v); if (x.k === 's' && /^[\s'"(]*[-+=.\d]|^[@]|%$/.test(cell)) fmt = '@'; }   // 글인데 숫자·날짜·식으로 읽힐 만한 것은 글로 못 박음
+        if (only) { cell = put.has(ref) ? put.get(ref) : shown; fmt = ''; }
         const e = m && sty[(t.cells.get(m.last) || {}).s], side = e ? (e.css.match(/border-(?:right|bottom):[^;]+/g) || []).join(';') : '';   // 합친 칸의 오른쪽·아래 선은 마지막 칸이 가짐
-        const css = [st.css, side, x && x.k === 'n' && !/text-align/.test(st.css) ? 'text-align:right' : '', 'white-space:nowrap', fmt && fmt !== 'General' ? `mso-number-format:'${fmt.replace(/[\\#,;@%:/]/g, '\\$&').replace(/"/g, '\\0022').replace(/'/g, '\\0027')}'` : ''].filter(Boolean).join(';');
+        const css = [st.css, side, x && x.k === 'n' && !/text-align/.test(st.css) ? 'text-align:right' : '', only ? '' : 'white-space:nowrap', fmt && fmt !== 'General' ? `mso-number-format:'${fmt.replace(/[\\#,;@%:/]/g, '\\$&').replace(/"/g, '\\0022').replace(/'/g, '\\0027')}'` : ''].filter(Boolean).join(';');
         tx.push(/[\t\n"]/.test(shown) ? `"${shown.replace(/"/g, '""')}"` : shown);
-        td.push(`<td${m && m.cs > 1 ? ` colspan="${m.cs}"` : ''}${m && m.rs > 1 ? ` rowspan="${m.rs}"` : ''} style="${esc(css)}">${esc(cell).replace(/\r?\n/g, '<br style="mso-data-placement:same-cell">')}</td>`);
+        td.push(`<td${m && m.cs > 1 ? ` colspan="${m.cs}"` : ''}${m && m.rs > 1 ? ` rowspan="${m.rs}"` : ''}${only ? ` data-ref="${ref}"${put.has(ref) ? ' class="rxn"' : ''}` : ''} style="${esc(css)}">${esc(cell).replace(/\r?\n/g, '<br style="mso-data-placement:same-cell">')}</td>`);
       }
-      text.push(tx.join('\t').replace(/\t+$/, '')); html.push(`<tr${t.high[r] ? ` style="height:${t.high[r]}pt"` : ''}>${td.join('')}</tr>`);
+      text.push(tx.join('\t').replace(/\t+$/, '')); html.push(`<tr${on.has(r) ? ' class="rxo"' : ''}${t.high[r] ? ` style="height:${t.high[r]}pt"` : ''}>${td.join('')}</tr>`);
     }
     return { rows: R.length, cols: C.length, text: text.join('\r\n'), html: `<table style="border-collapse:collapse;table-layout:fixed;width:${C.reduce((n, c) => n + px(c), 0)}px"><colgroup>${C.map(c => `<col width="${px(c)}" style="width:${px(c)}px">`).join('')}</colgroup><tbody>${html.join('')}</tbody></table>` };
   }

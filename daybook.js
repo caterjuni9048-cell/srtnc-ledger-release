@@ -3,6 +3,7 @@
   const R = typeof module === 'object' && module.exports ? require('./bookread.js') : null;
   const sq = v => String(v ?? '').replace(/\s/g, ''), words = v => String(v ?? '').replace(/\s+/g, ' ').trim();
   const col = n => { let s = ''; for (; n; n = (n - 1) / 26 | 0) s = String.fromCharCode(65 + (n - 1) % 26) + s; return s; };
+  const XC = a => [...a].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0);
   const iso = (b, v) => typeof v === 'number' && v > 30000 && v < 80000 ? new Date(Math.round((v + (b.y1904 ? 1462 : 0) - 25569) * 864e5)).toISOString().slice(0, 10) : '';
   /** 월 시트 이름 → 'YYYY-MM'. 2026012(=12월)·202609·출고내역(2026년12월). 월 시트가 아니면 null */
   function monthOf(name) {
@@ -14,17 +15,30 @@
     let head = 0; for (let r = 1; r < 20; r++) if (sq(val('A', r)) === '월' && sq(val('B', r)) === '일') { head = r; break; }
     if (!head) return null;
     const H = {}, memo = []; for (let i = 1; i <= 60; i++) { const n = sq(val(col(i), head)); if (!n) continue; if (n === '비고') memo.push(col(i)); else if (!H[n]) H[n] = col(i); }
-    const no = H['송장번호'] || memo.shift(), notes = memo.concat(H['특이사항'] || []), ship = H['상차일'] || H['출고일'], arr = H['하차일'] || H['도착일'], from = H['상차지'] || H['출고공장'];
+    const no = H['송장번호'] || memo.shift(), notes = memo.concat(H['특이사항'] || []), ship = H['상차일'] || H['출고일'], arr = H['하차일'] || H['도착일']; let from = H['상차지'] || H['출고공장'];
+    if (H['송장번호'] && H['연락처']) {   // 상차지와 그 옆 비고는 머리글이 비어 있는 시트가 많음(노트북 edit_core.Ship 과 같은 규칙)
+      const i = XC(H['연락처']) + 1, blank = k => !sq(val(col(k), head)); if (!from && blank(i)) from = col(i); if (from === col(i) && notes.length < 2 && blank(i + 1)) notes.push(col(i + 1));
+    }
+    const C = { no, note1: memo[0] || '', note2: notes.find(c => c !== memo[0]) || '', place: H['납품장소'] || '', site: H['현장명'] || '', who: H['받는사람'] || '', phone: H['연락처'] || '', from: from || '' }, top = { head, cols: C, name: k => C[k] ? words(val(C[k], head)).replace(/(.) (?=.$)/, '$1') : '' };
     if (!H['품목'] || !H['수량'] || !ship) return null;
     let max = 0; for (const k of cells.keys()) { const r = +k.replace(/^[A-Z]+/, ''); if (r > max) max = r; }
+    const box = {}; for (const g of b.cells(sheet).merges || []) if (g.a.r > head && g.b.r - g.a.r < 100) for (let c = g.a.c; c <= g.b.c; c++) for (let r = g.a.r; r <= g.b.r; r++) box[col(c) + r] = col(g.a.c) + g.a.r;
+    const up = (c, r) => { if (!c) return ''; const k = box[c + r]; return k ? val(/^[A-Z]+/.exec(k)[0], k.replace(/^[A-Z]+/, '')) : val(c, r); };   // 합친 칸은 왼쪽 위 값
     const out = [], year = monthOf(sheet).slice(0, 4); let p = null;
     for (let r = head + 1; r <= max; r++) {
       const at = c => c ? val(c, r) : '', item = words(at(H['품목'])), qty = at(H['수량']), unit = words(at(H['단위']));
       if (!item || (typeof qty !== 'number' && !unit)) continue;
-      const q = { r, sheet, item, unit, qty: typeof qty === 'number' ? qty : null, place: words(at(H['납품장소'])), no: words(at(no)), ship: iso(b, at(ship)), arr: iso(b, at(arr)), who: words(at(H['받는사람'])), from: words(at(from)), note: notes.map(c => words(at(c))).filter(Boolean).join(' · ') };
-      const m = +val('A', r), d = +val('B', r);
+      const q = { r, sheet, item, unit, qty: typeof qty === 'number' ? qty : null, place: words(at(H['납품장소'])), no: words(at(no)), ship: iso(b, at(ship)), arr: iso(b, at(arr)), who: words(at(H['받는사람'])), from: words(at(from)), n1: words(at(C.note1)), n2: words(at(C.note2)), site: words(at(C.site)), phone: words(at(C.phone)), top, note: notes.map(c => words(at(c))).filter(Boolean).join(' · ') };
+      const m = +up('A', r), d = +up('B', r);
+      if (!q.no) q.no = words(up(no, r));   // 합친 칸의 아래쪽 줄: 윗줄과 같은 번호면 한 건
       // 둘째 줄부터는 합쳐진 칸이라 비어 있음: 바로 윗줄과 같은 번호(또는 번호·월 없음)일 때만 물려받음
-      if (p && r - p.r <= 2 && (q.no ? q.no === p.no : !m)) { for (const k of ['no', 'place', 'who', 'from', 'ship', 'arr']) if (!q[k]) q[k] = p[k]; }
+      if (p && r - p.r <= 2 && (q.no ? q.no === p.no : !val('A', r))) { for (const k of ['no', 'place', 'who', 'from', 'ship', 'arr']) if (!q[k]) q[k] = p[k]; q.one = p.one || p.r; }
+      else {   // 앞 건과 칸을 함께 쓰는 줄(합친 날짜·비고)도 그 칸의 글을 읽음
+        if (!q.ship) q.ship = iso(b, up(ship, r)); if (!q.arr) q.arr = iso(b, up(arr, r));
+        for (const [k, c] of [['place', C.place], ['who', C.who], ['phone', C.phone], ['from', C.from], ['site', C.site], ['n1', C.note1], ['n2', C.note2]]) if (!q[k]) q[k] = words(up(c, r));
+        if (!q.note) q.note = [q.n1, q.n2].filter(Boolean).join(' · ');
+      }
+      q.m = m || (q.one ? p.m : 0); q.d = d || (q.one ? p.d : 0);
       if (!q.arr && m >= 1 && m <= 12 && d >= 1 && d <= 31) q.arr = `${year}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
       out.push(q); p = q;
     }
@@ -59,13 +73,13 @@
     const H = {}; for (let i = 2; i <= 30; i++) { const k = FR_HEAD[sq(val(col(i), head))]; if (k && !H[k]) H[k] = col(i); }
     if (!H.ship || !H.item || !H.car || !H.fare) return null;
     let max = head; for (const k of cells.keys()) { const r = +k.replace(/^[A-Z]+/, ''); if (r > max) max = r; }
-    const rows = []; let end = 0;
+    const rows = [], top = { head, cols: { no: H.no || '', memo: H.memo || '', car: H.car, tons: H.tons || '', fare: H.fare } }; let end = 0;
     for (let r = head + 1; r <= max; r++) {
       if (sq(val('A', r)) === '합계') { end = r; break; }
       const at = k => H[k] ? val(H[k], r) : '', t = k => words(at(k));
       if (!t('item') && !t('ship') && !t('no')) continue;
       const fare = at('fare');
-      rows.push({ r, co: t('co'), ship: iso(b, at('ship')), arr: iso(b, at('arr')), item: t('item'), no: t('no'), route: t('route') || [t('from'), t('to')].filter(Boolean).join(' → '), tons: t('tons'), car: t('car'), fare: typeof fare === 'number' ? fare : null, fareText: typeof fare === 'number' ? '' : words(fare), by: t('by'), memo: t('memo') });
+      rows.push({ r, sheet, top, co: t('co'), ship: iso(b, at('ship')), arr: iso(b, at('arr')), item: t('item'), no: t('no'), route: t('route') || [t('from'), t('to')].filter(Boolean).join(' → '), tons: t('tons'), car: t('car'), fare: typeof fare === 'number' ? fare : null, fareText: typeof fare === 'number' ? '' : words(fare), by: t('by'), memo: t('memo') });
     }
     if (!end) return null;
     let total = null, net = null, vat = null;   // '총액' 줄: 첫 숫자 = 총액, '(공급가액)'·'(부가세)' 오른쪽 첫 숫자
@@ -108,6 +122,34 @@
     }
     return out;
   }
-  const api = { monthOf, journalDays, sheetRows, ledger, made, FR_KEYS, FR_WHAT, freight, freightDiff };
+  // ---- 앱에서 줄 고치기(설계 90). 장부 파일의 줄에 앱에서 고친 것을 덧입힘. 화면 코드 없음 ----
+  const ED_KIND = {
+    out: { kind: '출고', on: { no: 'no', note1: 'n1', note2: 'n2', place: 'place', site: 'site', who: 'who', phone: 'phone', from: 'from' }, same: ['sheet', 'm', 'd', 'qty', 'no', 'item', 'place'] },
+    fr: { kind: '운반비', on: { no: 'no', memo: 'memo', car: 'car', tons: 'tons', fare: 'fare' }, same: ['ship', 'arr', 'item', 'no', 'car'] } };
+  const ED_WAIT = ['대기', '교체중', '확인 필요', '실패', '사본만'], edT = v => sq(v), edFare = v => { const t = String(v ?? '').replace(/[,\s]/g, '').replace(/원$/, ''); return /^(0|[1-9]\d{0,11})(\.\d{1,4})?$/.test(t) ? +t : null; };
+  const edGet = (k, q, f) => k === 'fr' && f === 'fare' ? (q.fare != null ? String(q.fare) : q.fareText || '') : String(q[ED_KIND[k].on[f]] ?? '');
+  function edSet(k, q, f, v) { if (k === 'fr' && f === 'fare') { q.fare = edFare(v); q.fareText = q.fare == null ? words(v) : ''; } else q[ED_KIND[k].on[f]] = words(v); if (k === 'out') q.note = [q.n1, q.n2].filter(Boolean).join(' · '); }
+  /** 서버에 보낼 그 줄의 열쇠 */
+  const edKey = (k, rel, q) => k === 'out' ? { rel, sheet: q.sheet, r: q.r, m: q.m, d: q.d, qty: q.qty, no: q.no, item: q.item, place: q.place, ship: q.ship, arr: q.arr, from: q.from }
+    : { rel, sheet: q.sheet, r: q.r, ship: q.ship, arr: q.arr, item: q.item, no: q.no, car: q.car, memo: q.memo, tons: q.tons, fare: edGet(k, q, 'fare') };
+  /** 장부 줄 + 앱의 고침 → 새 줄들. 파일보다 나중에 들어간 고침은 덧입히고(q.last), 안 끝난 것은 q.ed 로 달아 둠(값은 장부 그대로) */
+  function edited(k, rel, rows, list, fileAt) {
+    const K = ED_KIND[k], out = rows.map(q => ({ ...q })), is = (q, e, no) => e.key.rel === rel && K.same.every(f => edT(f === 'no' ? q.no : q[f]) === edT(f === 'no' ? no : e.key[f]));
+    const hit = (e, no) => { const l = out.filter(q => !q.one && is(q, e, no)); return k === 'out' ? (l.length > 1 ? l.filter(q => q.r === e.key.r) : l) : l.length > 1 && new Set(l.map(q => q.sheet)).size < l.length ? l.filter(q => q.sheet === e.key.sheet && q.r === e.key.r) : l; };
+    for (const e of (list || []).slice().sort((a, b) => String(a.at).localeCompare(String(b.at)))) {
+      const now = 'no' in e.sets ? e.sets.no : e.key.no, done = e.status === '들어감', fresh = done && !(Date.parse(fileAt) >= Date.parse(e.done_at));
+      if (e.kind === K.kind) {
+        if (ED_WAIT.includes(e.status)) { for (const q of hit(e, e.key.no)) q.ed = e; continue; }
+        if (!done) continue;
+        let l = fresh ? hit(e, e.key.no) : []; if (!l.length) l = hit(e, now);
+        for (const q of l) {
+          q.last = e; if (!fresh) continue;
+          for (const [f, v] of Object.entries(e.sets)) if (edT(edGet(k, q, f)) === edT(e.was[f]) || (f === 'fare' && edFare(edGet(k, q, f)) === edFare(e.was[f]))) { const old = q.no; edSet(k, q, f, v); if (k === 'out' && f === 'no') for (const p of out) if (p.one === q.r && p.sheet === q.sheet && p.no === old) p.no = q.no; }
+        }
+      } else if (k === 'fr' && fresh && 'no' in e.sets && ((e.result || {}).done || []).some(x => x.role === 'fr')) for (const q of out) if (q.ship === e.key.ship && q.arr === e.key.arr && edT(q.no) === edT(e.key.no)) q.no = words(e.sets.no);
+    }
+    return out;
+  }
+  const api = { ED_KIND, edGet, edKey, edited, edFare, monthOf, journalDays, sheetRows, ledger, made, FR_KEYS, FR_WHAT, freight, freightDiff };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.DayBook = api;
 })(this);
