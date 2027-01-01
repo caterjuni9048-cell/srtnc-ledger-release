@@ -105,14 +105,17 @@
     return res;
   }
   /** 시트 → {html, text, rows, cols}. 글자가 하나도 없으면 null.
-      o.rows = 그 행들만(화면에 보일 조각: 엑셀에 보이는 글로 적음), o.set = {칸: 새 글} 적힌 것처럼 보이고 표시함, o.red = 그 가운데 빨간 글씨로 적힐 칸들, o.on = 눈에 띄게 할 행들 */
+      o.rows = 그 행들만(화면에 보일 조각: 엑셀에 보이는 글로 적음), o.set = {칸: 새 글} 적힌 것처럼 보이고 표시함, o.red = 그 가운데 빨간 글씨로 적힐 칸들, o.on = 눈에 띄게 할 행들
+      o.edit = {n} 칸을 고치는 화면(설계 124): 모든 칸에 자리 이름, 줄 번호와 열 글자, 아래 빈 줄 10·오른쪽 빈 열 2. 줄이 많으면 맨 위 6줄과 마지막 n줄만(cut = 안 보인 줄 수). o.cls = {칸: 표시} */
   function table(b, sheet, o = {}) {
     const t = b.cells(sheet); if (!t) throw new Error('그 시트가 엑셀 파일에 없어요'); const sty = b.styles();
     let r1 = 1e9, r2 = 0, c1 = 1e9, c2 = 0; const grow = (r, c) => { r1 = Math.min(r1, r); r2 = Math.max(r2, r); c1 = Math.min(c1, c); c2 = Math.max(c2, c); };
-    const only = o.rows && new Set(o.rows), put = new Map(Object.entries(o.set || {})), on = new Set(o.on || []); for (const k of put.keys()) { const p = pos(k); grow(p.r, p.c); }
-    for (const x of t.cells.values()) if (x.k && !t.hideR.has(x.r) && !t.hideC.has(x.c) && (!only || only.has(x.r))) grow(x.r, x.c); if (!r2) return null;
+    const only = o.rows && new Set(o.rows), ed = o.edit, view = only || ed, put = new Map(Object.entries(o.set || {})), on = new Set(o.on || []); for (const k of put.keys()) { const p = pos(k); grow(p.r, p.c); }
+    for (const x of t.cells.values()) if (x.k && !t.hideR.has(x.r) && !t.hideC.has(x.c) && (!only || only.has(x.r))) grow(x.r, x.c); if (!r2) { if (!ed) return null; r2 = c2 = 1; }
     for (const m of t.merges) { const x = t.cells.get(colName(m.a.c) + m.a.r); if (x && x.k && m.b.r - m.a.r < 500 && m.b.c - m.a.c < 100 && (!only || only.has(m.a.r))) grow(only ? m.a.r : m.b.r, m.b.c); }
-    const R = [], C = []; for (let r = r1; r <= r2; r++) if (only ? only.has(r) : !t.hideR.has(r)) R.push(r); for (let c = c1; c <= c2; c++) if (!t.hideC.has(c)) C.push(c);
+    if (ed) { r1 = c1 = 1; r2 += 10; c2 += 2; while (c2 < 8) c2++; }
+    let R = [], cut = 0; const C = []; for (let r = r1; r <= r2; r++) if (only ? only.has(r) : !t.hideR.has(r)) R.push(r); for (let c = c1; c <= c2; c++) if (!t.hideC.has(c)) C.push(c);
+    if (ed && ed.n && R.length > ed.n + 6) { cut = R.length - ed.n - 6; R = R.slice(0, 6).concat(R.slice(-ed.n)); }
     const top = new Map(), under = new Set();
     for (const m of t.merges) { const rs = R.filter(r => r >= m.a.r && r <= m.b.r), cs = C.filter(c => c >= m.a.c && c <= m.b.c); if (!rs.length || !cs.length) continue; top.set(rs[0] + ',' + cs[0], { from: colName(m.a.c) + m.a.r, last: colName(m.b.c) + m.b.r, rs: rs.length, cs: cs.length }); rs.forEach(r => cs.forEach(c => { if (r !== rs[0] || c !== cs[0]) under.add(r + ',' + c); })); }
     const px = c => Math.round((t.width[c] ?? t.usual) * 7 + 5), text = [], html = [];
@@ -125,16 +128,60 @@
           if (kd === 'num' || kd === 'text') cell = /%/.test(bare(st.f)) ? num(x.v * 100) + '%' : num(x.v);   // 엑셀이 숫자로 읽는 글. 보이는 모양은 서식(mso-number-format)이 정함
           else { const d = dateOf(x.v, b.y1904); cell = !d ? num(x.v) : kd === 'time' ? (x.v < 1 ? `${d.h}:${z2(d.mi)}:${z2(d.s)}` : (fmt = 'General', num(x.v))) : `${d.y}-${z2(d.mo)}-${z2(d.d)}${kd === 'both' ? ` ${d.h}:${z2(d.mi)}:${z2(d.s)}` : ''}`; }
         } else if (x && x.k) { shown = cell = x.k === 'b' ? (x.v ? 'TRUE' : 'FALSE') : String(x.v); if (x.k === 's' && /^[\s'"(]*[-+=.\d]|^[@]|%$/.test(cell)) fmt = '@'; }   // 글인데 숫자·날짜·식으로 읽힐 만한 것은 글로 못 박음
-        if (only) { cell = put.has(ref) ? put.get(ref) : shown; fmt = ''; }
+        if (view) { cell = put.has(ref) ? put.get(ref) : shown; fmt = ''; }
         const e = m && sty[(t.cells.get(m.last) || {}).s], side = e ? (e.css.match(/border-(?:right|bottom):[^;]+/g) || []).join(';') : '';   // 합친 칸의 오른쪽·아래 선은 마지막 칸이 가짐
-        const css = [st.css, side, x && x.k === 'n' && !/text-align/.test(st.css) ? 'text-align:right' : '', only ? '' : 'white-space:nowrap', fmt && fmt !== 'General' ? `mso-number-format:'${fmt.replace(/[\\#,;@%:/]/g, '\\$&').replace(/"/g, '\\0022').replace(/'/g, '\\0027')}'` : ''].filter(Boolean).join(';');
+        const css = [st.css, side, x && x.k === 'n' && !/text-align/.test(st.css) ? 'text-align:right' : '', view ? '' : 'white-space:nowrap', fmt && fmt !== 'General' ? `mso-number-format:'${fmt.replace(/[\\#,;@%:/]/g, '\\$&').replace(/"/g, '\\0022').replace(/'/g, '\\0027')}'` : ''].filter(Boolean).join(';');
         tx.push(/[\t\n"]/.test(shown) ? `"${shown.replace(/"/g, '""')}"` : shown);
-        td.push(`<td${m && m.cs > 1 ? ` colspan="${m.cs}"` : ''}${m && m.rs > 1 ? ` rowspan="${m.rs}"` : ''}${only ? ` data-ref="${ref}"${put.has(ref) ? ` class="rxn${(o.red || []).includes(ref) ? ' xred' : ''}"` : ''}` : ''} style="${esc(css)}">${esc(cell).replace(/\r?\n/g, '<br style="mso-data-placement:same-cell">')}</td>`);
+        td.push(`<td${m && m.cs > 1 ? ` colspan="${m.cs}"` : ''}${m && m.rs > 1 ? ` rowspan="${m.rs}"` : ''}${view ? ` data-ref="${ref}"${(k => k ? ` class="${k}"` : '')([put.has(ref) && !(ed && (o.cls || {})[ref]) ? 'rxn' : '', (o.red || []).includes(ref) ? 'xred' : '', ed && x && x.f ? 'cf' : '', (o.cls || {})[ref] || ''].filter(Boolean).join(' '))}` : ''} style="${esc(css)}">${esc(cell).replace(/\r?\n/g, '<br style="mso-data-placement:same-cell">')}</td>`);
       }
-      text.push(tx.join('\t').replace(/\t+$/, '')); html.push(`<tr${only ? ` data-r="${r}"` : ''}${on.has(r) ? ' class="rxo"' : ''}${t.high[r] ? ` style="height:${t.high[r]}pt"` : ''}>${td.join('')}</tr>`);
+      text.push(tx.join('\t').replace(/\t+$/, '')); html.push(`<tr${view ? ` data-r="${r}"` : ''}${on.has(r) ? ' class="rxo"' : ''}${t.high[r] ? ` style="height:${t.high[r]}pt"` : ''}>${ed ? `<th>${r}</th>` : ''}${td.join('')}</tr>`);
+      if (cut && html.length === 6) html.push(`<tr class="cecut"><th></th><td colspan="${C.length}"></td></tr>`);
     }
-    return { rows: R.length, cols: C.length, text: text.join('\r\n'), html: `<table style="border-collapse:collapse;table-layout:fixed;width:${C.reduce((n, c) => n + px(c), 0)}px"><colgroup>${C.map(c => `<col width="${px(c)}" style="width:${px(c)}px">`).join('')}</colgroup><tbody>${html.join('')}</tbody></table>` };
+    return { rows: R.length, cols: C.length, cut, last: r2 - (ed ? 10 : 0), text: text.join('\r\n'), html: `<table style="border-collapse:collapse;table-layout:fixed;width:${C.reduce((n, c) => n + px(c), ed ? 46 : 0)}px"><colgroup>${ed ? '<col style="width:46px">' : ''}${C.map(c => `<col width="${px(c)}" style="width:${px(c)}px">`).join('')}</colgroup>${ed ? `<thead><tr><th></th>${C.map(c => `<th>${colName(c)}</th>`).join('')}</tr></thead>` : ''}<tbody>${html.join('')}</tbody></table>` };
   }
-  const api = { book, table, follow, show, colName, colNo };
+  // ---- 칸 고치기(설계 124): 글 → 엑셀에 적을 값. 화면 코드 없음 ----
+  const serial = (y, m, d, y1904) => { const t = new Date(Date.UTC(y, m - 1, d)); return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d ? t / 864e5 + 25569 - (y1904 ? 1462 : 0) : null; };
+  const clockOf = t => { const m = /^(오전|오후)?\s*(\d{1,2})\s*[:시]\s*(?:(\d{1,2})\s*분?)?$/.exec(t); if (!m || +m[2] > 24 || +(m[3] || 0) > 59) return null; const h = m[1] ? +m[2] % 12 + (m[1] === '오후' ? 12 : 0) : +m[2]; return (h * 60 + +(m[3] || 0)) / 1440; };
+  function dayIn(t, near, y1904) {   // 2026-12-29 · 26.12.29 · 12/29 · 12월 29일 (요일은 버림)
+    t = t.replace(/\s*\(?[일월화수목금토](?:요일)?\)?$/, x => /요일|\(/.test(x) ? '' : x).trim(); let m = /^(\d{4}|\d{2})\s*[-./년]\s*(\d{1,2})\s*[-./월]\s*(\d{1,2})\s*[일.]?$/.exec(t); if (m) return serial(+m[1] < 100 ? 2000 + +m[1] : +m[1], +m[2], +m[3], y1904);
+    m = /^(\d{1,2})\s*[-./월]\s*(\d{1,2})\s*[일.]?$/.exec(t); if (!m) return null; const y = dateOf(near, y1904).y;
+    return [y - 1, y, y + 1].map(q => serial(q, +m[1], +m[2], y1904)).filter(v => v != null).sort((a, b) => Math.abs(a - near) - Math.abs(b - near))[0] ?? null;   // 해를 안 적으면 near 에 가장 가까운 해(12/31 옆의 1/2 는 새해)
+  }
+  const lits = f => [...f.split(';')[0].matchAll(/"([^"]+)"/g)].map(m => m[1].trim()).filter(Boolean);
+  function numIn(t, f) {   // 쉼표·퍼센트·서식이 붙이는 글("말")은 떼고. 숫자가 아니면 null
+    t = t.trim(); for (const l of lits(f)) { if (t.endsWith(l)) t = t.slice(0, -l.length).trim(); else if (t.startsWith(l)) t = t.slice(l.length).trim(); }
+    const m = /^([-+]?)(\d{1,3}(?:,\d{3})+|\d+)?(\.\d+)?\s*(%?)$/.exec(t); if (!m || (!m[2] && !m[3]) || /^0\d/.test(m[2] || '')) return null;   // 010… 은 글
+    const v = +(m[1] + (m[2] || '0').replace(/,/g, '') + (m[3] || '')); return m[4] || /%/.test(bare(f)) ? +num(v / 100) : v;
+  }
+  /** 사람이 읽는 그 칸의 글(바뀌기 전·뒤를 보일 때). 날짜는 늘 2026-12-29 모양 */
+  function says(v, f, y1904) {
+    if (v == null || v === '') return ''; if (typeof v !== 'number') return String(v); const k = kindOf(f); if (k !== 'day' && k !== 'both') return show(v, f, y1904);
+    const d = dateOf(v, y1904); return d ? `${d.y}-${z2(d.mo)}-${z2(d.d)}${k === 'both' && (d.h || d.mi) ? ` ${d.h}:${z2(d.mi)}` : ''}` : num(v);
+  }
+  /** 고치는 칸에 처음 보일 글 */
+  const typed = (v, f, y1904) => { if (typeof v !== 'number') return v == null ? '' : String(v); const k = kindOf(f); return k === 'num' ? /%/.test(bare(f)) ? num(v * 100) + '%' : /,/.test(bare(f)) ? comma(num(v)) : num(v) : k === 'text' ? num(v) : k === 'time' ? show(v, 'h:mm', y1904) : says(v, f, y1904); };
+  /** 적은 글 → {now 숫자·글·null, say, kind: 'num'|'day'|'time'|'text'|'', warn} 또는 {why}. was = 지금 값, as = 준이 고른 종류('n' 숫자로·'s' 글로), today = 오늘(엑셀 날짜 숫자. 빈칸에 해 없이 적은 날짜에 씀) */
+  function value(text, was, f, o = {}) {
+    const t = String(text ?? '').replace(/\r/g, '').replace(/^[ \t\n]+|[ \t\n]+$/g, ''), k = kindOf(f), isN = typeof was === 'number', done = (now, kind, warn) => ({ now, kind, say: says(now, f, o.y1904), ...(warn ? { warn } : {}) });
+    if (t === '') return done(null, ''); if (/^[=＝]/.test(t)) return { why: '= 로 시작하는 글은 엑셀이 식으로 읽어서 못 넣어요.' }; if (t.length > 2000) return { why: '한 칸에 2,000자까지 적을 수 있어요.' };
+    const asText = (!o.as && typeof was === 'string' && was !== '') || o.as === 's' || k === 'text', lost = isN ? '숫자였던 칸이 글이 돼요. 합계에 안 들어가요.' : '';
+    if (asText) return done(t, 'text', lost);
+    if (k === 'day' || k === 'both') {
+      const c = k === 'both' && /^(.*\S)\s+((?:오전|오후)?\s*\d{1,2}\s*[:시].*)$/.exec(t), v = dayIn(c ? c[1] : t, isN ? was : o.today, o.y1904), h = c ? clockOf(c[2]) : 0;
+      if (v != null && h != null) return done(v + (c ? h : isN && k === 'both' ? was - Math.floor(was) : 0), 'day');
+      return numIn(t, 'General') != null || isN ? { why: '날짜 칸이에요. 12/29 나 2026-12-29 처럼 적어 주세요.' } : done(t, 'text', '날짜 칸인데 글로 들어가요. 날짜는 12/29 처럼 적어 주세요.');
+    }
+    if (k === 'time') { const v = clockOf(t); if (v != null) return done(v, 'time'); return done(t, 'text', lost || '시각 칸인데 글로 들어가요.'); }
+    const v = numIn(t, f); if (v != null) return Math.abs(v) > 1e15 ? { why: '숫자가 너무 커요.' } : done(v, 'num');
+    return o.as === 'n' ? { why: '숫자로 읽을 수 없는 글이에요.' } : done(t, 'text', lost);
+  }
+  /** 그 줄과 위아래 가장 가까운 글 있는 줄: [[-k, 글], [0, 글], [+m, 글]]. 글 = [[열, 값]…], 식·참거짓·오류는 뺌. 노트북이 줄이 밀렸는지 보는 데 씀. cells = {칸: {r, c, k, v, f}} */
+  function near(cells, rows) {
+    const by = new Map(); for (const x of cells.values()) if (!x.f && (x.k === 'n' || x.k === 's') && x.v !== '') { if (!by.has(x.r)) by.set(x.r, []); by.get(x.r).push([x.c, x.v]); }
+    for (const l of by.values()) l.sort((a, b) => a[0] - b[0]); const all = [...by.keys()].sort((a, b) => a - b), out = {};
+    for (const r of rows) { const up = all.filter(y => y < r).pop(), dn = all.find(y => y > r); out[r] = [up ? [up - r, by.get(up)] : null, [0, by.get(r) || []], dn ? [dn - r, by.get(dn)] : null]; }
+    return out;
+  }
+  const api = { book, table, follow, show, colName, colNo, says, typed, value, near, kindOf };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.XlRead = api;
 })(typeof self !== 'undefined' ? self : this);
