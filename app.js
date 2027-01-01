@@ -77,7 +77,7 @@ function freshUndo() { const u = FRK.undo; FRK.undo = null; hideToast(); if (!u)
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.67.0';
+const APP_VERSION = '0.69.0';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -1565,12 +1565,12 @@ function renderSettingsTab() {
   <div class="row"><span>새 건 자동 알림</span><span id="rtstate">${DEMO ? '시험 (가짜 신호)' : RT === 'on' ? '실시간 연결됨' : RT === 'wait' ? '연결 중' : '실시간 끊김 · 2분마다 확인'}</span></div>
   <button class="bt bp" data-a="settings">설정 고치기</button></div>
   ${autoCard()}
-  ${xmCard()}
   ${bzSet()}
   ${installCard()}
   <div class="cd"><b>장부 안전 규칙</b><div class="lb">새 파일 생성 없음 · 기존 장부 줄 추가만 · 임시 사본 확인 후 반영 · 장부 구조 변경 시 자동 반영 중지(항상 켜짐) · 드라이브 백업 사본은 노트북이 30분마다</div></div>
   ${learnCard()}
   ${namesCard()}
+  ${xmCard()}
   ${booksCard()}
   <div class="lb" style="text-align:center">버전 <span class="mono">${APP_VERSION}</span></div>`;
 }
@@ -2944,7 +2944,7 @@ function xlDrop() { if (XS && XS.at === 'xl') xsDrop(); if (!XV) return; XV.k++;
 async function openXl(want) {   // want {j 건 | name 파일 이름 | rel 장부 자리, sheet}. 그 장부를 못 찾으면 목록
   if (!DEMO && !uid) return;
   xlDrop(); svDrop(); LV = null; cur = { xl: true };
-  const me = XV = { n: ++XV_N, k: 0, list: null, err: '', book: null, sheet: null, zoom: LAY ? 0 : 2, doc: null, tasks: [], got: {} }; drawShots(); $('sheet').classList.add('on'); $('sh').scrollTop = 0;
+  const me = XV = { n: ++XV_N, k: 0, list: null, err: '', book: null, sheet: null, zoom: LAY ? 0 : 2, doc: null, tasks: [], got: {}, map: !!(want && want.map) }; drawShots(); $('sheet').classList.add('on'); $('sh').scrollTop = 0;
   if (!isPhone() && BK.st !== 'ok') loadBooks();   // [장부 열기]에 쓰는 자리
   await xlLoad(me); if (!xlMine(me) || !me.list || !want) return;
   let b, sheet;
@@ -2968,7 +2968,7 @@ function drawShots() {
     <div id="xllist">${xcAll(me.list).map(g => `<div class="xlg" role="group" aria-label="${esc(g.n)}"><h3>${esc(g.n)}</h3>${g.kinds.flatMap(y => y.books.map(x => [y, x])).map(([y, x]) => { const c = chip(x); return `<button class="pkrow" data-a="xlopen" data-v="${esc(x.v)}" ${x.ghost ? 'disabled' : ''}><b>${esc(y.k === 'f' ? xcWhen(x) : y.n + (y.books.length > 1 ? ' · ' + xcWhen(x) : ''))}</b>${c ? ` <span class="chip ${c[0]}">${c[1]}</span>` : ''}<span class="lb" style="display:block;overflow-wrap:anywhere">${g.g === 'z' ? esc(xlFolder(x)) : `파일 ${esc(xlName(x))}`}${x.file_at ? ` · ${tm(x.file_at)} 저장` : ''}</span></button>`; }).join('')}</div>`).join('')}</div>`}${close}`;
     return;
   }
-  sh.innerHTML = `<div class="top"><button class="bt sm" data-a="xlback">‹ 장부 목록</button><h2 id="shT" style="margin:0;font-size:18px;flex:1;min-width:0;overflow-wrap:anywhere">${esc(xcLabel(me.list, b, me.v))}</h2></div>
+  sh.innerHTML = `<div class="top"><button class="bt sm" data-a="xlback">${me.map ? '‹ 매칭 지도' : '‹ 장부 목록'}</button><h2 id="shT" style="margin:0;font-size:18px;flex:1;min-width:0;overflow-wrap:anywhere">${esc(xcLabel(me.list, b, me.v))}</h2></div>
   <div class="lb">파일 ${esc(xlName(b))} · ${b.file_at ? `${tm(b.file_at)}에 저장한 장부예요.` : ''} 보기만 해요. 고치는 것은 노트북 엑셀에서 해요.</div>
   <div class="xlbar"><select id="xlsheet" aria-label="시트 고르기">${b.sheets.map(s => `<option value="${esc(s.sheet)}" ${s.sheet === me.sheet ? 'selected' : ''}>${esc(s.sheet)}</option>`).join('')}</select><span class="xlz" role="group" aria-label="크기"><button class="pvn" data-a="xlz" data-v="-1" aria-label="작게">−</button><button class="fc" data-a="xlz" data-v="0">한눈에</button><button class="pvn" data-a="xlz" data-v="1" aria-label="크게">+</button></span></div>
   <div id="xlst" role="status"></div><div id="xlpic" class="xlpic" tabindex="0" aria-label="엑셀 그림"></div>
@@ -2980,7 +2980,7 @@ function xlOpen(rel, sheet) {
   const me = XV, at = rel[0] === '@' ? (xcSlot(xcAll(me.list), rel) || {}).rel : rel, b = me.list.find(x => x.rel === at); if (!b) return;   // rel 은 장부 자리나 바꾼 단추의 값(@자리)
   me.v = rel; me.book = b; const s = b.sheets.find(x => x.sheet === sheet) || b.sheets.find(x => x.on && x.key) || b.sheets.find(x => x.key) || b.sheets[0]; me.sheet = s ? s.sheet : null; drawShots(); $('sh').scrollTop = 0; return xlPic();
 }
-function xlBack() { if (XS && XS.at === 'xl') xsDrop(); XV.k++; XV.tasks.forEach(t => t.cancel()); XV.tasks = []; if (XV.doc) { XV.doc.destroy(); XV.doc = null; } XV.book = null; drawShots(); }
+function xlBack() { if (XV.map) { xmMap(); return; } if (XS && XS.at === 'xl') xsDrop(); XV.k++; XV.tasks.forEach(t => t.cancel()); XV.tasks = []; if (XV.doc) { XV.doc.destroy(); XV.doc = null; } XV.book = null; drawShots(); }
 function xlSheet(v) { if (!XV || !XV.book) return; XV.sheet = v; XV.at = 0; const c = document.querySelector('#sh .cpb'); if (c) c.innerHTML = cpBtns('xlcp', XV.book, XV.book.sheets.find(s => s.sheet === v)); shSay(''); return xlPic(); }
 const pdfjs = () => PDFJS = PDFJS || (window.__pdfjs ? Promise.resolve(window.__pdfjs) : import('./vendor/pdf.min.js').then(m => { m.GlobalWorkerOptions.workerSrc = new URL('vendor/pdf.worker.min.js', location.href).href; return m; })).catch(() => { PDFJS = null; throw new Error('그림 보는 프로그램을 못 받았어요. 인터넷을 확인해 주세요'); });   // 처음 볼 때만 읽음
 async function xlPic() {
@@ -3338,8 +3338,22 @@ function xmWarn(x) {   // '원본 엑셀' 칸 아래
   if (!x.ghost && xmGone(x.rel)) t.push('이 엑셀이 노트북 장부 폴더에 없어요. 이름이 바뀌었거나 옮겨졌을 수 있어요. 마지막으로 올라온 모습이에요.');
   return t.length || x.ghost ? `<div class="${t.length ? 'warn ' : ''}xmw"><span>${t.join('<br>')}</span>${xmGo}</div>` : '';
 }
-const xmCard = () => '<div class="cd" id="xmcard"></div>';
+// 설정에는 요약만(설계 111). 표는 장부 지도처럼 창에서
+const xmCard = () => '<div class="cd" id="xmsum"></div>';
+function xmSum() {
+  const t = '<div class="top"><b>엑셀 매칭 지도</b></div>', b = '<div class="btns"><button class="bt bp" data-a="xmgo">엑셀 매칭 지도 보기</button></div>', say = '<div class="lb">[장부]의 단추마다 어느 엑셀이 열리는지 적은 표예요. 틀린 짝은 여기서 바꿔요.</div>';
+  if (!SK.list) return `${t}<div class="row"><span>목록</span>${SK.err ? '<span class="chip rd">불러오기 실패</span>' : '<span class="lb">불러오는 중…</span>'}</div>${say}${b}`;
+  const c = xmCount(); return `${t}<div class="row"><span>목록</span><span class="mono">단추 ${c.all}${c.n ? ` · 바꾼 짝 ${c.n}` : ''}${c.bad ? ` · 확인할 것 ${c.bad}` : ''}</span></div>${c.bad ? `<div class="warn">엑셀을 확인해야 하는 단추가 ${c.bad}개 있어요.</div>` : XM.err ? '<div class="warn">바꿔 둔 짝을 못 읽었어요.</div>' : ''}${say}${b}`;
+}
+function xmCount() { const l = xcAll(SK.list).filter(g => g.g !== 'z').flatMap(g => g.kinds.flatMap(k => k.books)); return { all: l.length, n: l.filter(b => b.pick).length, bad: l.filter(b => b.ghost || xmGone(b.rel)).length }; }
+function xmMap(t) {   // 지도 창. 고르는 화면·미리보기에서 돌아올 때도 여기로. t = 위에 보일 말
+  if (!DEMO && !uid) return; const back = sheetOpen() && !!cur && !!(cur.xm || cur.xl), top = back ? XM.top || 0 : 0; xlDrop(); svDrop(); LV = null; XM.pick = null; cur = { xmap: true };
+  $('sh').innerHTML = '<div class="xmh"><div class="top"><h2 id="shT" style="margin:0;font-size:19px;flex:1;min-width:0">엑셀 매칭 지도</h2><button class="bt sm" data-a="close">닫기</button></div><div class="lb" id="shMsg" role="status"></div></div><div id="xmcard"></div>';
+  $('sheet').classList.add('on'); xmDraw(); if (t) shSay(t); if (back && XM.foc) { const e = [...$('xmcard').querySelectorAll(`[data-a=${XM.foc[0]}]`)].find(x => (x.dataset.v || '') === XM.foc[1]); if (e) e.focus({ preventScroll: true }); } $('sh').scrollTop = top;
+}
+const xmKeep = () => { if (!cur || !cur.xmap) return; const a = document.activeElement; XM.top = $('sh').scrollTop; XM.foc = a && a.dataset && a.dataset.a && $('xmcard').contains(a) ? [a.dataset.a, a.dataset.v || ''] : null; }, xmSaid = t => { if (cur && cur.xmap) shSay(t); else toast(t); };   // 창 위에서는 아래 알림이 가려짐
 function xmDraw() {
+  const q = $('xmsum'); if (q) { if ((DEMO || uid) && !SK.busy && (!SK.list && !SK.err || skStale(SK_AGE))) skList(); const t = xmSum(); if (q._h !== t) { q._h = t; q.innerHTML = t; } }
   const e = $('xmcard'); if (!e) return; if ((DEMO || uid) && !SK.busy && (!SK.list && !SK.err || skStale(SK_AGE))) skList();
   const h = xmHtml(); if (e._h === h) return; const a = document.activeElement, f = e.contains(a) && a.dataset.a ? `[data-a="${a.dataset.a}"][data-v="${CSS.escape(a.dataset.v || '')}"]` : ''; e._h = h; e.innerHTML = h; if (f) { const x = e.querySelector(f); if (x) x.focus({ preventScroll: true }); }
 }
@@ -3347,9 +3361,9 @@ const xmUsed = (cat, rel, but) => cat.flatMap(g => g.kinds.flatMap(k => k.books.
 const xmWhen = (k, b) => k.books.length < 2 && !/^(a1|b0|p|f|d0|d1)$/.test(k.k) ? '' : b.when || '';   // 한 엑셀에 이어 적는 장부는 이름에 지난 해가 있어도 해를 안 붙임
 const xmName = (g, k, b) => [g.n, k.k === 'f' ? '' : k.n, xmWhen(k, b)].filter(Boolean).join(' · ');
 function xmHtml() {
-  const head = '<b>엑셀 매칭 지도</b>'; if (!SK.list) return `${head}<div class="lb">${SK.err ? '장부 목록을 못 불러왔어요 · ' + esc(SK.err) : '불러오는 중…'}</div>${SK.err ? '<button class="bt sm" data-a="xmre">다시</button>' : ''}`;
-  const cat = xcAll(SK.list).filter(g => g.g !== 'z'), all = cat.flatMap(g => g.kinds.flatMap(k => k.books)), n = all.filter(b => b.pick).length, bad = all.filter(b => b.ghost || xmGone(b.rel)).length, off = XM.none || !XM.data ? 'disabled' : '', shut = XM.shut || (XM.shut = new Set(LAY ? [] : cat.slice(1).map(g => g.g)));
-  return `<div class="top">${head}<span class="chip ${bad ? 'am' : 'ok'}">${bad ? `확인할 것 ${bad}` : `단추 ${all.length}개`}</span>${n ? `<span class="chip">바꾼 짝 ${n}</span>` : ''}</div>
+  if (!SK.list) return `<div class="lb">${SK.err ? '장부 목록을 못 불러왔어요 · ' + esc(SK.err) : '불러오는 중…'}</div>${SK.err ? '<button class="bt sm" data-a="xmre">다시</button>' : ''}`;
+  const cat = xcAll(SK.list).filter(g => g.g !== 'z'), c = xmCount(), off = XM.none || !XM.data ? 'disabled' : '', shut = XM.shut || (XM.shut = new Set(LAY ? [] : cat.slice(1).map(g => g.g)));
+  return `<div class="top"><span class="chip ${c.bad ? 'am' : 'ok'}">${c.bad ? `확인할 것 ${c.bad}` : `단추 ${c.all}개`}</span>${c.n ? `<span class="chip">바꾼 짝 ${c.n}</span>` : ''}</div>
   <div class="lb">[장부]의 '원본 엑셀' 단추를 누르면 어느 엑셀이 열리는지 적은 표예요. 틀린 짝은 [바꾸기]로 고쳐요.</div>
   <div class="xmn"><b>바꾸면 바뀌는 것</b> 미리보기, 노트북 엑셀로 열기, 다운로드, 카톡 보내기<br><b>바꿔도 그대로인 것</b> 프로그램이 적는 엑셀, 재고와 출고 표의 숫자</div>
   ${XM.none ? '<div class="warn">서버에 아직 안 들어가서 지금은 보기만 돼요.</div>' : XM.err ? `<div class="warn">바꿔 둔 짝을 못 읽었어요 · ${esc(XM.err)} <button class="bt sm" data-a="xmre">다시</button></div>` : ''}
@@ -3370,7 +3384,7 @@ document.addEventListener('toggle', e => { const t = e.target; if (t && t.classL
 const xmAt = slot => { for (const g of xcAll(SK.list || [])) for (const k of g.kinds) { const b = k.books.find(x => x.slot === slot); if (b) return { g, k, b }; } return null; };
 function xmLike(name, want) { const f = t => String(t).replace(/\.xlsx$/i, '').replace(/[\d\s._()\-년월]/g, ''), a = f(name), b = f(want), n = new Set(); for (let i = 0; i + 1 < b.length; i++) n.add(b.slice(i, i + 2)); let c = 0; for (let i = 0; i + 1 < a.length; i++) if (n.has(a.slice(i, i + 2))) c++; return c / Math.max(1, a.length - 1, n.size); }
 const xmList = () => xmFiles().length ? xmFiles() : (SK.list || []).map(b => ({ rel: b.rel, size: b.size, at: b.file_at }));
-function xmOpen(p) { XM.pick = { rel: '', q: '', ...p }; cur = { xm: true }; xlDrop(); svDrop(); LV = null; xmSheet(); $('sheet').classList.add('on'); $('sh').scrollTop = 0; }
+function xmOpen(p) { xmKeep(); XM.pick = { rel: '', q: '', ...p }; cur = { xm: true }; xlDrop(); svDrop(); LV = null; xmSheet(); $('sheet').classList.add('on'); $('sh').scrollTop = 0; }
 const xmYears = () => { const y = +kstToday().slice(0, 4); return [1, 0, -1, -2, -3, -4].map(n => y + n); };
 function xmTo(p) {   // 지금 고르는 자리 {slot, name, at}. 더하기면 고른 장부와 때에서
   const t = xcTable(SK.list || []).filter(g => g[0] !== 'b' || book2()), at = s => xmAt(s);
@@ -3396,7 +3410,7 @@ function xmRows() {
 }
 function xmEnd() {
   const p = XM.pick, to = xmTo(p), x = to && to.at, slot = to && to.slot, used = p.rel ? xmUsed(xcAll(SK.list || []), p.rel, slot) : [], auto = x && x.b.auto, k = slot && slot.split('|')[0], up = (SK.list || []).some(b => b.rel === p.rel);
-  $('xmend').innerHTML = `${p.rel ? `<div class="xmn"><b>${esc(to.name)}</b><br>${x ? `${esc(xlName(x.b))} → ` : ''}<b>${esc(xmFile(p.rel))}</b></div>${auto && auto.rel !== p.rel && XM_WRITE.has(k) ? `<div class="warn">보는 엑셀만 바뀌어요. 프로그램은 계속 <b>${esc(xlName(auto))}</b>에 적어요.</div>` : ''}${used.length ? `<div class="warn">${esc(used.join(', '))}도 이 엑셀을 열고 있어요. 그래도 바꿀 수 있어요.</div>` : ''}${up ? '' : '<div class="lb">아직 앱에 안 올라온 엑셀이에요. 바꾸면 노트북이 보통 10분 안에 올려요.</div>'}` : ''}<div class="lb" id="shMsg" role="status"></div><div class="btns"><button class="bt" data-a="close">닫기</button><button class="bt bp" data-a="xmsave" ${p.rel ? '' : 'disabled'}>${p.add && !x ? '이 단추 더하기' : '이 엑셀로 바꾸기'}</button></div>`;
+  $('xmend').innerHTML = `${p.rel ? `<div class="xmn"><b>${esc(to.name)}</b><br>${x ? `${esc(xlName(x.b))} → ` : ''}<b>${esc(xmFile(p.rel))}</b></div>${auto && auto.rel !== p.rel && XM_WRITE.has(k) ? `<div class="warn">보는 엑셀만 바뀌어요. 프로그램은 계속 <b>${esc(xlName(auto))}</b>에 적어요.</div>` : ''}${used.length ? `<div class="warn">${esc(used.join(', '))}도 이 엑셀을 열고 있어요. 그래도 바꿀 수 있어요.</div>` : ''}${up ? '' : '<div class="lb">아직 앱에 안 올라온 엑셀이에요. 바꾸면 노트북이 보통 10분 안에 올려요.</div>'}` : ''}<div class="lb" id="shMsg" role="status"></div><div class="btns"><button class="bt" data-a="xmgo">‹ 매칭 지도</button><button class="bt bp" data-a="xmsave" ${p.rel ? '' : 'disabled'}>${p.add && !x ? '이 단추 더하기' : '이 엑셀로 바꾸기'}</button></div>`;
 }
 async function xmPut(slot, rel, x) {   // rel 이 없거나 처음 짝과 같으면 원래대로
   const auto = x && x.b.auto, seen = x && x.b.pick ? x.b.pick.rel : null, to = rel && auto && auto.rel === rel ? null : rel; if (!to && !seen) return;
@@ -3404,19 +3418,19 @@ async function xmPut(slot, rel, x) {   // rel 이 없거나 처음 짝과 같으
 }
 async function xmClick(a, b) {
   const v = b.dataset.v;
-  if (a === 'xmgo') { if (sheetOpen()) closeSheet(); go('settings'); const e = $('xmcard'); if (e && e.scrollIntoView) e.scrollIntoView({ block: 'start' }); }
+  if (a === 'xmgo') xmMap();
   else if (a === 'xmre') { SK.err = ''; SK.at = 0; await skList(); }
   else if (a === 'xmpick') xmOpen({ slot: v });
   else if (a === 'xmadd') xmOpen({ add: true, k: 'a1', y: +kstToday().slice(0, 4) - 2, m: +kstToday().slice(5, 7) });
-  else if (a === 'xmsee') { const x = xcSlot(xcAll(SK.list || []), v); if (x && !x.ghost) await openXl({ rel: x.rel, v }); }
+  else if (a === 'xmsee') { const x = xcSlot(xcAll(SK.list || []), v); if (x && !x.ghost) { xmKeep(); await openXl({ rel: x.rel, v, map: true }); } }
   else if (a === 'xmrel') { XM.pick.rel = v; for (const e of $('xmlist').querySelectorAll('.pkrow')) { const on = e.dataset.v === v; e.classList.toggle('on', on); e.setAttribute('aria-pressed', on); } xmEnd(); const e = $('xmend'); if (e.scrollIntoView) e.scrollIntoView({ block: 'nearest' }); }
   else if (a === 'xmsave') {
     const p = XM.pick, to = xmTo(p), me = cur; if (!to || !p.rel) return; shLock(true); shSay('저장 중…');
     try { await xmPut(to.slot, p.rel, to.at); } catch (e) { await xmLoad(); if (cur === me) { shLock(false); xmRows(); xmEnd(); shSay('못 바꿨어요: ' + ((e && e.message) || e)); } xmDraw(); xfDraw(); return; }
-    shLock(false); if (cur === me) closeSheet(); xmDraw(); xfDraw(); toast(`${to.name} 단추가 이제 '${xmFile(p.rel)}'을(를) 열어요.`);
+    const t = `${to.name} 단추가 이제 '${xmFile(p.rel)}'을(를) 열어요.`; shLock(false); if (cur === me) xmMap(t); else { xmDraw(); xmSaid(t); } xfDraw();
   } else if (a === 'xmback') {
     const x = xmAt(v); if (!x) return; b.disabled = true;
-    try { await xmPut(v, null, x); toast(x.b.auto ? `원래대로 했어요: ${xlName(x.b.auto)}` : '더한 단추를 뺐어요. 엑셀은 그대로 있어요.'); } catch (e) { toast('못 바꿨어요: ' + ((e && e.message) || e)); await xmLoad(); }
+    try { await xmPut(v, null, x); xmSaid(x.b.auto ? `원래대로 했어요: ${xlName(x.b.auto)}` : '더한 단추를 뺐어요. 엑셀은 그대로 있어요.'); } catch (e) { xmSaid('못 바꿨어요: ' + ((e && e.message) || e)); await xmLoad(); }
     b.disabled = false; xmDraw(); xfDraw();
   }
 }
@@ -5265,7 +5279,7 @@ const askOff = () => { const e = $('shask'); if (e) e.remove(); };
 // ---- 뒤로 가기(설계 36): 기록 칸 수(history.state.sheet) = 지금 창의 깊이. 창이 열려 있으면 뒤로 가기는 앱을 나가지 않고 창에서 한 단계 앞으로 ----
 let HW = 0, HT = false, HN = 0;   // HW 칸을 빼는 중 · HT 뒤로 가기를 받은 뒤 아직 안 누름(이때 넣은 칸은 크롬이 건너뛰어서 누를 때까지 기다림) · HN 빼기 되풀이 수
 const histNow = () => { const x = history.state; return (x && x.sheet) || 0; };
-const innerView = () => SV && SV.from === 'slips' ? 'slips' : cur && cur.link && LK && LK.pick ? 'link' : cur && cur.books && BK.open ? 'books' : cur && cur.xl && XV && XV.book ? 'xl' : '';
+const innerView = () => SV && SV.from === 'slips' ? 'slips' : cur && cur.link && LK && LK.pick ? 'link' : cur && cur.books && BK.open ? 'books' : cur && cur.xl && XV && (XV.book || XV.map) ? 'xl' : cur && cur.xm ? 'xm' : '';
 const sheetDepth = () => (jobView() || bookView() || vcView() ? 1 : 0) + (!sheetOpen() ? 0 : writing() ? 3 : innerView() ? 2 : 1);   // 모바일에서 건 하나를 보는 화면도 한 칸.   // 적는 창은 연달아 눌러도 묻기에 머물게 셋
 function histSync() {
   if (HW || EMB) return;   // 업무비서 창 안에서는 뒤로 가기를 업무비서가 받음
@@ -5282,6 +5296,7 @@ function stepBack() {   // 화면의 [뒤로]·[취소]·[← 목록]·[닫기]�
   else if (v === 'link') { if (!LK.saving) { LK.pick = null; drawLink(); } }
   else if (v === 'books') { BK.open = null; drawBooks(); }
   else if (v === 'xl') xlBack();
+  else if (v === 'xm') { if (!$('sh').querySelector('[data-a=xmsave]:disabled') || !XM.pick.rel) xmMap(); }   // 저장 중이면 그대로
   else closeSheet();
 }
 const saving = () => !!$('sh').querySelector('[data-a=esave]:disabled,[data-a=ssave]:disabled,[data-a=ownsave]:disabled,[data-a=pltsave]:disabled');
