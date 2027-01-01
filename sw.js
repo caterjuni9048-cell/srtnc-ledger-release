@@ -1,5 +1,5 @@
-/* 준의 장부정리 — 서비스워커 (휴대폰 설치용, v0.54.1). 같은 주소 화면 파일만, 인터넷 먼저 → 안 되면 저장본. Supabase 등 다른 주소는 건드리지 않음. */
-const VERSION = "0.54.1";
+/* 준의 장부정리 — 서비스워커 (휴대폰 설치용, v0.55.0). 같은 주소 화면 파일만, 인터넷 먼저 → 안 되면 저장본. Supabase 등 다른 주소는 건드리지 않음. */
+const VERSION = "0.55.0";
 const CACHE = "ledger-v" + VERSION;
 const SHELL = ["./", "index.html", "app.js", "ship.js", "slipmake.js", "slipcheck.js", "xlread.js", "bookread.js", "stockleft.js", "daybook.js", "xlsread.js", "makercmp.js", "board.html", "board.js", "board.webmanifest", "config.js", "supabase.js", "manifest.webmanifest", "icons/ledger-192.png", "icons/ledger-512.png", "icons/ledger-192-maskable.png", "icons/ledger-512-maskable.png", "icons/biseo.png", "icons/board-192.png", "icons/board-512.png"];
 
