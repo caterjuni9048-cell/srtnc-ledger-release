@@ -62,7 +62,7 @@ function freshJobs(list) {
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.52.0';
+const APP_VERSION = '0.53.0';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -138,7 +138,7 @@ const demoPutView = id => { const t = (r, a, n) => ({ r, new: n || 0, t: a }), H
 const demoPick = (x, ask, v) => { const r = (x && x.result) || {}; if (!x || x.status !== '확인 필요') throw new Error('고를 것이 없습니다'); if (r.ask_id !== ask) throw new Error('물음이 바뀌었어요. 화면을 새로 열고 다시 골라 주세요');
   if (!r.ask.every(a => a.options.includes(v[a.key]))) throw new Error('보기에서 모두 골라 주세요'); Object.assign(x, { status: '대기', picks: { ...(x.picks || {}), ...v }, reasons: [], look: [], result: null, updated_at: new Date().toISOString() }); };
 const DemoAPI = {
-  async load() { Ship.setConfig(S.settings || DEMO_CFG); setOwn(S.settings); demoLoad(); D.slips = (S.slips || []).map(x => ({ ...x })); D.devices = S.devices || []; await loadOuts(D.jobs.concat(D.removed).map(j => j.id)); D.slips = D.slips.filter(x => !slipDone(x)); await loadPuts(); await loadMarks(); await loadFixes(); await loadDays(); await loadJournals(); await loadFreights(), loadPlants(); await loadLearn(); await loadPast(); await loadWait(); await loadChg(); await loadCars(); },
+  async load() { Ship.setConfig(S.settings || DEMO_CFG); setOwn(S.settings); demoLoad(); D.slips = (S.slips || []).map(x => ({ ...x })); D.devices = S.devices || []; await loadOuts(D.jobs.concat(D.removed).map(j => j.id)); D.slips = D.slips.filter(x => !slipDone(x)); await loadPuts(); await loadMarks(); await loadFixes(); await loadProducts(); await loadDays(); await loadJournals(); await loadFreights(), loadPlants(); await loadLearn(); await loadPast(); await loadWait(); await loadChg(); await loadCars(); },
   async saveSettings(x) { S.settings = x; demoSave(); await DemoAPI.recheck(); },
   async freshSettings() {}, async saveOwn(x) { if (window.__demoOwnFail) throw new Error('시험: 저장 실패'); S.settings = x; demoSave(); },   // 시험용 손잡이: window.__demoOwnFail
   async outsOfJobs(ids) { if (window.__demoOutsFail) throw new Error('시험: 기록 실패'); return (S.outs || []).filter(x => ids.includes(x.job_id)).map(x => ({ ...x })); },   // 시험용 손잡이: window.__demoOutsFail
@@ -189,6 +189,16 @@ const DemoAPI = {
   fixSet(find, o) { S.fixes = S.fixes || []; let x = S.fixes.find(find); if (!x) S.fixes.push(x = { id: newId() }); Object.assign(x, { reasons: [], look: [], result: null, updated_at: new Date().toISOString() }, o); demoSave(); return x.status; },
   async fixAsk(id) { const n = (S.fixNeed || []).find(x => x.job_id === id); if (!n) throw new Error('장부와 달라진 것이 없습니다'); return this.fixSet(x => x.job_id === id, { job_id: id, act: n.need === '고치기' ? '고치기' : '빼기', status: '대기' }); },
   async fixKeep(id) { S.fixNeed = (S.fixNeed || []).filter(x => x.job_id !== id); return this.fixSet(x => x.job_id === id, { job_id: id, status: '그대로 둠' }); },
+  // 서버 ledger_product_* 와 같은 규칙을 줄인 것. 시험용 손잡이: window.__demoNpFail(실패), __demoNpCut(들어갔는데 답이 끊김), __demoNpNone(서버 049 없음)
+  async products() { if (window.__demoNpNone) throw new Error('Could not find the function public.ledger_product_list'); return { mode: ((S.settings || {}).ledger || {}).product || '끔', rows: (S.products || []).filter(x => x.status !== '취소').map(x => ({ ...x })), edits: (S.bookEdits || []).map(x => ({ ...x })) }; },
+  async productPut(p) {
+    if (window.__demoNpFail) throw new Error('시험: 새 제품 실패'); S.products = S.products || []; const book = p.book || ((curSettings().ledger || {}).companies || [])[0] || '첫 회사', x = S.products.find(y => y.book === book && y.factory === p.factory && npKey(y.name) === npKey(p.name) && y.status !== '취소'); if (x) throw new Error(`${x.name} 은(는) 이미 넣는 중이에요`);
+    const at = new Date().toISOString(); S.products.push({ id: newId(), ...p, book, status: '대기', by_hand: false, reasons: [], result: null, mode: null, at, updated_at: at, done_at: null }); demoSave(); if (window.__demoNpCut) { window.__demoNpCut = false; throw new Error('Failed to fetch'); }
+  },
+  async productCancel(id) { const x = (S.products || []).find(y => y.id === id); if (!x || ['교체중', '들어감', '취소'].includes(x.status)) throw new Error('이미 엑셀에 넣는 중이거나 끝났어요'); x.status = '취소'; demoSave(); },
+  async productRetry(id) { const x = (S.products || []).find(y => y.id === id); if (!x || !['확인 필요', '실패', '사본만'].includes(x.status)) throw new Error('다시 할 것이 없습니다'); Object.assign(x, { status: '대기', reasons: [], result: null }); demoSave(); },
+  async productKnow(id, i, p) { const e = (S.bookEdits || []).find(y => y.id === id), it = e && e.items[i]; if (!it || !it.product) throw new Error('제품 시트를 찾지 못했습니다'); const at = new Date().toISOString(); (S.products = S.products || []).push({ id: newId(), book: e.book, factory: it.factory, ...p, bags: null, status: '들어감', by_hand: true, reasons: [], result: { sheet: it.sheet }, mode: '실제', at, updated_at: at, done_at: at }); demoSave(); },
+  async bookSeen(ids) { (S.bookEdits || []).forEach(x => { if (ids.includes(x.id)) x.seen_at = new Date().toISOString(); }); demoSave(); },
   // 서버 ledger_edit_* 와 같은 규칙을 줄인 것
   async edits() { return { mode: ((S.settings || {}).ledger || {}).fix || '끔', rows: (S.edits || []).filter(x => x.status !== '취소').map(x => ({ ...x })) }; },
   async editPut(p) {
@@ -388,7 +398,7 @@ const CloudAPI = {
     D.batches = Object.fromEntries(batches.data.map(b => [b.id, b]));
     D.texts = texts.data.map(t => ({ ...t, target: t.job_id ? 'job:' + t.job_id : 'batch:' + t.batch_id }));
     D.stage = Object.fromEntries(stage.data.map(s => [s.id, s.stage]));
-    await Promise.all([loadOuts(D.jobs.concat(D.removed).map(j => j.id)), loadPuts(), loadFixes(), loadDays(), loadJournals(), loadFreights(), loadPlants(), loadLearn(), loadPast(), loadWait(), loadChg(), loadCars(), loadMarks(), loadEdits()]);
+    await Promise.all([loadOuts(D.jobs.concat(D.removed).map(j => j.id)), loadPuts(), loadFixes(), loadDays(), loadJournals(), loadFreights(), loadPlants(), loadLearn(), loadPast(), loadWait(), loadChg(), loadCars(), loadMarks(), loadEdits(), loadProducts()]);
     D.slips = D.slips.filter(x => !slipDone(x));
   },
   slipFacts: id => CloudAPI.rpc('ship_check_facts', { p_job: id }),   // 발주 원문(카톡·문자). 서버 036
@@ -447,6 +457,7 @@ const CloudAPI = {
   async dayView(id) { return CloudAPI.rpc('ledger_day_view', { p_id: id }); },
   async dayFile(id, i) { return CloudAPI.rpc('ledger_day_file', { p_id: id, p_i: i }); },
   async putAlone(id, own) { return CloudAPI.rpc('ledger_put_alone', { p_job: id, p_own: !!own }); },
+  async products() { return CloudAPI.rpc('ledger_product_list', {}); }, async productPut(p) { return CloudAPI.rpc('ledger_product_put', { p }); }, async productCancel(id) { return CloudAPI.rpc('ledger_product_cancel', { p_id: id }); }, async productRetry(id) { return CloudAPI.rpc('ledger_product_retry', { p_id: id }); }, async productKnow(id, i, p) { return CloudAPI.rpc('ledger_product_know', { p_edit: id, p_i: i, p }); }, async bookSeen(ids) { return CloudAPI.rpc('ledger_book_edit_seen', { p_ids: ids }); },   // 새 제품·원본 바뀐 곳. 서버 049
   async edits() { return CloudAPI.rpc('ledger_edit_list', {}); }, async editPut(p) { return CloudAPI.rpc('ledger_edit_put', { p }); }, async editCancel(id) { return CloudAPI.rpc('ledger_edit_cancel', { p_id: id }); }, async editRetry(id) { return CloudAPI.rpc('ledger_edit_retry', { p_id: id }); },   // 장부 줄 고치기. 서버 047
   async putWith(id, no, note, ok) { return CloudAPI.rpc('ledger_put_with', { p_job: id, p_no: no, p_note: note, p_same_ok: ok || [] }); },
   async fixes() { return CloudAPI.rpc('ledger_fix_list', {}); },
@@ -869,7 +880,7 @@ function pendHome() {
   return !m && !p && !s.length ? '' : `<div id="homepend">${s.length ? tdl(`data-a="gojob" data-j="${esc(s[0].job_id)}"`, `장부에 넣다가 멈춘 출고 ${s.length}건`) : ''}${m ? tdl('data-a="chkgo" data-v="miss"', `빈 칸이 있는 출고 ${m}건`) : ''}${p ? tdl('data-a="chkgo" data-v="pick"', `공장·종류를 안 고른 출고 ${p}건`) : ''}</div>`;
 }
 function todoCard() {   // 흩어져 있던 알림을 하나로(설계 45). 없으면 안 보임
-  const h = chgHome() + fixHome() + pendHome() + stockHome() + waitHome() + dayHome() + jnHome() + frHome() + plHome();
+  const h = chgHome() + fixHome() + pendHome() + stockHome() + waitHome() + dayHome() + npHome() + jnHome() + frHome() + plHome();
   const n = todoCount(h), more = !LAY && n > 3;   // 모바일은 셋까지만 보이고 나머지는 접음(todoFold)
   return h ? `<div class="cd todo" id="todo"><b>확인할 것 <span class="mono">${n}</span></b>${h}${more ? `<button class="tdl tdmore" data-a="todoall" aria-expanded="${TODO_ALL}"><span>${TODO_ALL ? '접기 ▴' : `${n - 3}개 더 보기 ▾`}</span></button>` : ''}</div>` : '';
 }
@@ -1776,7 +1787,7 @@ async function loadWorks() {
 }
 async function wkChanged() {   // 작업이 시작되거나 끝났으면 건 상태도 새로. 창이 열려 있거나 입력 중이면 화면은 안 바꿈
   const was = JSON.stringify([D.puts, D.files, D.fix]); await loadPuts(); await loadFixes(); await loadFiles(D.jobs.map(j => j.id));
-  await Promise.all([loadDays(), loadJournals(true), loadFreights(), loadPlants(), loadMarks(), loadEdits()]); if (TAB === 'book' && !sheetOpen()) { drawDays(); drawJournals(); drawFreights(); drawPlants(); }
+  await Promise.all([loadDays(), loadJournals(true), loadFreights(), loadPlants(), loadMarks(), loadEdits(), loadProducts()]); if (TAB === 'book' && !sheetOpen()) { drawDays(); drawJournals(); drawFreights(); drawPlants(); npDraw(); }
   if (JSON.stringify([D.puts, D.files, D.fix]) !== was && !sheetOpen() && !picking() && ['home', 'pending', 'history'].includes(TAB)) render();
 }
 if (!BOARD) setInterval(() => { if (document.visibilityState === 'hidden' || (!DEMO && !uid)) return; if (Date.now() >= WK.next) loadWorks(); else wkDraw(); }, 1000);
@@ -1937,7 +1948,7 @@ function setDayFix(t) {
 const DY0 = () => ({ date: '', oth: false, book: '', fac: '', text: '', pick: '', qty: '', open: false, hi: -1, ids: {}, more: false, ship: false, row: null, off: null, said: null, from: null, busy: false, day: null });   // day: 왼쪽 달력으로 거른 날(컴퓨터용)
 let DAY_WAIT = 20e3, DY = DY0();   // 생산 입력 한 줄(설계 54): text = 제품 칸 글자, pick = 고른 제품, row = 펼친 줄, said = 방금 적은 줄
 const dyIn2 = x => !!x.book && !!book2() && x.book === book2().name, dyMode = x => (dyIn2(x) ? D.dayMode2 : D.dayMode) || '끔';
-const dayMode = () => [D.dayMode, D.dayMode2].find(m => m && m !== '끔') || '끔', dayItems = (f, b = DY.book) => (((b ? (book2() || {}).items : putCfg().day_items) || {})[f] || []);   // day_items: {공장: [[제품, 단위, '더'?], …]} 생산일보에 시트가 있는 것만(서버 설정). '더' = 글자로 찾을 때 뒤로
+const dayMode = () => [D.dayMode, D.dayMode2].find(m => m && m !== '끔') || '끔', dayItems = (f, b = DY.book) => npMix(((b ? (book2() || {}).items : putCfg().day_items) || {})[f] || [], f, b);   // day_items: {공장: [[제품, 단위, '더'?], …]} 생산일보에 시트가 있는 것만(서버 설정). '더' = 글자로 찾을 때 뒤로
 const newId = () => window.crypto && crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace(/x/g, () => (Math.random() * 16 | 0).toString(16));
 const DAY_KG = { 톤: 1000, 말: 20, 세트: 20, 포: 20 }, DAY_ST = ['확인 필요', '실패', '생산 대기', '교체중', '처리중', '대기'];
 const kgText = kg => kg >= 1000 ? `${kg / 1000}톤` : `${kg}kg`;
@@ -1996,7 +2007,7 @@ function dayForm() {
   return `${twLink()}<div id="dyform" data-day="${today}" ${DY.busy ? 'inert' : ''}><div class="dyt">${seg('dybook', 'dybooks', '회사', books.map(x => [x[0], bookShort(x[1])]), DY.book)}${seg('dyfac', 'dyfacs', '공장', facs.map(f => [f, facName(f)]), DY.fac)}<select id="in_dday" aria-label="생산한 날" class="${dn === 'today' ? '' : 'am'}">${[['today', `오늘 ${Ship.md(today)}`], ['yest', `어제 ${Ship.md(yest)}`], ...(calDay ? [['cal', Ship.md(DY.date)]] : []), ['other', '다른 날']].map(([v, t]) => `<option value="${v}" ${v === (calDay ? 'cal' : dn) ? 'selected' : ''}>${t}</option>`).join('')}</select>${dn === 'other' && !calDay ? `<input id="in_ddate" type="date" aria-label="생산한 날 고르기" max="${today}" value="${esc(DY.date || today)}">` : ''}</div>
   <div class="dyl"><div class="dyp"><input id="in_dprod" class="${DY.pick ? 'on' : ''}" role="combobox" aria-label="제품" aria-autocomplete="list" aria-controls="dydrop" aria-expanded="false" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="next" placeholder="제품 앞글자 (레, v)" value="${esc(DY.text)}"><span class="ar" aria-hidden="true">▾</span><div id="dydrop" role="listbox" aria-label="제품 고르기" hidden></div></div>
   <div class="dyq"><input id="in_dqty" aria-label="수량" inputmode="decimal" enterkeyhint="done" autocomplete="off" placeholder="수량" value="${esc(DY.qty)}"><span id="dyunit">${esc(dyUnit())}</span></div><button class="bt bp" id="dysave" data-a="dysave" ${dayCan() ? '' : 'disabled'}>${DY.busy ? '적는 중' : '적기'}</button></div>
-  <div id="dyline" role="status">${dayLineHtml()}</div></div>`;
+  <div id="dyline" role="status">${dayLineHtml()}</div></div>${npForm()}`;
 }
 const dyUnit = () => ((DY.pick && dayItems(DY.fac).find(x => x[0] === DY.pick)) || [])[1] || '톤';
 const dayCan = () => !!dayRow1().row && !twGone();
@@ -2006,8 +2017,8 @@ function dyPaint() {   // 적는 대로 아래 안내와 단추만 바꿈
 function dyDrop(open) {   // 제품 목록 펼치기·접기
   const e = $('dydrop'), box = $('in_dprod'); if (!e || !box) return; DY.open = open; const f = open ? dyFind() : { l: [] };
   e.hidden = !open; box.setAttribute('aria-expanded', String(!!open)); box.removeAttribute('aria-activedescendant'); if (!open) { e.innerHTML = ''; return; }
-  DY.hi = Math.min(DY.hi, f.l.length - 1); if (DY.hi >= 0) box.setAttribute('aria-activedescendant', 'dyo' + DY.hi);
-  e.innerHTML = (!f.l.length ? '<div class="dyn0" role="presentation">맞는 제품이 없어요</div>' : f.away ? '<div class="dyn0" role="presentation">고른 공장에는 없어요. 다른 곳에 있는 제품이에요.</div>' : '') + f.l.map((x, i) => `<div class="dyo ${i === DY.hi ? 'on' : ''}" id="dyo${i}" role="option" aria-selected="${i === DY.hi}" data-a="dypick" data-b="${esc(x.b)}" data-f="${esc(x.f)}" data-v="${esc(x.p)}"><b>${esc(x.p)}</b>${f.away ? `<span>${esc(dyPlace(x.b, x.f))}</span>` : ''}</div>`).join('');
+  const nw = open ? npOffer() : ''; DY.hi = Math.min(DY.hi, f.l.length - (nw ? 0 : 1)); if (DY.hi >= 0) box.setAttribute('aria-activedescendant', 'dyo' + DY.hi);
+  e.innerHTML = (!f.l.length ? '<div class="dyn0" role="presentation">맞는 제품이 없어요</div>' : f.away ? '<div class="dyn0" role="presentation">고른 공장에는 없어요. 다른 곳에 있는 제품이에요.</div>' : '') + f.l.map((x, i) => `<div class="dyo ${i === DY.hi ? 'on' : ''}" id="dyo${i}" role="option" aria-selected="${i === DY.hi}" data-a="dypick" data-b="${esc(x.b)}" data-f="${esc(x.f)}" data-v="${esc(x.p)}"><b>${esc(x.p)}</b>${f.away ? `<span>${esc(dyPlace(x.b, x.f))}</span>` : ''}</div>`).join('') + (nw ? `<div class="dyo npn ${DY.hi === f.l.length ? 'on' : ''}" id="dyo${f.l.length}" role="option" aria-selected="${DY.hi === f.l.length}" data-a="npnew"><b>＋ '${esc(nw)}' 새 제품으로 넣기</b></div>` : '');
   const o = $('dyo' + DY.hi); if (o) { if (o.offsetTop < e.scrollTop) e.scrollTop = o.offsetTop; else if (o.offsetTop + o.offsetHeight > e.scrollTop + e.clientHeight) e.scrollTop = o.offsetTop + o.offsetHeight - e.clientHeight; }
 }
 const dyStart = () => { const f = DY.text.trim() ? dyFind() : null; return f && f.l.length && !f.away ? 0 : -1; };   // 미리 골라 둘 줄. 다른 곳 제품은 직접 골라야 함(공장이 말없이 안 바뀌게)
@@ -2020,7 +2031,7 @@ function setDay(e) {   // 적는 대로 기억
 }
 let DY_IME = 0;   // 한글 조합 중에 누른 엔터. 브라우저가 조합 뒤에 엔터를 한 번 더 주면 그것을, 안 주면 잠깐 뒤에 한 번 처리
 function dyEnter() {
-  const x = DY.open && DY.hi >= 0 ? dyFind().l[DY.hi] : null; if (x) dyPick(x.b, x.f, x.p); else if (DY.pick) { const q = $('in_dqty'); q.focus(); q.select(); }
+  const l = DY.open && DY.hi >= 0 ? dyFind().l : [], x = l[DY.hi]; if (x) dyPick(x.b, x.f, x.p); else if (DY.open && DY.hi >= 0 && DY.hi === l.length && npOffer()) npStart(); else if (DY.pick) { const q = $('in_dqty'); q.focus(); q.select(); }
 }
 document.addEventListener('keydown', e => {
   const t = e.target, id = t && t.id; if (id !== 'in_dprod' && id !== 'in_dqty') return; const ime = e.isComposing || e.keyCode === 229;
@@ -2030,7 +2041,7 @@ document.addEventListener('keydown', e => {
     e.preventDefault(); if (!e.repeat) dyEnter(); return;
   }
   if (id !== 'in_dprod' || ime) return;
-  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); const n = dyFind().l.length; DY.hi = !DY.open ? 0 : Math.max(0, Math.min(n - 1, DY.hi + (e.key === 'ArrowDown' ? 1 : -1))); dyDrop(true); }
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); const n = dyFind().l.length + (npOffer() ? 1 : 0); DY.hi = !DY.open ? 0 : Math.max(0, Math.min(n - 1, DY.hi + (e.key === 'ArrowDown' ? 1 : -1))); dyDrop(true); }
   else if (e.key === 'Escape' && DY.open) dyDrop(false);
 });
 document.addEventListener('mousedown', e => { if (e.target.closest && e.target.closest('#dydrop')) e.preventDefault(); });   // 목록을 눌러도 제품 칸이 안 닫히게
@@ -2096,9 +2107,115 @@ function dayList2(need, now, ships, old, when, fold) {   // 컴퓨터용(설계 
   <div class="cd" id="dyold"><div class="top"><b>${d ? `${Ship.md(d)} 기록 ${r.length}` : `지난 기록 ${r.length}`}</b><span class="lb">${here ? `이날 것 ${here}줄은 왼쪽에 있어요` : d ? '' : '왼쪽 달력에서 날짜를 누르면 그날 것만'}</span>${d ? '<button class="fc" style="margin-left:auto" data-a="dyall">모두 보기</button>' : ''}</div>
   <div>${show.map(x => dayRow(x, true)).join('') || `<div class="lb">${d ? '이날은 다른 기록이 없어요.' : '아직 지난 기록이 없어요.'}</div>`}</div>${rest > 0 ? `<button class="dyf" data-a="dymore" aria-expanded="${DY.more}">${DY.more ? '접기' : `${rest}건 더 보기`} <span aria-hidden="true">${DY.more ? '▴' : '▾'}</span></button>` : ''}</div>`;
 }
+// ---- 새 제품 넣기 + 엑셀 원본이 바뀐 곳(설계 93). 서버 049가 없으면 전처럼 아무것도 안 보임 ----
+const NPD0 = () => ({ mode: '끔', rows: [], edits: [], ok: false }), npd = () => D.np || NPD0(), npOn = () => ['시험', '실제'].includes(npd().mode);
+const NP_WAIT = ['대기', '교체중'], NP_UNIT = ['톤', '말', '세트'], NP_MAX = 8;
+let NP = null, NK = null, NPM = {};   // NP = 새 제품 넣는 칸, NK = '앱에서 쓰기' 칸, NPM = 더 펼친 바뀐 곳
+async function loadProducts() { try { const r = await API.products(); D.np = { mode: r.mode || '끔', rows: r.rows || [], edits: r.edits || [], ok: true }; } catch (e) { D.np = { ...npd(), ...(/ledger_product_list|PGRST202|schema cache/.test(String((e && e.message) || e)) ? NPD0() : {}) }; } }   // 잠깐 못 읽으면 전에 읽은 것 그대로
+const npB = x => book2() && x.book === book2().name ? x.book : '', npBusy = () => npOn() && npd().rows.some(x => NP_WAIT.includes(x.status));
+const npKey = t => String(t || '').normalize('NFC').toUpperCase().replace(/몰탈/g, '모르타르').replace(/벽체용/g, '벽체').replace(/바닥용/g, '바닥').replace(/모르타르/g, '').replace(/[-_\s]/g, ''), npTail = / ?(모르타르|몰탈)$/;
+const npName = t => String(t || '').replace(/[\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim();
+function npMix(l, f, b) {   // 서버 설정의 제품 목록 + 앱에서 넣은 새 제품. 톤은 톤 제품들 끝, 말·세트는 맨 끝(= 총괄표 차례)
+  const add = npd().rows.filter(x => x.factory === f && npB(x) === (b || '') && (x.status === '들어감' || (NP_WAIT.includes(x.status) && npd().mode === '실제')) && !l.some(y => npKey(y[0]) === npKey(x.name) && y[1] === x.unit)); if (!add.length) return l;
+  const i = l.findIndex(y => y[1] !== '톤'), at = i < 0 ? l.length : i, pair = x => [x.name, x.unit]; return [...l.slice(0, at), ...add.filter(x => x.unit === '톤').map(pair), ...l.slice(at), ...add.filter(x => x.unit !== '톤').map(pair)];
+}
+const npOffer = () => { const t = npName(DY.text), k = npKey(t); return npOn() && !DY.pick && k.length > 1 && !dyAll().some(x => x.b === DY.book && x.f === DY.fac && npKey(x.p) === k) ? t : ''; };   // 목록 끝의 '새 제품으로 넣기'
+function npFar(a, b) { let p = [...Array(b.length + 1).keys()]; for (let i = 1; i <= a.length; i++) { const q = [i]; for (let j = 1; j <= b.length; j++) q[j] = Math.min(p[j] + 1, q[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); p = q; } return p[b.length]; }   // 몇 글자 다른지
+function npLike(name, b, f) {   // 비슷한 이름: 같은 것(0) → 한 글자 차이(1) → 한쪽에 다 들어 있음(2). 같은 공장 것 먼저
+  const k = npKey(name), seen = new Set(); if (k.length < 2) return [];
+  return dyAll().map(x => { const o = npKey(x.p), here = x.b === b && x.f === f; return { ...x, here, r: o === k ? 0 : Math.min(o.length, k.length) > 2 && npFar(o, k) < 2 ? 1 : o.length > 1 && (o.startsWith(k) || k.startsWith(o)) ? 2 : 9 }; })
+    .filter(x => x.r < 9 && (x.here || x.r < 2)).sort((x, y) => x.r - y.r || y.here - x.here).filter(x => { const id = [x.b, x.f, x.p].join('|'); return !seen.has(id) && seen.add(id); }).slice(0, 4);
+}
+const npMort = b => { const l = dyAll().filter(x => x.b === b && x.u === '톤'); return l.length > 0 && l.filter(x => npTail.test(x.p)).length * 2 > l.length; };   // 그 회사 톤 제품은 이름 끝이 대개 '모르타르'
+function npStart() { const t = npOffer(); if (!t || DY.busy) return; const u = DY.fac === npWet() && /프라이머|코팅|방청|방지제|강화제|#\s*\d/.test(t) ? '말' : '톤'; NP = { name: t, typed: t, book: DY.book, fac: DY.fac, unit: u, bag: 'num', bags: '', sure: false, err: '', busy: false }; npTidy(); dyDrop(false); render(); const e = $('np_name'); if (e) { e.focus({ preventScroll: true }); if (e.scrollIntoView) e.scrollIntoView({ block: 'center' }); } }
+const npDay = () => DY.date && DY.date <= kstToday() && DY.date >= addDay(kstToday(), -60) ? DY.date : kstToday();   // 시트의 첫 날 = 지금 적으려는 생산 날짜
+const npWet = () => '당진';   // 말·세트 시트는 생산일보에 이 공장 것만 있음
+function npTidy() { if (NP.name === NP.typed || NP.name === NP.typed + ' 모르타르') NP.name = NP.unit === '톤' && npMort(NP.book) && !npTail.test(NP.typed) ? NP.typed + ' 모르타르' : NP.typed; if (NP.unit !== '톤') NP.fac = npWet(); }   // 이름을 손대지 않았을 때만 '모르타르'를 붙이거나 뗌
+function npWhy() {   // 못 만드는 까닭. 없으면 ''
+  const n = npName(NP.name), like = npLike(n, NP.book, NP.fac), dup = npd().rows.find(x => npB(x) === NP.book && x.factory === NP.fac && npKey(x.name) === npKey(n));
+  if (npKey(n).length < 1) return '제품 이름을 적어 주세요.'; if (n.length > 24) return '이름은 24자까지 적을 수 있어요.'; if (/[[\]:*?/\\=＝]|^['+@-]|'$/.test(n)) return '이름에 [ ] : * ? / \\ = 는 쓸 수 없어요(엑셀 시트 이름).';
+  if (dup) return `이미 있어요: ${dup.name} · ${dup.status === '들어감' ? '엑셀에 들어감' : '넣는 중이거나 확인을 기다림'}`; if (like.some(x => x.here && !x.r)) return '이 공장에 이미 있는 제품이에요. 위에서 그 이름을 눌러 주세요.'; if (like.length && !NP.sure) return '비슷한 제품이 있어요. 그 제품인지 먼저 봐 주세요.';
+  if (NP.unit === '톤' && NP.bag === 'num' && (!/^\d{1,7}$/.test(NP.bags.replace(/,/g, '').trim()) || +NP.bags.replace(/,/g, '') > 1000000)) return NP.bags.trim() ? '지대 장수는 숫자로 적어 주세요.' : '들어온 지대 장수를 적어 주세요.'; return '';
+}
+function npSay() {   // 비슷한 이름, 엑셀에 생길 것, 못 만드는 까닭
+  const n = npName(NP.name), like = npLike(n, NP.book, NP.fac), same = like.some(x => x.here && !x.r), why = npWhy(), bag = NP.unit !== '톤' ? '' : NP.bag === 'none' ? ', 지대 줄은 안 만듦' : `, 지대 ${NP.bag === 'zero' ? '0' : (+NP.bags.replace(/,/g, '') || 0).toLocaleString('ko-KR')}장`;
+  const ask = like.length && !NP.sure ? `<div class="warn" id="nplike"><b>이 제품 아닌가요?</b><div class="chips">${like.map(x => `<button class="bt sm" data-a="dypick" data-b="${esc(x.b)}" data-f="${esc(x.f)}" data-v="${esc(x.p)}">${esc(x.p)}${x.here ? '' : ` · ${esc(dyPlace(x.b, x.f))}`}</button>`).join('')}${same ? '' : '<button class="bt sm" data-a="npsure">아니에요, 새 제품이에요</button>'}</div></div>` : '';
+  const sheet = `<div class="npw"><b>${npd().mode === '시험' ? '시험이라 엑셀 사본에만 이렇게 만들어요' : '엑셀 생산일보에 이렇게 들어가요'}</b><div>· 새 제품 시트 (${esc(facName(NP.fac))} · ${esc(n.replace(npTail, '') || '이름')}, 시작 ${Ship.md(npDay())}, 재고 0${bag})</div><div>· 재고총괄 표에 새 줄${NP.unit === '톤' && NP.bag !== 'none' ? ', 지대 표에도 새 줄' : ''}</div><div>· 앱 제품 목록에도 바로 보여요</div></div>`;
+  return `${ask}${ask ? '' : sheet}${NP.err ? `<div class="warn">${esc(NP.err)}</div>` : why && !ask ? `<div class="lb">${esc(why)}</div>` : ''}`;
+}
+function npForm() {
+  if (!NP) return ''; const seg = (a, name, l, cur) => `<div class="chips" role="group" aria-label="${name}">${l.map(([v, t, off]) => `<button class="fc ${v === cur ? 'on' : ''}" data-a="${a}" data-v="${esc(v)}" aria-pressed="${v === cur}" ${off ? 'disabled' : ''}>${esc(t)}</button>`).join('')}</div>`, row = (t, h) => `<div class="npr"><span>${t}</span><div>${h}</div></div>`, books = dayBooks(), wet = NP.unit !== '톤';
+  return `<section id="npform" aria-label="새 제품 넣기" ${NP.busy ? 'inert' : ''}><h4>새 제품 넣기</h4>${row('<label for="np_name">이름</label>', `<input id="np_name" data-np="name" maxlength="40" autocomplete="off" value="${esc(NP.name)}">`)}
+  ${books.length > 1 ? row('회사', seg('npbook', '회사', books.map(x => [x[0], bookShort(x[1])]), NP.book)) : ''}${row('공장', seg('npfac', '공장', Object.keys(Ship.CFG.FACTORY || {}).map(f => [f, facName(f), wet && f !== npWet()]), NP.fac))}${row('단위', seg('npunit', '단위', NP_UNIT.map(u => [u, u]), NP.unit))}
+  ${wet ? '' : row('지대', seg('npbag', '지대', [['num', '들어온 장수'], ['zero', '0장에서 시작'], ['none', '지대 표 없음']], NP.bag) + (NP.bag === 'num' ? `<div class="npb"><input id="np_bags" data-np="bags" inputmode="numeric" autocomplete="off" aria-label="들어온 지대 장수" placeholder="예: 5,000" value="${esc(NP.bags)}"><span>장</span></div>` : ''))}
+  <div id="npsay" role="status">${npSay()}</div><div class="insv"><button class="bt bp" id="npgo" data-a="npgo" ${npWhy() ? 'disabled' : ''}>${NP.busy ? '만드는 중' : '새 제품 만들기'}</button><button class="bt" data-a="npoff">그만두기</button></div><div class="lb">만들고 나면 이 제품이 골라진 채로 돌아와 수량만 적으면 돼요.</div></section>`;
+}
+const npFill = () => { const e = $('npsay'); if (!e) return; e.innerHTML = npSay(); $('npgo').disabled = !!npWhy(); };
+document.addEventListener('input', e => { const t = e.target, k = t && t.dataset && t.dataset.np; if (!k) return; if (k === 'kname') { if (NK) NK.name = t.value; return; } if (!NP || NP.busy) return; NP[k] = t.value; NP.err = ''; if (k === 'name') NP.sure = false; npFill(); });
+function npRows() {   // 넣는 중이거나 봐야 할 새 제품. 들어간 것은 그날만
+  if (!npd().ok) return ''; const today = kstToday(), day = t => t ? new Date(Date.parse(t) + 9 * 3600e3).toISOString().slice(0, 10) : '', l = npd().rows.filter(x => x.status !== '들어감' ? npOn() : !x.by_hand && day(x.done_at) === today); if (!l.length) return '';
+  return `<div id="npneed" role="status">${l.map(x => {
+    const s = x.status, bad = ['확인 필요', '실패'].includes(s), why = (x.reasons || []).map(t => `<div>${esc(t)}</div>`).join(''), btn = (a, t) => `<button class="bt sm" data-a="${a}" data-d="${esc(x.id)}">${t}</button>`, sheet = (x.result || {}).sheet;
+    const t = s === '들어감' ? `엑셀에 <b>${esc(sheet || '')}</b> 시트와 총괄표 줄이 생겼어요.` : s === '사본만' ? '시험이라 사본에만 만들었어요. 원본 엑셀에는 아직 없어요.' : s === '교체중' ? '노트북이 엑셀에 만드는 중이에요.' : s === '대기' ? why || (npd().mode === '실제' ? '노트북이 5분마다 확인해서 엑셀에 만들어요. 생산은 지금 적어도 돼요.' : '시험이라 노트북이 사본에만 만들어 봐요.') : why + '<div>엑셀 원본은 그대로예요.</div>';
+    return `<div class="dyk ${bad ? 'am' : ''}" data-np-id="${esc(x.id)}"><div class="top"><b>새 제품 ${esc(x.name)}</b><span class="chip ${s === '들어감' ? 'ok' : bad ? 'am' : ''}">${esc(stWord(s))}</span></div><div class="lb">${esc(dyPlace(npB(x), x.factory))} · ${esc(x.unit)}${x.bags == null ? '' : ` · 지대 ${Number(x.bags).toLocaleString('ko-KR')}장`}</div><div class="${bad ? 'dykw' : 'lb'}">${t}</div>${s === '교체중' || s === '들어감' ? '' : `<div class="chips">${s === '대기' ? '' : btn('npagain', '다시 해 보기')}${btn('npstop', s === '사본만' ? '이 줄 치우기' : '넣지 않기')}</div>`}</div>`;
+  }).join('')}</div>`;
+}
+// 엑셀 원본이 바뀐 곳: 장부마다 한 묶음. 확인했음을 누르면 사라짐
+const npNew = () => npd().edits.filter(x => !x.seen_at), npCount = () => npNew().reduce((a, x) => a + Math.max(x.total || 0, x.items.length), 0), npUsed = (e, i) => npd().rows.find(x => x.book === e.book && (x.result || {}).sheet === i.sheet);
+function npEdits() {
+  const g = new Map(); npNew().forEach(e => g.set(e.book, [...(g.get(e.book) || []), e])); if (!g.size) return '';
+  const val = (v, w) => v === '' || v == null ? '(빈칸)' : esc(v) + (w !== undefined && String(w) !== String(v) ? ` (값 ${esc(w === '' ? '빈칸' : w)})` : '');
+  const line = (e, i, n) => {
+    const at = i.cell ? `${i.sheet} ${i.cell}` : i.row ? `${i.sheet} ${i.row}행` : i.sheet; let t = '', b = '';
+    if (i.kind === '고친 칸') t = `<s>${val(i.was, i.was_v)}</s> → ${val(i.now, i.now_v)}`; else if (i.kind === '이름 바뀜') t = `전 이름: ${esc(i.was)}`; else if (i.kind === '새 시트' && i.product) {
+      const u = npUsed(e, i), st = i.stock || [], on = NK && NK.id === e.id && NK.i === n; t = [i.title, i.factory && facName(i.factory), i.unit].filter(Boolean).map(esc).join(' · ') + (st.length ? ` · 재고총괄 ${esc(st.join(', '))}에 이어져 있음` : ' · 재고총괄에는 아직 줄이 없어요');
+      b = u ? '<span class="lb">앱에서 쓰는 중</span>' : npOn() && !on ? `<button class="bt sm bp" data-a="npuse" data-d="${esc(e.id)}" data-i="${n}">앱에서 쓰기</button>` : ''; if (on && !u) t += `<div class="npk"><input id="nk_name" data-np="kname" aria-label="앱에서 쓸 이름" maxlength="40" autocomplete="off" value="${esc(NK.name)}"><div class="chips" role="group" aria-label="단위">${NP_UNIT.map(v => `<button class="fc ${v === NK.unit ? 'on' : ''}" data-a="npkunit" data-v="${v}" aria-pressed="${v === NK.unit}" ${v !== '톤' && i.factory !== npWet() ? 'disabled' : ''}>${v}</button>`).join('')}</div>${NK.err ? `<div class="warn">${esc(NK.err)}</div>` : ''}<div class="chips"><button class="bt sm bp" data-a="npkgo">이 이름으로 쓰기</button><button class="bt sm" data-a="npkoff">그만두기</button></div></div>`;
+    } else t = esc(i.text || '');
+    return `<div class="npl"><span class="k ${/^새/.test(i.kind) ? 'n' : ''}">${esc(i.kind)}</span><div>${at ? `<b>${esc(at)}</b>` : ''}${t ? `<div class="lb">${t}</div>` : ''}</div>${b}</div>`;
+  };
+  return [...g].map(([book, es]) => {
+    const all = es.flatMap(e => e.items.map((i, n) => [e, i, n])), open = NPM[book], show = open ? all : all.slice(0, NP_MAX), more = es.reduce((a, e) => a + Math.max(0, (e.total || 0) - e.items.length), 0), hold = npOn() && all.some(([, i]) => i.sheet === '재고총괄' && ['새 줄', '뺀 줄'].includes(i.kind)); let last = null;
+    return `<section class="cd npc" aria-label="엑셀 원본이 바뀐 곳"><div class="pvt"><b>엑셀 원본이 바뀌었어요</b><span class="lb">${esc(bookShort(book))} 생산일보 · 앱이 적은 것 말고 ${(all.length + more).toLocaleString('ko-KR')}곳</span></div>${show.map(([e, i, n]) => { const h = last === e.id ? '' : `<div class="lb npt">${e.saved_at ? tm(e.saved_at) + '에 저장된 것' : '저장 시각 미확인'}</div>`; last = e.id; return h + line(e, i, n); }).join('')}
+    ${all.length > NP_MAX ? `<button class="dyf" data-a="npmore" data-v="${esc(book)}" aria-expanded="${!!open}">${open ? '접기 ▴' : `${all.length - NP_MAX}곳 더 보기 ▾`}</button>` : ''}${more ? `<div class="lb">너무 많아서 나머지 ${more.toLocaleString('ko-KR')}곳은 목록에 없어요. 엑셀에서 봐 주세요.</div>` : ''}${hold ? '<div class="lb">재고총괄의 줄이 바뀌어서, 확인했음을 누를 때까지 이 장부에는 새 제품을 안 넣고 기다려요.</div>' : ''}
+    <div class="chips"><button class="bt" data-a="npseen" data-v="${esc(es.map(e => e.id).join(','))}">모두 확인했음</button><button class="bt" data-a="npsee" data-v="${esc(book)}" data-s="${esc((all.find(([, i]) => i.sheet && i.kind !== '없어진 시트') || [0, {}])[1].sheet || '')}">엑셀 미리보기</button></div></section>`;
+  }).join('');
+}
+const npHome = () => { const n = npCount(), k = npOn() ? npd().rows.filter(x => ['확인 필요', '실패'].includes(x.status)).length : 0, at = 'data-a="ingo" data-v="make"'; return !n && !k ? '' : `<div id="homenp">${k ? tdl(at, `새 제품 넣기에서 확인할 것 ${k}건`) : ''}${n ? tdl(at, `엑셀 원본이 바뀐 곳 ${n.toLocaleString('ko-KR')}곳`) : ''}</div>`; };
+function npDraw() {   // 적는 칸은 안 건드림
+  const put = (id, h) => { const e = $(id); if (e && !e.contains(document.activeElement) && e.innerHTML !== h) e.innerHTML = h; }; put('nprows', npRows()); put('npedits', npEdits());
+}
+async function npClick(a, b) {
+  if (NP && NP.busy) return; const v = b.dataset.v, again = id => { render(); const e = id && document.querySelector(id); if (e) e.focus({ preventScroll: true }); };
+  if (a === 'npnew') { npStart(); return; }
+  if (a === 'npoff') { NP = null; again('#in_dprod'); return; }
+  if (a === 'npsure') { NP.sure = true; npFill(); const e = $(NP.unit === '톤' && NP.bag === 'num' && !NP.bags ? 'np_bags' : 'npgo'); if (e) e.focus({ preventScroll: true }); return; }
+  if (['npbook', 'npfac', 'npunit', 'npbag'].includes(a)) { NP[{ npbook: 'book', npfac: 'fac', npunit: 'unit', npbag: 'bag' }[a]] = v; NP.err = ''; if (a === 'npbook' || a === 'npfac') NP.sure = false; npTidy(); again(a === 'npbag' && v === 'num' ? '#np_bags' : `[data-a=${a}][aria-pressed=true]`); return; }
+  if (a === 'npgo') {
+    if (npWhy()) { npFill(); return; } const p = { book: NP.book, factory: NP.fac, name: npName(NP.name), unit: NP.unit, bags: NP.unit !== '톤' || NP.bag === 'none' ? null : NP.bag === 'zero' ? 0 : +NP.bags.replace(/,/g, ''), day: npDay() }; NP.busy = true; render();
+    const has = () => npd().rows.some(x => npB(x) === p.book && x.factory === p.factory && npName(x.name) === p.name && x.unit === p.unit);
+    try { await Promise.race([API.productPut(p), new Promise((_, no) => setTimeout(() => no(new Error('답이 늦어요. 다시 눌러 주세요. 두 번 만들어지지 않아요.')), DAY_WAIT))]); await loadProducts(); }
+    catch (e) { await Promise.race([loadProducts(), new Promise(r => setTimeout(r, DAY_WAIT / 2))]); if (!has()) { if (NP) { NP.busy = false; NP.err = '못 만들었어요: ' + ((e && e.message) || e); } render(); return; } }   // 답이 끊겨도 서버에 들어갔으면 된 것
+    NP = null; if (npd().mode !== '실제') { Object.assign(DY, { text: '', pick: '' }); render(); toast(`새 제품 '${p.name}' 걸어 둠 · 시험이라 사본에만 만들어요`); return; } toast(`새 제품 '${p.name}' 걸어 둠 · 수량을 적어 주세요`); dyPick(p.book, p.factory, p.name); return;
+  }
+  if (a === 'npmore') { NPM[v] = !NPM[v]; npRe(); return; }
+  if (a === 'npuse') { const e = npd().edits.find(x => x.id === b.dataset.d), i = e && e.items[+b.dataset.i]; if (!i) return; NK = { id: e.id, i: +b.dataset.i, name: npTitle(i), unit: NP_UNIT.includes(i.unit) ? i.unit : '톤', err: '' }; npRe(); const f = $('nk_name'); if (f) f.focus({ preventScroll: true }); return; }
+  if (a === 'npkunit') { NK.unit = v; npRe(); return; }
+  if (a === 'npkoff') { NK = null; npRe(); return; }
+  if (a === 'npsee') { const n2 = book2() && v === book2().name, x = skAll((n2 ? 'b' : 'a') + '2')[0]; await openXl({ rel: x ? x.rel : undefined, sheet: b.dataset.s || undefined }); return; }
+  b.disabled = true; const id = b.dataset.d;
+  try {
+    if (a === 'npkgo') { const k = NK; await API.productKnow(k.id, k.i, { name: npName(k.name), unit: k.unit }); NK = null; toast(`앱 제품 목록에 넣었어요: ${npName(k.name)}`); }
+    else if (a === 'npseen') { await API.bookSeen(v.split(',')); NK = null; toast('확인한 것으로 적었어요.'); }
+    else if (a === 'npagain') { await API.productRetry(id); toast('다시 걸었어요.'); }
+    else if (a === 'npstop') { if (DY.off !== 'np' + id && NP_WAIT.concat('확인 필요', '실패').includes((npd().rows.find(x => x.id === id) || {}).status)) { DY.off = 'np' + id; b.disabled = false; b.textContent = '정말 넣지 않기'; b.classList.add('br'); return; } DY.off = null; await API.productCancel(id); toast('뺐어요. 엑셀 원본에는 안 들어가요.'); }
+  } catch (e) { const t = (e && e.message) || String(e); if (a === 'npkgo' && NK) NK.err = '못 넣었어요: ' + t; else toast('못 했어요: ' + t); }
+  await loadProducts(); render();
+}
+const npRe = () => { const e = $('npedits'); if (e) e.innerHTML = npEdits(); };
+const npTitle = i => npName(String(i.title || i.sheet || '').replace(/^[^-]{0,12}(공장|\))\s*-\s*/, '').replace(/^(당진|공주)\s*-\s*/, '').replace(/_[^_]*$/, '')) || npName(i.sheet);   // 시트 제목에서 제품 이름만
 function dayCard() {
   if (D.daysBad) return '<div class="cd" id="daycard"><b>오늘 생산</b><div class="lb">생산일보 상태를 못 읽었어요. 잠시 뒤 다시 열어 주세요.</div>' + dvBox() + '</div>';
-  return `<div class="cd" id="daycard" role="group" aria-label="생산 적기">${dayForm()}${dvBox()}<div id="daylist">${dayList()}</div></div>`;
+  return `<div class="cd" id="daycard" role="group" aria-label="생산 적기">${dayForm()}<div id="nprows">${npRows()}</div>${dvBox()}<div id="daylist">${dayList()}</div></div>`;
 }
 const dayHome = () => { const n = dayShort().length, k = dayStuck().length, at = 'data-a="ingo" data-v="make"'; return !n && !k ? '' : `<div id="homeday">${k ? tdl(at, `생산일보에 적기 전에 확인할 줄 ${k}건`) : ''}${n ? tdl(at, `생산이 안 적혀서 기다리는 출고 ${n}건${dayShort().some(dayLate) ? ' · 이틀 넘음' : ''}`, dayShort().some(dayLate)) : ''}</div>`; };
 const dayOfJob = j => { const x = D.daysBad ? null : D.days.find(y => y.job_id === j.id); return x && dyMode(x) !== '끔' ? `<div class="lb dyj">생산일보: ${x.status === '들어감' ? '적음' : x.status === '대기' && !dayReady(x) ? '상차일 저녁 6시 뒤에 적음' : esc(stWord(x.status))}</div>` : ''; };
@@ -2107,7 +2224,7 @@ function drawDays(force) {
   const e = $('daylist'); if (e && (force || !DE)) { const f = e.contains(document.activeElement) ? { ...document.activeElement.dataset } : {}; e.innerHTML = dayList(); const b = f.a && [...e.querySelectorAll(`[data-a="${f.a}"]`)].find(x => x.dataset.d === f.d); if (b) b.focus({ preventScroll: true }); }   // 누르던 자리(키보드)는 그대로
   drawBar();
 }   // 줄을 고치는 중이면 안 건드림
-async function pollDays() { if (TAB !== 'book' || !$('daylist') || !(dayBusy() || dayShort().length || fixBusy()) || sheetOpen() || document.visibilityState === 'hidden') return; await loadDays(); await loadFixes(); if (!picking()) drawDays(); }   // 적는 칸은 안 건드림
+async function pollDays() { if (TAB !== 'book' || !$('daylist') || !(dayBusy() || dayShort().length || fixBusy() || npBusy()) || sheetOpen() || document.visibilityState === 'hidden') return; await loadDays(); await loadFixes(); if (npBusy()) await loadProducts(); if (!picking()) { drawDays(); npDraw(); } }   // 적는 칸은 안 건드림
 if (!BOARD) setInterval(pollDays, 30e3);
 function wkDay(id) {   // 생산일보 줄 하나의 진행. 모르면 ''
   const x = D.days.find(y => y.id === id), w = wkOf(WK_DAY, id); if (!x || dyMode(x) === '끔') return '';
@@ -3214,7 +3331,7 @@ const bxFiles = k => () => {   // 단추마다 붙일 원본 엑셀(설계 91). 
 function renderBook() {
   if (bookView()) return '<div id="bkb"></div>'; const k = BX.tab, box = '<div id="bkb"></div>';
   const how = `<div class="dys bxk" role="group" aria-label="생산 보는 법">${[['date', '날짜별'], ['item', '제품별']].map(([v, n]) => `<button data-a="bxmk" data-v="${v}" class="${v === BX.mk ? 'on' : ''}" aria-pressed="${v === BX.mk}">${n}</button>`).join('')}</div>`;
-  return `${mkBox()}<div class="chips intabs" id="intabs" role="group" aria-label="장부 고르기">${bxBar()}</div>${xfBar(k, bxFiles(k))}${k === 'make' ? how + (BX.mk === 'item' ? box : dayCard()) : k === 'in' ? inCard() : k === 'sum' ? box : (k === 'out' ? plCard() : k === 'fr' ? frCard() : jnCard()) + box}`;
+  return `${mkBox()}<div class="chips intabs" id="intabs" role="group" aria-label="장부 고르기">${bxBar()}</div>${xfBar(k, bxFiles(k))}${['make', 'sum'].includes(k) ? `<div id="npedits">${npEdits()}</div>` : ''}${k === 'make' ? how + (BX.mk === 'item' ? box : dayCard()) : k === 'in' ? inCard() : k === 'sum' ? box : (k === 'out' ? plCard() : k === 'fr' ? frCard() : jnCard()) + box}`;
 }
 const bxSeg = () => bxCos().length < 2 ? '' : `<div class="dys" role="group" aria-label="회사">${bxCos().map(([k, n]) => `<button data-a="bxco" data-v="${k}" class="${k === BX.co ? 'on' : ''}" aria-pressed="${k === BX.co}">${esc(n)}</button>`).join('')}</div>`;
 const bxRe = '<button class="bt sm" data-a="bxre">다시</button>';
@@ -4091,6 +4208,7 @@ function openSettings() {
   <label for="s_ledger.companies">장부에 넣을 회사 (한 줄에 하나)</label><textarea id="s_ledger.companies" data-s="ledger.companies" rows="2">${esc(x.ledger.companies.join('\n'))}</textarea></div>
   <div class="lb">시험 = 사본에만 넣음, 실제 = 원본 장부에 넣음. 생산일보도 같은 상태로 켜면 함께 넣어요.</div>
   ${D.fixBad ? '' : `<div class="fm fst">${SEL('ledger.fix', '넣은 건 고치기·빼기', x.ledger.fix || '끔', ['끔', '시험', '실제'])}</div><div class="lb">앱에서 고치거나 취소한 건을 [장부에도 고치기]·[장부에서 빼기]로 반영해요.</div>`}
+  ${npd().ok ? `<div class="fm fst">${SEL('ledger.product', '새 제품 넣기 · 원본 바뀐 곳 알림', x.ledger.product || '끔', ['끔', '시험', '실제'])}</div><div class="lb">생산 제품 칸에 없는 제품을 적으면 생산일보에 시트와 총괄표 줄을 만들어요. 엑셀을 직접 고치면 바뀐 곳을 알려 줘요.</div>` : ''}
   ${x.ledger.book2 && x.ledger.book2.name ? `<div class="fm fst">${SEL('ledger.book2.mode', `${esc(x.ledger.book2.name)} 장부에 넣기`, x.ledger.book2.mode || '끔', ['끔', '시험', '실제'])}</div><div class="lb">월별·업체별 출고내역과 생산일보를 함께 켜고 꺼요.</div>` : ''}
   ${D.learn ? `<h3 style="margin:14px 0 4px;font-size:16px">고친 것 기억</h3>
   <div class="fm fst">${SEL('learn.mode', '기억하기', x.learn.mode, ['끔', '기록만', '씀'])}</div>
@@ -4112,7 +4230,7 @@ function readSettings() {   // 준이 바꾼 칸만 얹음(나머지는 서버 �
     else if (k === 'slip.folder_alias') x.slip.folder_alias = unpairs(e.value, false);
     else if (k === 'slip.kg_per_bag') x.slip.kg_per_bag = unpairs(e.value, true);
     else if (k === 'ledger.companies') x.ledger.companies = [...new Set(e.value.split('\n').map(t => t.trim()).filter(Boolean))];
-    else if (k === 'ledger.mode') x.ledger.mode = v;
+    else if (['ledger.mode', 'ledger.fix', 'ledger.product'].includes(k)) x.ledger[k.slice(7)] = v;
     else if (k === 'ledger.book2.mode') x.ledger.book2 = { ...x.ledger.book2, mode: v };
     else if (k === 'learn.mode') { if (x.learn.mode === '끔') x.learn.since = new Date().toISOString(); x.learn.mode = v; }   // since: 기록을 시작한 때(그 전에 고친 칸은 자동값을 모름)
     else if (k === 'slip_check.mode' || k === 'slip_check.ai') x.slip_check[k.slice(11)] = v;
@@ -4239,7 +4357,8 @@ document.addEventListener('click', async e => {
   if (a === 'lnyes' || a === 'lnno') { b.closest('.lnask').querySelectorAll('button').forEach(x => { x.disabled = true; }); await act(() => API.learnAnswer(b.dataset.j, a === 'lnyes')); if (!msg) toast(a === 'lnyes' ? '기억했어요. 다음 건부터 이렇게 바꿔요.' : '이번만 고친 것으로 할게요.'); return; }
   if (a === 'lnoff' || a === 'lnon') { b.disabled = true; await act(() => API.learnSet(b.dataset.r, a === 'lnon')); if (!msg) toast(a === 'lnon' ? '다시 써요.' : '이제 안 써요. [꺼진 것]에서 되살릴 수 있어요.'); return; }
   if (a === 'lnmore') { LN_OFF = !LN_OFF; render(); return; }
-  if (/^dy/.test(a)) { await dayClick(a, b); return; }
+  if (/^dy/.test(a)) { if (a === 'dypick') NP = null; await dayClick(a, b); return; }
+  if (/^np/.test(a)) { await npClick(a, b); return; }
   if (a === 'pick') { setPick(b.dataset.p, +b.dataset.q, b.dataset.v); return; }
   if (a === 'pickgo') { await goPick(b); return; }
   if (/^(jn|in(fac|pick|ask|save|drop|kind|own|open|mon|all|edit|quit|take|ans)$)/.test(a)) { await jnClick(a, b); return; }
