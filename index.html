@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#09090B">
 <link rel="icon" href="icons/ledger-192.png">
 <link rel="apple-touch-icon" href="icons/ledger-192.png">
-<meta name="claude:search" content="엑셀 장부 자동정리 앱. 홈·대기·장부·기록·설정 5탭, 검정 바탕. 대기 탭에서 출고 건을 확인하고 빈 칸을 채워 출고증을 요청한다.">
+<meta name="claude:search" content="엑셀 장부 자동정리 앱. 홈·진행 업무·장부·월말결산·기록·설정, 검정 바탕. 진행 업무 탭에서 출고 건을 확인하고 빈 칸을 채워 출고증을 요청한다.">
 <style>
 :root{color-scheme:dark;--bg:#09090B;--card:#111114;--line:#27272A;--t:#FAFAFA;--t2:#A1A1AA;--blue:#2563EB;--em:#34D399;--emb:rgba(16,185,129,.15);--am:#FBBF24;--amb:rgba(245,158,11,.15);--rd:#FCA5A5;--rdb:#450A0A}
 *{box-sizing:border-box;min-width:0}
@@ -169,6 +169,13 @@ body.pc .pvr{border-radius:14px;padding:11px 14px}body.pc .pvr.sel{border:2px so
 .pvr.f1,.pvr.f2,body.pc .pvr.f1:hover,body.pc .pvr.f2:hover{border:2px solid var(--f)}
 body.pc .pvr.sel.f1,body.pc .pvr.sel.f2{border:3px solid var(--f)}body.pc .pvr.sel.f2{background:#2A1622}
 .pvr.fresh.f1,.pvr.fresh.f2{box-shadow:0 0 0 3px #FBBF24}
+/* 출고 진행 6단계(설계 121). 색은 업무비서와 같은 뜻: 초록 끝남, 노랑 봐야 함, 파란 테 보낼 차례, 회색 아직 */
+.stps{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:2px;width:100%}.st1{display:flex;flex-direction:column;align-items:center;gap:2px;min-width:0;text-align:center;color:#D4D4D8;text-decoration:none;font:inherit;border:0;background:none;padding:0}
+.st1 i{width:28px;height:28px;border-radius:10px;display:flex;align-items:center;justify-content:center;font-style:normal;font-weight:800;font-size:14px;background:#27272A;color:#A1A1AA;box-sizing:border-box}.st1 em{font-style:normal;font-weight:700;font-size:12px;line-height:1.25;word-break:keep-all}.st1 small{font-size:11.5px;line-height:1.25;color:var(--t2);word-break:keep-all}
+.st1.on i{background:#10B981;color:#052E16;font-size:17px}.st1.on small{color:var(--em)}.st1.wait i{background:var(--am);color:#1C1400}.st1.wait small{color:#FCD34D;font-weight:700}.st1.go i{border:2px solid #60A5FA;color:#BFDBFE;background:none}.st1.off em{color:#A1A1AA}
+.pvr .stps{order:3;margin:6px 0 2px}.pvr .cs{order:4}.pvr .why{order:5}
+.pvr{container-type:inline-size}@container (min-width:500px){.pvr .bd{display:block}.pvr .bd>b{float:left;max-width:100%;margin-right:8px}.pvr .stps{float:right;width:auto;grid-template-columns:64px 54px 54px 64px 50px 44px;gap:3px;margin:1px 0 4px}.pvr .its{display:block;clear:left;padding-top:3px}.pvr .bd>.lb{display:block;margin-top:3px;word-break:keep-all}.pvr .cs{margin-top:5px}.pvr .bd::after{content:"";display:block;clear:both}}
+.stb{border:1px solid #3F3F46;border-radius:14px;padding:12px;display:flex;flex-direction:column;gap:10px;background:#0E0E11}.sth2{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline}.stps.big .st1{min-height:84px;cursor:pointer;border-radius:12px;padding:4px 0}.stps.big .st1 i{width:40px;height:40px;border-radius:14px;font-size:17px}.stps.big .st1.on i{font-size:22px}.stps.big .st1 em{font-size:13px}.stps.big .st1 small{font-size:12px}.stps.big .st1:hover{background:#18181B}.stps.big .st1:focus-visible{outline:3px solid var(--am);outline-offset:1px}
 /* 완료(설계 76): 바탕 연녹색 + ✓ 완료. 테두리는 공장색 그대로 */
 .pvr.done,.wj.done{background:#0F2A1D}body.pc .pvr.pvr.sel.done{background:#163D29}.wj.done:hover{background:#163D29}.chip.dn{background:#34D399;color:#052E16;font-weight:700}
 .pvfac .fc.f1,.pvfac .fc.f2{border:2px solid var(--f)}.pvfac .fc.on.f1{background:#2563EB}.pvfac .fc.on.f2{background:#DB2777}

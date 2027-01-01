@@ -17,7 +17,7 @@ const itemKey = (j, it, i) => it.id || `${j.id}:${i}`;
 let msg = '';
 const ST_WORD = { 사본만: '시험(사본에만)', 교체중: '넣는 중', 처리중: '넣는 중', 대기: '기다림', '생산 대기': '생산 기다림' }, stWord = s => ST_WORD[s] || s;   // 화면에 찍는 말만 바꿈. 판정은 원래 이름으로(설계 45)
 // ---- 5탭 (v0.5.0) ----
-const TABS = [['home', '홈'], ['pending', '대기'], ['book', '장부'], ['close', '월말결산'], ['history', '기록'], ['settings', '설정']];
+const TABS = [['home', '홈'], ['pending', '진행 업무'], ['book', '장부'], ['close', '월말결산'], ['history', '기록'], ['settings', '설정']];
 const TAB_OK = t => TABS.some(x => x[0] === t), tabOf = h => h === 'input' ? 'book' : h;   // 옛 주소 #input 은 [장부] > 생산으로(설계 87)
 let TAB = !BOARD && TAB_OK(tabOf(location.hash.slice(1))) ? tabOf(location.hash.slice(1)) : 'home';
 // ---- 컴퓨터용·모바일용 화면(설계 51): 너비 1000px 이상이면 컴퓨터용. 그릴 때 정함. 창이 열린 동안 너비가 바뀌면 닫은 뒤에 바뀜 ----
@@ -77,7 +77,7 @@ function freshUndo() { const u = FRK.undo; FRK.undo = null; hideToast(); if (!u)
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.79.1';
+const APP_VERSION = '0.80.0';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -510,7 +510,7 @@ const CloudAPI = {
   async dayAdd(rows) { return CloudAPI.rpc('ledger_day_add', { p_rows: rows }); },
   async cars(ids) {   // 업무비서 배차 기록(설계 77). 읽기만. 못 읽은 묶음의 건만 bad
     const rows = [], bad = [], cut = []; for (let i = 0; i < ids.length; i += 50) cut.push(ids.slice(i, i + 50));
-    await Promise.all(cut.map(async c => { try { const { data, error } = await sb.from('tasks').select('id, status, hidden_at, done, task_date, product:details->>product, dispatch, checks').in('id', c); if (error) throw error; rows.push(...(data || [])); } catch (e) { bad.push(...c); } }));
+    await Promise.all(cut.map(async c => { try { const { data, error } = await sb.from('tasks').select('id, category, status, hidden_at, done, task_date, product:details->>product, dispatch, checks').in('id', c); if (error) throw error; rows.push(...(data || [])); } catch (e) { bad.push(...c); } }));
     return { rows, bad };
   },
   async taskWait() { return CloudAPI.rpc('ship_task_wait', {}); },
@@ -702,9 +702,9 @@ const jobDone = j => slipChip(j)[1] === '출고증 보냄' && ['보냄', '전부
 function jobRow(j, fresh, sel) {
   const it = j.items || [], d = (n, v) => `${n} ${v ? Ship.md(v) : '미정'}`, L = d('상차', j.load_date), A = `${d('도착', j.arrive_date)} ${esc(j.arrive_time || '')}`.trim();
   const when = PV.chk ? `${L} → ${A}` : PV.by === 'load_date' ? A : `${L}${j.arrive_time ? ' · ' + esc(j.arrive_time) : ''}`;
-  const nw = needWhy(j), chips = [nw.length ? nw.some(whyFix) ? ['fix', '고쳐야 해요'] : ['need', '확인 필요'] : null, chgOf(j) ? CHG_CHIP : null, aiOf(j) ? AI_CHIP : null, pvMiss(j) ? ['am', `빈 칸 ${Ship.missing(j).length}`] : null, draftOf(j.id) ? ['am', '저장 안 한 수정'] : null, slipChip(j), putChip(j)].filter(Boolean), done = jobDone(j);
+  const steps = (stepsOf(j) || []).some(x => x.k === 'slip' && x.st === 'on'), nw = needWhy(j), chips = [nw.length ? nw.some(whyFix) ? ['fix', '고쳐야 해요'] : ['need', '확인 필요'] : null, chgOf(j) ? CHG_CHIP : null, aiOf(j) ? AI_CHIP : null, pvMiss(j) ? ['am', `빈 칸 ${Ship.missing(j).length}`] : null, draftOf(j.id) ? ['am', '저장 안 한 수정'] : null, slipChip(j), putChip(j)].filter(c => c && !(c[1] === '출고증 보냄' && steps)), done = jobDone(j);   // 단계 줄의 출고증 ✓와 같은 말은 한 번만
   if (done) chips.unshift(['dn', '✓ 완료']);
-  return `<button class="pvr ${facTone(j.factory)}${fresh ? ' fresh' : ''}${sel ? ' sel' : ''}${PV.hit === String(j.id) ? ' hit' : ''}${done ? ' done' : ''}" data-a="pvopen" data-j="${esc(j.id)}"${LAY ? ` aria-pressed="${!!sel}"` : ''}><span class="bd"><b>${esc(jobName(j))}</b><span>${itemLines(j)}</span><span class="lb">${esc(j.factory || '공장 미정')}${j.ship_type ? ' · ' + esc(j.ship_type) : ''} · ${when}</span><span class="cs">${chips.map(([c, t]) => `<span class="chip ${c}">${esc(t)}</span>`).join('')}<span data-bzj="${esc(j.id)}">${(z => z ? `<span class="chip ${z[0]}">${z[1]}</span>` : '')(bzChip(j))}</span></span>${nw.some(whyFix) ? PV.chk === 'need' ? '' : whyLine(whyRows(j)) : ''}${PV.chk === 'need' && nw.some(whyFix) ? '' : nw.filter(x => !whyFix(x)).map(x => whySpan(x.text)).join('')}</span><span class="ar" aria-hidden="true">›</span></button>`;
+  return `<button class="pvr ${facTone(j.factory)}${fresh ? ' fresh' : ''}${sel ? ' sel' : ''}${PV.hit === String(j.id) ? ' hit' : ''}${done ? ' done' : ''}" data-a="pvopen" data-j="${esc(j.id)}"${LAY ? ` aria-pressed="${!!sel}"` : ''}><span class="bd"><b>${esc(jobName(j))}</b>${stepRow(j)}<span class="its">${itemLines(j)}</span><span class="lb">${esc(j.factory || '공장 미정')}${j.ship_type ? ' · ' + esc(j.ship_type) : ''} · ${when}</span><span class="cs">${chips.map(([c, t]) => `<span class="chip ${c}">${esc(t)}</span>`).join('')}<span data-bzj="${esc(j.id)}">${(z => z ? `<span class="chip ${z[0]}">${z[1]}</span>` : '')(bzChip(j))}</span></span>${nw.some(whyFix) ? PV.chk === 'need' ? '' : whyLine(whyRows(j)) : ''}${PV.chk === 'need' && nw.some(whyFix) ? '' : nw.filter(x => !whyFix(x)).map(x => whySpan(x.text)).join('')}</span><span class="ar" aria-hidden="true">›</span></button>`;
 }
 function pvItems() {   // 지금 목록에 보일 건, 보이는 차례대로
   if (PV.chk) { const l = PV_CHK[PV.chk][1](pvVis()), key = j => pvDate(j) || ''; return ['fresh', 'need'].includes(PV.chk) ? l : l.slice().sort((a, b) => key(a).localeCompare(key(b))); }
@@ -741,6 +741,7 @@ function pvNone(vis, inN, cntOf) {
 }
 function pvAct(a, b) {
   const v = b.dataset.v;
+  if (a === 'pvslip') { const e = $('slipstp'); if (e) { e.scrollIntoView({ block: 'center' }); const g = e.querySelector('button'); if (g) g.focus({ preventScroll: true }); } return; }
   if (a === 'pvstk') { go('home'); hsClick('hsgo'); return; }
   if (a === 'pvfr') { Object.assign(FV, { tab: 'all', all: v, day: null, msg: '', only: false, see: true, hit: '', ix: -1 }); bookGo('fr'); return; }
   if (a === 'pvraw') { const mo = edMonth(); SM.raw = 'i1'; BX.tab = 'raw'; if (!RP.err && !(RP.list || []).some(x => rpYm(x.month) === mo)) { RP.need = mo; RP.drop = true; } go('book'); spSee($('rpz') || $('rpv')); return; }
@@ -858,18 +859,18 @@ function twMade(x) {   // 그날 그 공장에 이미 적은 생산(두 번 적�
 function waitBox() {
   const m = waitOf().makes.filter(twIn), a = waitOf().autos.filter(twIn), o = a.filter(twOut), u = a.filter(x => !twOut(x)); if (!m.length && !a.length) return '';
   const row = (x, btns, more = '') => `<div class="twr" data-tw="${esc(x.id)}">${twHead(x)}<div>${esc(x.text)}</div>${more}<div class="btns">${btns}</div></div>`;
-  return `<div class="cd" id="twbox">${o.length ? `<b>장부에 없는 출고 <span class="mono">${o.length}</span>건</b><div class="lb">통화에서 승인 없이 바로 등록됐는데 이미 ${o.every(x => x.done) ? '끝난' : '배차됐거나 끝난'} 출고예요. 장부에 적을 것이면 올리세요.</div>${o.map(x => row(x, twBtn(x, 'twup', '대기에 올리기', 'bp sm') + twBtn(x, 'twno', '빼기'), `<div class="lb">${[x.car && '배차 완료', x.done && '업무비서에서 끝남'].filter(Boolean).join(' · ')}</div>`)).join('')}` : ''}
-  ${m.length ? `<b>승인된 생산 <span class="mono">${m.length}</span>건</b>${m.map(x => row(x, twBtn(x, 'twgo', '생산일보에 적기', 'bp sm') + twBtn(x, 'twno', '대기에서 빼기'), twMade(x))).join('')}` : ''}
-  ${u.length ? `<button class="tdl" data-a="twauto" aria-expanded="${TW_AUTO}"><span>승인 안 된 자동 등록 ${u.length}건</span><span class="ar" aria-hidden="true">${TW_AUTO ? '▴' : '▾'}</span></button>${TW_AUTO ? `<div class="lb">통화에서 승인 없이 바로 등록된 업무예요. 장부에 적을 것만 올리세요.</div>${u.map(x => row(x, twBtn(x, 'twup', '대기에 올리기') + twBtn(x, 'twno', '빼기'), `<div class="lb">${esc(x.kind)}</div>`)).join('')}` : ''}` : ''}</div>`;
+  return `<div class="cd" id="twbox">${o.length ? `<b>장부에 없는 출고 <span class="mono">${o.length}</span>건</b><div class="lb">통화에서 승인 없이 바로 등록됐는데 이미 ${o.every(x => x.done) ? '끝난' : '배차됐거나 끝난'} 출고예요. 장부에 적을 것이면 올리세요.</div>${o.map(x => row(x, twBtn(x, 'twup', '진행 업무에 올리기', 'bp sm') + twBtn(x, 'twno', '빼기'), `<div class="lb">${[x.car && '배차 완료', x.done && '업무비서에서 끝남'].filter(Boolean).join(' · ')}</div>`)).join('')}` : ''}
+  ${m.length ? `<b>승인된 생산 <span class="mono">${m.length}</span>건</b>${m.map(x => row(x, twBtn(x, 'twgo', '생산일보에 적기', 'bp sm') + twBtn(x, 'twno', '진행 업무에서 빼기'), twMade(x))).join('')}` : ''}
+  ${u.length ? `<button class="tdl" data-a="twauto" aria-expanded="${TW_AUTO}"><span>승인 안 된 자동 등록 ${u.length}건</span><span class="ar" aria-hidden="true">${TW_AUTO ? '▴' : '▾'}</span></button>${TW_AUTO ? `<div class="lb">통화에서 승인 없이 바로 등록된 업무예요. 장부에 적을 것만 올리세요.</div>${u.map(x => row(x, twBtn(x, 'twup', '진행 업무에 올리기') + twBtn(x, 'twno', '빼기'), `<div class="lb">${esc(x.kind)}</div>`)).join('')}` : ''}` : ''}</div>`;
 }
-const waitHome = () => { const n = waitOf().makes.length, o = waitOf().autos.filter(twOut).length; return (o ? tdl('data-a="chkgo" data-v="make"', `장부에 없는 출고 ${o}건 · 대기에 올릴지 고르기`) : '') + (n ? tdl('data-a="chkgo" data-v="make"', `승인된 생산 ${n}건 · 생산일보에 안 적음`) : ''); };
+const waitHome = () => { const n = waitOf().makes.length, o = waitOf().autos.filter(twOut).length; return (o ? tdl('data-a="chkgo" data-v="make"', `장부에 없는 출고 ${o}건 · 진행 업무에 올릴지 고르기`) : '') + (n ? tdl('data-a="chkgo" data-v="make"', `승인된 생산 ${n}건 · 생산일보에 안 적음`) : ''); };
 function waitGone() {   // 기록 탭: 뺀 것 되살리기
-  const l = waitOf().gone; return l.length ? `<div class="cd" id="twgone"><b>대기에서 뺀 생산·자동 등록</b>${l.map(x => `<div class="hl" style="flex-wrap:wrap"><div style="flex:1;min-width:0">${twHead(x)}<div class="lb">${esc(x.kind)} · ${esc(x.text)}</div></div>${twBtn(x, 'twback', '되살리기')}</div>`).join('')}</div>` : '';
+  const l = waitOf().gone; return l.length ? `<div class="cd" id="twgone"><b>진행 업무에서 뺀 생산·자동 등록</b>${l.map(x => `<div class="hl" style="flex-wrap:wrap"><div style="flex:1;min-width:0">${twHead(x)}<div class="lb">${esc(x.kind)} · ${esc(x.text)}</div></div>${twBtn(x, 'twback', '되살리기')}</div>`).join('')}</div>` : '';
 }
 function twLink() {   // 생산 입력 화면 맨 위: 무엇을 보고 적는지
   const x = DY.from; if (!x) return '';
   if (x.done) return `<div class="good" id="twlink" style="display:block">업무비서 ${twHead(x)}<br>${esc(x.text)}<div class="lb">첫 줄을 적었어요. 더 만든 제품이 있으면 이어서 적으세요.</div>${twBtn(x, 'twoff', '다 적었어요')}</div>`;   // 한 건에 제품이 여럿일 수 있음(설계 54)
-  if (!D.waitBad && !waitOf().makes.some(y => y.id === x.id)) return `<div class="warn" id="twlink">적으려던 생산이 대기에서 빠졌어요. 다른 기기에서 적었거나 업무비서에서 취소됐어요.<div class="btns">${twBtn(x, 'twoff', '확인했어요')}</div></div>`;
+  if (!D.waitBad && !waitOf().makes.some(y => y.id === x.id)) return `<div class="warn" id="twlink">적으려던 생산이 진행 업무에서 빠졌어요. 다른 기기에서 적었거나 업무비서에서 취소됐어요.<div class="btns">${twBtn(x, 'twoff', '확인했어요')}</div></div>`;
   return `<div class="good" id="twlink" style="display:block">업무비서 ${twHead(x)}<br>${esc(x.text)}<div class="lb">수량은 계획일 수 있어요. 실제로 만든 양을 적어 주세요.</div>${twMade(x)}${twBtn(x, 'twoff', '연결 끊기')}</div>`;
 }
 const twGone = () => !!DY.from && !DY.from.done && !D.waitBad && !waitOf().makes.some(y => y.id === DY.from.id);
@@ -889,10 +890,10 @@ async function twClick(a, b) {
   b.disabled = true; await act(() => API.taskMark(id, a === 'twup' ? '올림' : a === 'twback' ? '' : '뺌')); if (msg) return;
   if (a === 'twup' && x.kind === '출고') {
     await runImport(true); const j = D.jobs.find(y => y.task_id === id);
-    if (j) { FILTER = '전체'; go('pending', () => pvShow(j)); setTimeout(() => toast('대기에 올렸어요. 날짜와 품목이 맞는지 봐 주세요.'), 0); return; }   // 도착이 지난 건은 목록에서 찾기 어려워 바로 보여 줌
-    if (IMPORT_RES && !IMPORT_RES.ok) { toast('대기에 올리기로 표시했어요. 가져오기가 안 돼서 다음에 열 때 다시 가져와요.'); return; }
+    if (j) { FILTER = '전체'; go('pending', () => pvShow(j)); setTimeout(() => toast('진행 업무에 올렸어요. 날짜와 품목이 맞는지 봐 주세요.'), 0); return; }   // 도착이 지난 건은 목록에서 찾기 어려워 바로 보여 줌
+    if (IMPORT_RES && !IMPORT_RES.ok) { toast('진행 업무에 올리기로 표시했어요. 가져오기가 안 돼서 다음에 열 때 다시 가져와요.'); return; }
   }
-  toast(a === 'twno' ? '대기에서 뺐어요. 업무비서의 업무는 그대로예요. 기록 탭에서 되살릴 수 있어요.' : a === 'twback' ? (x.auto ? "'승인 안 된 자동 등록' 줄로 되살렸어요." : '되살렸어요.') : '대기에 올렸어요.');
+  toast(a === 'twno' ? '진행 업무에서 뺐어요. 업무비서의 업무는 그대로예요. 기록 탭에서 되살릴 수 있어요.' : a === 'twback' ? (x.auto ? "'승인 안 된 자동 등록' 줄로 되살렸어요." : '되살렸어요.') : '대기에 올렸어요.');
 }
 // ---- 업무일에 놓기 + 확인 필요 + 한꺼번에 확인(설계 99, 서버 054). 확인은 '봤다'는 기록만: 값·엑셀·출고증은 안 바꿈 ----
 const ASK0 = () => ({ on: false, bad: false, moved: 0, m: new Map(), twins: [] }), askOf = () => D.ask || ASK0(), askOn = () => askOf().on;
@@ -1018,8 +1019,8 @@ function wdCalc() {
   if (!askOn()) return WDL = [];
   const t = kstToday(), lo = addDay(t, -PV_BACK), o = [], qty = y => `${Number(y.qty).toLocaleString('ko-KR')}${y.unit || ''}`;
   for (const x of waitOf().makes) { const later = x.day > t;
-    o.push({ k: 'm', id: 'm' + x.id, day: x.day, fac: x.factory, title: esc(x.product ? `${x.product} 생산` : x.text), sub: [x.company && esc(x.company), '업무비서에서 승인'], text: wdText(x), more: twMade(x), chips: [later ? ['', '생산 예정'] : ['am', '생산일보에 안 적음']], fix: !x.product && { s: '생산 아닌 업무', why: '제품이 없으면 생산일보에 적을 수 없고, 대기에 계속 남아요.', how: '생산이 아니면 [대기에서 빼기], 생산이 맞으면 [생산일보에 적기]에서 제품을 고르세요.' }, need: !x.product ? '제품이 없어요. 생산이 아닌 업무가 생산으로 넘어온 것 같아요' : later ? '' : '실제로 만든 양을 적어야 해요',
-      btns: x.product ? twBtn(x, 'twgo', '생산일보에 적기', later ? 'sm' : 'bp sm') + twBtn(x, 'twno', '대기에서 빼기') : twBtn(x, 'twno', '대기에서 빼기', 'bp sm') + twBtn(x, 'twgo', '생산일보에 적기') }); }
+    o.push({ k: 'm', id: 'm' + x.id, day: x.day, fac: x.factory, title: esc(x.product ? `${x.product} 생산` : x.text), sub: [x.company && esc(x.company), '업무비서에서 승인'], text: wdText(x), more: twMade(x), chips: [later ? ['', '생산 예정'] : ['am', '생산일보에 안 적음']], fix: !x.product && { s: '생산 아닌 업무', why: '제품이 없으면 생산일보에 적을 수 없고, 진행 업무에 계속 남아요.', how: '생산이 아니면 [진행 업무에서 빼기], 생산이 맞으면 [생산일보에 적기]에서 제품을 고르세요.' }, need: !x.product ? '제품이 없어요. 생산이 아닌 업무가 생산으로 넘어온 것 같아요' : later ? '' : '실제로 만든 양을 적어야 해요',
+      btns: x.product ? twBtn(x, 'twgo', '생산일보에 적기', later ? 'sm' : 'bp sm') + twBtn(x, 'twno', '진행 업무에서 빼기') : twBtn(x, 'twno', '진행 업무에서 빼기', 'bp sm') + twBtn(x, 'twgo', '생산일보에 적기') }); }
   const g = new Map(); if (!D.daysBad) for (const y of D.days) if (y.kind === '생산' && y.status !== '취소' && y.day >= lo) { const k = `${y.day}|${y.factory}|${y.book || ''}`; (g.get(k) || g.set(k, []).get(k)).push(y); }
   for (const [k, l] of g) { const bad = l.filter(y => ['확인 필요', '실패'].includes(y.status)).length, done = l.every(y => ['들어감', '이미 있음'].includes(y.status));
     o.push({ k: 'm', id: 'd' + k, day: l[0].day, fac: l[0].factory, title: `생산 ${l.length}개 적음`, sub: [l[0].book && esc(l[0].book)], text: l.slice(0, 6).map(y => `${y.product} ${qty(y)}`).join(', ') + (l.length > 6 ? ` 외 ${l.length - 6}개` : ''), chips: [bad ? ['am', '생산일보에서 확인할 것 있음'] : done ? ['ok', '생산일보에 적음'] : ['', '앱에 적음']], need: '', btns: '' }); }
@@ -1032,7 +1033,7 @@ function wdCalc() {
   for (const x of askOf().twins) { const a = Ship.md(x.day_a), b = Ship.md(x.day_b), q = `${esc(x.item)} ${esc(inQty(x))}`, bt = (v, t, c = 'sm') => `<button class="bt ${c}" data-a="${v}" data-p="${esc(x.a + '|' + x.b)}">${t}</button>`;   // 같은 입고가 두 번(056)
     o.push({ k: 'i', id: 'w' + x.a + x.b, day: x.day_b, fac: x.factory, title: q, sub: [x.day_a !== x.day_b && `앞 것은 ${a}`], chips: [], fix: { s: '입고 겹침', why: `한 번만 들어온 것이면 입고가 ${inQty(x)} 많게 적혀 있어요.`, how: '한 번만 들어왔으면 하나를 지우고, 두 번 들어왔으면 [둘 다 맞아요]를 누르세요.' }, need: `${x.day_a === x.day_b ? `${b}에` : `${a}, ${b} 두 날에`} 같은 양이 두 번 적혀 있어요`, btns: bt('ndtwa', x.day_a === x.day_b ? '하나 지우기' : `${a} 것 지우기`) + (x.day_a === x.day_b ? '' : bt('ndtwb', `${b} 것 지우기`)) + bt('ndtwk', '둘 다 맞아요') }); }
   for (const x of waitOf().autos) o.push({ k: x.kind === '생산' ? 'm' : 'o', auto: true, id: 'a' + x.id, day: x.day, fac: x.factory, title: esc(x.product || x.text), sub: [x.company && esc(x.company), '통화에서 자동 등록'], text: wdText(x), chips: twOut(x) ? [['', [x.car && '배차 완료', x.done && '업무비서에서 끝남'].filter(Boolean).join(' · ')]] : [],
-    need: twOut(x) ? '승인 안 된 출고인데 이미 배차됐거나 끝났어요. 장부에 적을 것이면 올리세요' : '업무비서에서 승인 안 된 업무예요', btns: twBtn(x, 'twup', '대기에 올리기', 'bp sm') + twBtn(x, 'twno', '빼기') });
+    need: twOut(x) ? '승인 안 된 출고인데 이미 배차됐거나 끝났어요. 장부에 적을 것이면 올리세요' : '업무비서에서 승인 안 된 업무예요', btns: twBtn(x, 'twup', '진행 업무에 올리기', 'bp sm') + twBtn(x, 'twno', '빼기') });
   return WDL = o;
 }
 const wdFac = (x, f = FILTER) => f === '전체' || !x.fac || x.fac === f, wdOn = d => WDL.filter(x => x.day === d && wdFac(x)), wdNeed = () => WDL.filter(x => x.need && wdFac(x)).sort((a, b) => a.day.localeCompare(b.day));
@@ -1177,7 +1178,7 @@ function chgBox(j) {
 }
 function chgGone() {   // 지운 뒤 업무비서에서 바뀐 건. 저절로 안 되살림
   const l = (D.chg || CHG0()).removed || []; if (!l.length) return '';
-  return `<div class="cd" id="cggone"><b>지운 건이 업무비서에서 바뀌었어요 <span class="mono">${l.length}</span>건</b>${l.map(x => `<div class="twr" data-cg="${esc(x.job_id)}"><b>${esc(x.company || '회사 미정')} · ${esc(x.site_name || String(x.dest_addr || '하차지 미정').split(' ').slice(0, 2).join(' '))}</b> <span class="lb">${x.items ? esc(x.items) + ' · ' : ''}도착 ${x.arrive_date ? Ship.md(x.arrive_date) : '미정'}</span>${chgRows(x.fields)}<div class="btns">${chgBtn(x, '올리기', '대기에 다시 올리기', 'bp sm')}${chgBtn(x, '지운 채', '지운 채로 두기', 'sm')}</div></div>`).join('')}</div>`;
+  return `<div class="cd" id="cggone"><b>지운 건이 업무비서에서 바뀌었어요 <span class="mono">${l.length}</span>건</b>${l.map(x => `<div class="twr" data-cg="${esc(x.job_id)}"><b>${esc(x.company || '회사 미정')} · ${esc(x.site_name || String(x.dest_addr || '하차지 미정').split(' ').slice(0, 2).join(' '))}</b> <span class="lb">${x.items ? esc(x.items) + ' · ' : ''}도착 ${x.arrive_date ? Ship.md(x.arrive_date) : '미정'}</span>${chgRows(x.fields)}<div class="btns">${chgBtn(x, '올리기', '진행 업무에 다시 올리기', 'bp sm')}${chgBtn(x, '지운 채', '지운 채로 두기', 'sm')}</div></div>`).join('')}</div>`;
 }
 function chgHome() {
   const n = k => askOn() ? 0 : PV_CHK[k][1](D.jobs).length, c = n('chg'), a = n('ai'), g = ((D.chg || CHG0()).removed || []).length;
@@ -1189,7 +1190,7 @@ async function chgClick(a, b) {
   const how = b.dataset.v; await act(() => API.taskAnswer(id, how, b.dataset.sig)); if (msg) return;
   const j = D.jobs.find(x => String(x.id) === String(id));
   if (how === '올리기' && j) { FILTER = '전체'; pvShow(j); render(); }
-  toast(how === '올리기' ? '새 내용으로 대기에 올렸어요. 빈 칸이 없는지 봐 주세요.' : how === '지운 채' ? '지운 채로 뒀어요. 또 바뀌면 다시 알려 드려요.' : how === '그대로' ? '앱 내용을 그대로 뒀어요. 또 바뀌면 다시 알려 드려요.' : j && outsOf(j).length && slipSt(j) === '바뀜' ? '바꿨어요. 바뀐 내용으로 출고증을 다시 보내 주세요.' : '바꿨어요.');
+  toast(how === '올리기' ? '새 내용으로 진행 업무에 올렸어요. 빈 칸이 없는지 봐 주세요.' : how === '지운 채' ? '지운 채로 뒀어요. 또 바뀌면 다시 알려 드려요.' : how === '그대로' ? '앱 내용을 그대로 뒀어요. 또 바뀌면 다시 알려 드려요.' : j && outsOf(j).length && slipSt(j) === '바뀜' ? '바꿨어요. 바뀐 내용으로 출고증을 다시 보내 주세요.' : '바꿨어요.');
 }
 /** 장부에 넣기 전, AI가 다르게 본 칸이 남았으면 한 번만 물음 */
 let PUT_OK = null;
@@ -1242,7 +1243,7 @@ function runImport(auto) {
   return IMPORTING;
 }
 function newBar(n) {
-  return `<div class="good newbar" role="status" id="newbar"><span style="flex:1">업무비서에서 새로 승인된 출고 <b class="mono">${n}</b>건이 들어왔어요</span><button class="bt bp sm" data-a="newgo">대기에서 보기</button><button class="bt sm" data-a="newx">닫기</button></div>`;
+  return `<div class="good newbar" role="status" id="newbar"><span style="flex:1">업무비서에서 새로 승인된 출고 <b class="mono">${n}</b>건이 들어왔어요</span><button class="bt bp sm" data-a="newgo">진행 업무에서 보기</button><button class="bt sm" data-a="newx">닫기</button></div>`;
 }
 function impLine() {
   const last = lastImport(), res = IMPORT_RES;
@@ -1253,7 +1254,7 @@ function impLine() {
 const importBtn = (c = '') => `<button class="bt ${c}" data-a="import" ${IMPORTING ? 'disabled' : ''}>${icon('get')}${IMPORTING ? '가져오는 중…' : '새 건 가져오기'}</button>`;
 function importLine() {
   const res = IMPORT_RES;
-  return `${res && res.ok && res.n ? '<div class="chips"><button class="bt sm" data-a="newgo">대기에서 보기</button></div>' : ''}<div class="lb" id="impline">${impLine()}</div>`;
+  return `${res && res.ok && res.n ? '<div class="chips"><button class="bt sm" data-a="newgo">진행 업무에서 보기</button></div>' : ''}<div class="lb" id="impline">${impLine()}</div>`;
 }
 const facName = f => (Ship.CFG.FACTORY && Ship.CFG.FACTORY[f] && Ship.CFG.FACTORY[f].name) || f;
 // 전에 ④ 입차 안내까지 끝낸 건(서버 기록)만 끝난 것으로 봄. 문자 버튼은 0.6.6에서 없앰(docs/15)
@@ -1336,20 +1337,20 @@ function renderHome() {
   const made = D.slips.filter(x => x.status === '만들어짐').length;
   const lp = laptop(), stop = DEMO ? 0 : putStops().length;
   let hint = DEMO && DEMO_SCHEMA ? `<div class="stop" role="status">장부 구조가 바뀌어 ③에서 멈췄어요. 기존 장부 파일은 그대로 두었어요.</div>`
-    : stop && SERVER === 'ok' ? `<div class="stop" role="status">장부 넣기가 멈춘 건 ${stop}건 · 장부는 그대로예요. 대기 탭의 그 건에서 까닭을 볼 수 있어요.</div>`
+    : stop && SERVER === 'ok' ? `<div class="stop" role="status">장부 넣기가 멈춘 건 ${stop}건 · 장부는 그대로예요. 진행 업무 탭의 그 건에서 까닭을 볼 수 있어요.</div>`
     : lp === 'off' ? `<div class="warn">노트북이 꺼져 있어 대기 중이에요. 켜지면 임시 사본 확인 후 이어서 반영해요.</div>`
     : lp === 'unknown' ? `<div class="warn">서버에 연결되지 않아 노트북 상태를 확인할 수 없어요.</div>`
     : `<div class="good">③에서 문제가 있으면 기존 장부는 그대로 두고 빨간 멈춤으로 알려요.</div>`;
   const badge = DEMO ? '<span class="chip ex">시험 미리보기</span>' : putModes().length && !putModes().includes('실제') ? '<span class="chip ex">시험 모드</span>' : '';
   const inst = INSTALL_EVT && !standalone() ? `<div class="good newbar"><span style="flex:1">휴대폰에 앱으로 설치할 수 있어요</span><button class="bt bp sm" data-a="install">설치</button></div>` : '';
   const t = kstToday(), on = n => D.jobs.filter(j => j.load_date === addDay(t, n)), today = on(0), here = D.jobs.filter(j => j.arrive_date === t), todo = todoCard(), nTodo = todoCount(todo) - (todo.includes('tdmore') ? 1 : 0);
-  const sum = `<div class="lb" id="homeSum">처리할 출고가 <span class="mono">${P.length}</span>건 있어요</div>${late ? `<div class="lb" id="homePast">도착이 지난 건 ${late}건은 대기 탭에 그대로 있어요.</div>` : ''}`;
+  const sum = `<div class="lb" id="homeSum">처리할 출고가 <span class="mono">${P.length}</span>건 있어요</div>${late ? `<div class="lb" id="homePast">도착이 지난 건 ${late}건은 진행 업무 탭에 그대로 있어요.</div>` : ''}`;
   const flow = `<div class="line" id="flow">${flowNodes().map(([c, n, s]) => `<div class="nd ${c}"><i></i><span>${n}</span><span>${s}</span></div>`).join('')}</div>${hint}`;
   const kpis = `<div class="kpi"><div class="cd"><span class="lb">출고증 만들어짐</span><b class="mono">${made}건</b></div>
   <div class="cd"><span class="lb">${DEMO ? '구조 경고' : '장부에 넣음'}</span>${DEMO ? `<b class="mono" style="color:${DEMO_SCHEMA ? 'var(--rd)' : 'inherit'}">${DEMO_SCHEMA ? 1 : 0}건</b>` : D.putsBad ? '<b style="font-size:16px">확인 불가</b>' : `<b class="mono" id="kpiput">${D.puts.filter(x => x.status === '들어감').length}건</b>`}</div></div>`;
   const next = today.length ? today : first ? P.filter(j => at(j) === at(first)).sort((a, b) => (b === first) - (a === first)) : [], [fc, ft] = DEMO && DEMO_SCHEMA ? ['rd', '멈춤'] : SERVER === 'err' ? ['rd', '서버 끊김'] : stop ? ['rd', `${stop}건 멈춤`] : lp === 'off' ? ['am', '노트북 꺼짐'] : lp === 'unknown' ? ['', '확인 불가'] : ['ok', '멈춘 것 없음'];
   const bookBox = `<details class="cd" id="flowbox" ${(FLOWO ?? fc === 'rd') ? 'open' : ''}><summary><b>${LAY ? '엑셀 장부' : '장부 반영'}</b><span class="chip ${fc}">${ft}</span></summary>${LAY ? bookLine() : ''}<div class="top">${badge}</div>${flow}${LAY ? '' : kpis}${treeCard()}</details>`;
-  if (LAY) return `${demoBar()}${inst}${firstLine()}${mkHome()}${dashKpi(P, today, here, nTodo)}<div class="hd">${weekBoard()}<div class="col">${homeTable(hdName(hdDay()), hdDay(), hdOn(hdDay()))}${late ? `<div class="lb" id="homePast">도착이 지난 건 ${late}건은 대기에 그대로 있어요.</div>` : ''}${homeStock()}${importLine()}</div>
+  if (LAY) return `${demoBar()}${inst}${firstLine()}${mkHome()}${dashKpi(P, today, here, nTodo)}<div class="hd">${weekBoard()}<div class="col">${homeTable(hdName(hdDay()), hdDay(), hdOn(hdDay()))}${late ? `<div class="lb" id="homePast">도착이 지난 건 ${late}건은 진행 업무에 그대로 있어요.</div>` : ''}${homeStock()}${importLine()}</div>
     <div class="col hds"><div id="bzhome">${bzHome()}</div>${todo || '<div class="cd"><b>확인할 것</b><div class="lb">지금은 없어요.</div></div>'}${weekTons()}${bookBox}</div></div>`;
   return `${demoBar()}${inst}
   <div class="cd"><div class="top"><span class="lb">${d.getMonth() + 1}/${d.getDate()}(${wd})</span>${SERVER === 'err' ? '<span class="chip rd">서버 확인 필요</span>' : ''}</div>
@@ -1397,11 +1398,11 @@ function carRead(t) {   // 업무 한 줄 → 상태만. 기사 이름·전화·
   const cs = re || d.state === '완료' ? (Array.isArray(d.cars) && d.cars.length ? d.cars : [d]).filter(carKey) : [];
   const old = d.by === '준' || on2 && k2.by !== 'auto' && String(k2.at || '') >= String(d.set_at || ''), okN = cs.filter(c => +d.v === 2 ? !!c.ok_at : old).length, need = Math.max(carNeed(t.product), cs.length);
   const fin = on2 && Array.isArray(k2.cars) && k2.cars.map(String).sort().join('|') === cs.map(carKey).sort().join('|'), hand = !cs.length && on2 && !Array.isArray(k2.cars);
-  return { id: t.id, off: t.status !== '정상', gone: !!t.hidden_at, done: !!t.done, day: t.task_date || '', n: cs.length, okN, need, asked: !!k1 && k1.on === true ? k1.at || '-' : '', st: re ? '다시' : hand || cs.length && okN === cs.length && (okN >= need || fin) ? '확정' : cs.length ? '확인' : '' };
+  const sent = k => ck[k] && ck[k].on === true ? ck[k].at || '-' : '';
+  return { id: t.id, cat: t.category || '', msg: { o: sent('o'), d: sent('1'), f: sent('f') }, off: t.status !== '정상', gone: !!t.hidden_at, done: !!t.done, day: t.task_date || '', n: cs.length, okN, need, asked: !!k1 && k1.on === true ? k1.at || '-' : '', st: re ? '다시' : hand || cs.length && okN === cs.length && (okN >= need || fin) ? '확정' : cs.length ? '확인' : '' };
 }
 let CARSEQ = 0;
-async function loadCars() {   // 폰에서는 안 읽음(요청이 안 늘게). 못 읽은 건은 '확인 불가'이고 전 값은 안 남김
-  if (!BOARD && !(WIDE && WIDE.matches)) { D.cars = null; return; }
+async function loadCars() {   // 폰도 읽음(진행 단계, 설계 121). 못 읽은 건은 '확인 불가'이고 전 값은 안 남김
   const q = ++CARSEQ, ids = [...new Set(D.jobs.map(j => j.task_id).filter(Boolean))]; let r;
   try { r = ids.length ? await API.cars(ids) : { rows: [], bad: [] }; } catch (e) { r = { rows: [], bad: ids }; }
   if (q === CARSEQ) D.cars = { by: Object.fromEntries(r.rows.map(t => [t.id, carRead(t)])), bad: r.bad };
@@ -1421,6 +1422,32 @@ function carOf(j) {   // {k 갈래, c 색, t 짧은 말, why 까닭}
   if (x.st === '확인') return x.okN < x.n ? act('확인', 'am', live ? '차 확인 필요' : '차 확인 안 함', '붙은 차가 맞는지 업무비서에서 확인해 주세요') : act('확인', 'am', `배차 ${x.n}/${x.need}대`, `톤수로는 ${x.need}대인데 ${x.n}대만 붙었어요`);
   if (!live) return R('지남', '', '차 기록 없음', '업무비서에 붙은 차가 없어요');
   return x.asked ? R('요청', 'vi', '배차 요청함', `${Date.parse(x.asked) ? tm(x.asked) + '에 ' : ''}요청하고 아직 답이 없어요`) : R('전', 'am', '배차 전', '배차 문자를 아직 안 보냈어요');
+}
+// ---- 출고 진행 6단계(설계 121): 업무비서 출고 카드의 확인 불(lampList)과 같은 차례·같은 말. 보기만 하고 누르면 업무비서의 그 업무가 열림. 업무비서가 규칙을 바꾸면 여기도 바꿀 것 ----
+const STEP_NM = [['o', '출고확인', '문자'], ['d', '배차', '문자'], ['slip', '출고증', ''], ['f', '공장출고', '문자'], ['car', '배차', '확인'], ['done', '출고', '완료']];
+const stepAt = v => { if (!Date.parse(v)) return ''; const a = new Date(Date.parse(v) + 9 * 36e5).toISOString(); return (a.slice(0, 10) === kstToday() ? a.slice(11, 16) : mdOf(a.slice(0, 10))) + ' '; };
+function stepSlip(j, done) {   // 출고증은 장부앱 기록이 기준(업무비서도 이 기록을 읽어 보임)
+  if (D.outsErr) return ['q', '확인 불가']; const c = chgOf(j), s = slipSt(j);
+  if (s === '전부터') return ['off', '기록 없음']; if (c && c.hold) return done ? ['off', '미발송'] : ['wait', '확인 필요'];
+  if (s === '보냄') { const o = outsOf(j).filter(x => SENT.test(x.how)).at(-1); return ['on', `${stepAt(o && o.created_at)}발송`]; }
+  return done ? ['off', '미발송'] : s === '바뀜' ? ['wait', '다시 발송'] : ['go', '미발송'];
+}
+function stepsOf(j) {   // [{k, nm, nm2, st: on 끝남|wait 봐야 함|go 할 차례|off 아직|q 모름, t 작은 글}] 여섯. 업무비서에 단계가 없는 건은 null
+  if (!j.task_id) return null; const bad = !D.cars || D.cars.bad.includes(j.task_id), x = bad ? null : D.cars.by[j.task_id];
+  if (!bad && (!x || x.gone || x.off || x.cat && !['출고', '배차'].includes(x.cat))) return null;
+  const q = ['q', '확인 불가'], m = k => bad ? q : x.msg[k] ? ['on', `${stepAt(x.msg[k])}발송`] : [x.done ? 'off' : 'go', '미발송'];
+  const car = bad ? q : x.st === '확정' ? ['on', x.n > 1 ? `${x.n}대 확인` : '확인 완료'] : x.st === '다시' ? [x.done ? 'off' : 'wait', '다시 확인'] : x.st === '확인' ? x.done ? ['off', '확인 안 함'] : ['wait', x.need > 1 ? `${x.okN}/${x.need} 확인` : '확인 필요'] : ['off', x.done ? '차 기록 없음' : '배차 대기'];
+  const L = [m('o'), m('d'), stepSlip(j, !!x && x.done), m('f'), car, bad ? q : x.done ? ['on', '완료'] : ['off', '출고 전']];
+  return STEP_NM.map(([k, nm, nm2], i) => ({ k, nm, nm2, st: L[i][0], t: L[i][1] }));
+}
+const STEP_SAY = { on: '끝남', wait: '확인 필요', go: '아직', off: '아직', q: '확인 불가' };
+const stepIn = (x, i) => `<i aria-hidden="true">${x.st === 'on' ? '✓' : x.st === 'q' ? '?' : i + 1}</i><em>${x.nm}${x.nm2 ? `<wbr>${x.nm2}` : ''}</em><small>${esc(x.t)}</small>`;
+function stepRow(j) { const l = stepsOf(j); return l ? `<span class="stps" role="img" aria-label="진행 ${l.filter(x => x.st === 'on').length}/6. ${l.map(x => `${x.nm}${x.nm2} ${esc(x.t)}`).join(', ')}">${l.map((x, i) => `<span class="st1 ${x.st}" data-st="${x.k}">${stepIn(x, i)}</span>`).join('')}</span>` : ''; }
+function stepBox(j) {   // 펼친 건: 누를 수 있는 여섯 칸
+  const l = stepsOf(j); if (!l) return ''; const n = l.filter(x => x.st === 'on').length, left = l.filter(x => x.st !== 'on'), no = l.every(x => x.st === 'q' || x.k === 'slip'), url = BISEO_URL + '#p=' + encodeURIComponent(j.task_id);
+  return `<div class="stb" id="stepbox"><div class="sth2"><b>진행 단계</b><span class="lb">${no ? '업무비서를 못 읽어서 지금은 알 수 없어요' : n === 6 ? '6단계 모두 끝났어요' : `6단계 중 ${n}단계 끝 · 남은 것 ${left.map(x => x.nm + x.nm2).join(', ')}`}</span></div>
+  <div class="stps big">${l.map((x, i) => x.k === 'slip' ? `<button class="st1 ${x.st}" data-a="pvslip" data-j="${esc(j.id)}" data-st="slip" aria-label="${x.nm} ${esc(x.t)}. 아래 출고증 칸으로">${stepIn(x, i)}</button>` : `<a class="st1 ${x.st}" href="${url}" target="_blank" rel="noopener" data-st="${x.k}" aria-label="${x.nm}${x.nm2} ${esc(x.t)}. 업무비서에서 열기">${stepIn(x, i)}</a>`).join('')}</div>
+  <div class="lb">누르면 업무비서의 이 업무가 열려요. 거기서 끝내면 여기도 저절로 ✓가 돼요.</div></div>`;
 }
 const carChip = (j, cut) => { const x = carOf(j); return `<span class="chip ${x.c}" data-car="${x.k}" title="${esc(x.why)}">${esc(cut && x.k !== '전' ? x.t.replace(cut, '') : x.t)}</span>`; };
 // 상차가 오늘 이후인 것. '완료'(출고증 보냄 + 장부 들어감)여도 배차가 안 됐으면 셈: 완료는 배차를 안 보기 때문
@@ -1537,7 +1564,7 @@ function mcMode() {
   if (k === 'fr') { const l = fvBooks(); return { sel: FV.day || fvLast(l), ...far, n: tally(l.flatMap(x => ((x.f && x.f.sheets[FV.tab]) || { rows: [] }).rows.map(fvDate))), note: '누르면 그날 운반비를 봐요 · 수는 장부의 건', pick: d => { Object.assign(FV, { day: d, all: '', end: end(d), msg: '' }); } }; }
   if (k === 'jn') return { sel: JL.day || jlLast(t) || t, ...far, n: tally(JL_FILES.flatMap(([tag]) => [...new Set(jlSheets(tag).flatMap(x => x.days))])), note: '누르면 그날 일지를 봐요 · 수는 원본 일지', pick: d => { JL.day = d; JL.msg = {}; JL.end = end(d); } };
   const jobs = { sel: TAB === 'home' ? hdDay() : t, lo: [hdLo(), ...D.jobs.map(j => j.load_date).filter(d => d && d >= addDay(t, -PV_FAR))].sort()[0], hi: '9999', n: d => D.jobs.filter(j => j.load_date === d).length };
-  return TAB === 'home' ? { ...jobs, n: d => hdOn(d).length, note: `누르면 그날 ${HD.by === 'load_date' ? '상차' : '도착'}를 보여요`, pick: d => { HD.day = d === t ? null : d; HD.wk = null; } } : { ...jobs, note: '누르면 대기의 그날 상차로 가요', pick: d => { FILTER = '전체'; go('pending', () => pvGo(d)); return true; } };
+  return TAB === 'home' ? { ...jobs, n: d => hdOn(d).length, note: `누르면 그날 ${HD.by === 'load_date' ? '상차' : '도착'}를 보여요`, pick: d => { HD.day = d === t ? null : d; HD.wk = null; } } : { ...jobs, note: '누르면 진행 업무의 그날 상차로 가요', pick: d => { FILTER = '전체'; go('pending', () => pvGo(d)); return true; } };
 }
 function miniCal() {
   if (TAB === 'pending' || (!DEMO && !uid)) return '';
@@ -1593,7 +1620,7 @@ function histTable() {
   const st = r => !r.x ? ['', '아직'] : r.x.status === '들어감' ? ['ok', '장부에 넣음'] : [r.putBad ? 'am' : '', stWord(r.x.status)];
   const btn = r => r.live && r.x && ['들어감', '사본만'].includes(r.x.status) && viewBtn(r.live, r.x) || (r.live ? `<button class="bt sm" data-a="gojob" data-j="${esc(r.id)}">${r.bad ? '확인하기' : '건 보기'}</button>` : '');
   return `<div class="chips full" role="group" aria-label="기록 거르기">${HF_TABS.map(([k, n]) => `<button class="fc ${HF === k ? 'on' : ''}" data-a="hf" data-v="${k}" aria-pressed="${HF === k}">${n}${k === 'bad' && nBad ? ' ' + nBad : k === 'rm' && D.removed.length + waitOf().gone.length ? ' ' + (D.removed.length + waitOf().gone.length) : ''}</button>`).join('')}</div>
-  ${HF === 'rm' ? removedCard() + waitGone() || '<div class="cd"><div class="lb">삭제한 건이 없어요.</div></div>' : `<div class="cd" id="histtbl">${D.putsBad ? '<div class="warn">장부에 넣은 기록을 못 읽었어요. 잠시 뒤 다시 열어 주세요.</div>' : ''}${xs.length ? `<div class="tblw"><table class="tbl"><thead><tr><th>시각</th><th>현장</th><th>제품</th><th>출고증</th><th>엑셀 장부</th><th>들어간 자리 · 까닭</th><th></th></tr></thead><tbody>${xs.map(r => { const [c, t] = st(r); return `<tr><td class="lb mono">${r.at ? tm(r.at) : ''}</td><td><b>${esc(r.name)}</b>${r.live ? '' : '<div class="lb">대기 목록에는 없음</div>'}</td><td>${r.j ? itemLines(r.j) : ''}</td><td><span class="chip ${r.slip[0]}">${esc(r.slip[1].replace('출고증 ', ''))}</span></td><td><span class="chip ${c}">${esc(t)}</span></td><td class="lb wrap">${esc(r.place)}</td><td class="r">${btn(r)}</td></tr>`; }).join('')}</tbody></table></div>` : '<div class="lb">기록이 없어요.</div>'}</div>`}`;
+  ${HF === 'rm' ? removedCard() + waitGone() || '<div class="cd"><div class="lb">삭제한 건이 없어요.</div></div>' : `<div class="cd" id="histtbl">${D.putsBad ? '<div class="warn">장부에 넣은 기록을 못 읽었어요. 잠시 뒤 다시 열어 주세요.</div>' : ''}${xs.length ? `<div class="tblw"><table class="tbl"><thead><tr><th>시각</th><th>현장</th><th>제품</th><th>출고증</th><th>엑셀 장부</th><th>들어간 자리 · 까닭</th><th></th></tr></thead><tbody>${xs.map(r => { const [c, t] = st(r); return `<tr><td class="lb mono">${r.at ? tm(r.at) : ''}</td><td><b>${esc(r.name)}</b>${r.live ? '' : '<div class="lb">진행 업무 목록에는 없음</div>'}</td><td>${r.j ? itemLines(r.j) : ''}</td><td><span class="chip ${r.slip[0]}">${esc(r.slip[1].replace('출고증 ', ''))}</span></td><td><span class="chip ${c}">${esc(t)}</span></td><td class="lb wrap">${esc(r.place)}</td><td class="r">${btn(r)}</td></tr>`; }).join('')}</tbody></table></div>` : '<div class="lb">기록이 없어요.</div>'}</div>`}`;
 }
 function renderHistory() {
   const name = t => { if (t.target.startsWith('job:')) { const j = D.jobs.find(x => 'job:' + x.id === t.target); return j ? j.company || '회사 미정' : '건'; } const B = D.batches[t.target.slice(6)]; return B ? `${Ship.md(B.load_date)} ${facName(B.factory)} ${B.ship_type}` : '묶음'; };
@@ -2086,7 +2113,7 @@ function card(j, fresh) {
   const noDong = !past && j.dest_addr && !Ship.hasDong(j.dest_addr), sp = spots(j), R = (fs, name, html) => spRow(sp, fs, name, html);
   return `<section class="cd${fresh ? ' fresh' : ''}" ${fresh ? 'data-fresh="1"' : ''}>
   <div class="top">${fresh ? '<span class="chip nw">신규 승인</span>' : ''}<b>${esc(j.company || '회사 미정')} · ${esc(j.site_name || (j.dest_addr || '하차지 미정').split(' ').slice(0, 2).join(' '))}</b>${nmark('업체', j.company)}</div>
-  ${fresh ? `<div class="frk"><span>새로 승인된 건이에요. 내용이 맞으면 확인을 눌러 주세요.</span>${freshBtn(j)}</div>` : ''}${needBox(j)}${chgBox(j)}<div data-bzj="${esc(j.id)}" data-bzk="box">${bzBox(j)}</div>
+  ${fresh ? `<div class="frk"><span>새로 승인된 건이에요. 내용이 맞으면 확인을 눌러 주세요.</span>${freshBtn(j)}</div>` : ''}${stepBox(j)}${needBox(j)}${chgBox(j)}<div data-bzj="${esc(j.id)}" data-bzk="box">${bzBox(j)}</div>
   ${['company', 'site_name'].filter(f => sp[f]).map(f => R([f], f === 'company' ? '회사' : '현장명', esc(j[f] || '미정'))).join('')}
   ${R(['factory'], '공장', esc(j.factory ? Ship.factoryLabel(j.factory) : '미정'))}
   ${R(['load_date', 'ship_type'], '상차', `${j.load_date ? Ship.md(j.load_date) : '날짜 미정'}${j.ship_type ? ' · ' + esc(j.ship_type) : sp.ship_type ? ' · 종류 미정' : ''}${(D.batches[j.batch_id] || {}).seq > 1 ? ' · 추가' : ''}`)}
@@ -2101,7 +2128,7 @@ function card(j, fresh) {
   ${learnLines(j, past)}
   ${past ? '<div class="lb pastj">도착일이 지난 건이에요 · 빈 칸을 안 채워도 돼요</div>' : miss.length ? `<div class="warn">빈 칸: ${miss.map(esc).join(', ')}</div>` : ''}
   ${draftOf(j.id) ? '<div class="lb draft">저장 안 한 수정 내용이 있어요. [수정]을 누르면 이어서 고칠 수 있어요.</div>' : ''}<div class="btns"><button class="bt" data-a="edit" data-j="${esc(j.id)}" style="min-height:48px">수정</button><button class="bt br" data-a="jdel" data-j="${esc(j.id)}" style="min-height:48px">삭제</button></div>
-  <div class="stp"><b class="sth">출고증</b>
+  <div class="stp" id="slipstp"><b class="sth">출고증</b>
   ${(j.items || []).length ? `<div class="fmv">${wetJob(j) ? wetBtn(j) : jobForm(j) ? jobBtn(j) : j.items.map((x, i) => formBtn(j, x, i, j.items.length > 1)).join('') + (noForm(j) ? '<button class="bt sm" data-a="fmpick">양식 파일 넣기</button>' : '')}${outLines(j)}${fileLines(j)}${lapWarn(j)}</div>` : ''}
   <div><button class="bt" data-a="slips" data-j="${esc(j.id)}" style="min-height:48px">${wholeJob(j) || mixed(j) ? '출고증 상태 보기' : '출고증 상태 · 만들기 요청'}</button><div class="bs">${esc(slipSummary(j))}</div></div></div>
   <div class="stp"><b class="sth">엑셀 장부</b>${aiOf(j) && putb ? `<div class="lb">노트북 AI가 발주 원문과 다르게 본 칸이 있어요: ${aiNames(j)}. 위에서 먼저 봐 주세요.</div>` : ''}${putb}<button class="bt sm" data-a="xl" data-j="${esc(j.id)}">${icon('xl')}엑셀 장부 보기</button></div>
@@ -4735,7 +4762,7 @@ function openRemove(j) {
   ${sav ? `<div class="warn">지금 저장 중인 출고증 ${sav}개는 파일이 만들어질 수 있어요.</div>` : ''}
   ${wait ? `<div class="lb">아직 안 만든 출고증 요청 ${wait}개는 취소돼요.</div>` : ''}${fileWait(j) ? '<div class="lb" id="rmfile">노트북 폴더에 아직 안 들어간 엑셀은 안 넣어요(되살리면 넣어요).</div>' : ''}
   ${putOf(j) && ['들어감', '교체중'].includes(putOf(j).status) ? '<div class="warn" id="rmput">엑셀 장부에 적힌 줄은 그대로 남아요. ' + (fixOn() ? '장부에서도 빼려면 삭제한 뒤 홈의 [장부에서 빼기]를 누르세요.' : '필요하면 장부에서 직접 지워 주세요.') + '</div>' : ''}
-  <div class="lb">장부앱 대기에서만 빠져요. 업무비서의 업무는 그대로이고, 새 건을 가져와도 다시 들어오지 않아요. 기록 탭에서 되살릴 수 있어요.</div>
+  <div class="lb">장부앱 진행 업무에서만 빠져요. 업무비서의 업무는 그대로이고, 새 건을 가져와도 다시 들어오지 않아요. 기록 탭에서 되살릴 수 있어요.</div>
   <div class="btns"><button class="bt" data-a="close">취소</button><button class="bt" style="background:#B91C1C;border-color:#B91C1C" data-a="jdelok">삭제</button></div>`;
   $('sheet').classList.add('on');
 }
@@ -5317,7 +5344,7 @@ function sendOpen(v) {   // 보내는 중이거나 확인할 것이 있으면 �
 function sendNote(v) {   // 접힌 동안 보이는 상태: 보낸 기록과 폴더 저장
   const xs = outsOf(v.j).filter(x => x.item_key === v.key && SENT.test(x.how)), l = xs.at(-1), same = l && canon(l.content) === canon(v.con), f = D.files.filter(x => x.job_id === v.j.id && x.item_key === v.key && x.rev === v.rev && x.status !== '취소').sort(byTime).at(-1);
   const sent = D.outsErr ? '보낸 기록을 못 읽었어요.' : !l ? '아직 안 보냈어요. 출고증은 업무비서에서 보내요.' : same ? `보냄: ${esc(l.how === OUT_OFF ? '발송 완료 처리' : l.how)} ${tm(l.created_at)}` : `보낸 뒤(${tm(l.created_at)}) 내용이 바뀌었어요. 업무비서에서 다시 보내 주세요.`;
-  const file = !f ? '' : f.status === '저장됨' ? `출고증 폴더에 저장됨 ${tm(f.done_at || f.updated_at)}` : f.status === '실패' ? '출고증 폴더에 못 넣었어요(까닭은 대기 카드에 있어요). 업무비서에서 다시 보내거나, 아래 [장부앱에서 보내기]에서 받으면 또 넣어요.' : '출고증 폴더에 저장 기다리는 중';
+  const file = !f ? '' : f.status === '저장됨' ? `출고증 폴더에 저장됨 ${tm(f.done_at || f.updated_at)}` : f.status === '실패' ? '출고증 폴더에 못 넣었어요(까닭은 진행 업무 카드에 있어요). 업무비서에서 다시 보내거나, 아래 [장부앱에서 보내기]에서 받으면 또 넣어요.' : '출고증 폴더에 저장 기다리는 중';
   return `<div class="${l && !same && !D.outsErr ? 'warn' : 'lb'}" id="svnote">${sent}</div>${file ? `<div class="lb" id="svfile">${file}</div>` : ''}`;
 }
 function sendToggle() { const v = SV; if (!v) return; const on = sendOpen(v); v.sendOpen = !on; v.sendShut = on; if (on) { v.tkAgain = null; v.faxOpen = false; if ($('ckask')) $('ckask').remove(); } drawFax(); const e = document.querySelector('#svsend [data-a=svmore]'); if (e) { e.focus({ preventScroll: true }); if (!on && $('svsend').scrollIntoView) $('svsend').scrollIntoView({ block: 'nearest' }); } }
@@ -5710,7 +5737,7 @@ const embRe = '<button class="bt" data-a="reload">다시 읽기</button>';
 function embDraw() {
   if (sheetOpen() || IMPORTING) return; document.body.classList.remove('eo'); const j = embJob();
   if (SERVER === 'err') { embBox(`<div class="warn" id="emberr">출고증을 못 불러왔어요. 인터넷을 확인해 주세요.</div>${embRe}`); return; }
-  if (!j) { embBox(SERVER === 'wait' ? '<p class="lb">불러오는 중…</p>' : `<div class="warn" id="embno">장부앱 대기 목록에 이 출고가 없어요. 장부앱에서 뺐거나 도착이 오래 지난 건이에요.</div>${embRe}`); return; }
+  if (!j) { embBox(SERVER === 'wait' ? '<p class="lb">불러오는 중…</p>' : `<div class="warn" id="embno">장부앱 진행 업무 목록에 이 출고가 없어요. 장부앱에서 뺐거나 도착이 오래 지난 건이에요.</div>${embRe}`); return; }
   embTell();
   if (chgOf(j)) { embBox(`${chgBox(j)}<div class="lb" id="embchg">먼저 위에서 골라 주세요. 고르면 출고증이 나와요.</div>`); return; }   // 업무비서와 다른 내용으로 보내지 않게
   if (needHard(j).length) { embBox(`${needBox(j)}<div class="lb" id="embneed">먼저 위에서 정해 주세요. 정하면 출고증이 나와요.</div>`); return; }   // 못 읽은 품목·도착일(업무일 설계 99)
@@ -5816,8 +5843,8 @@ document.addEventListener('click', async e => {
     return;
   }
   if (a === 'jdel') { const j = job(b.dataset.j); if (j) openRemove(j); else await lost(); return; }
-  if (a === 'jdelok') { const id = cur && cur.remove; if (!id) return; $('sheet').classList.remove('on'); cur = null; await act(() => API.removeJob(id)); if (!msg) toast('대기에서 삭제했어요.', id); return; }
-  if (a === 'jback') { const id = b.dataset.j; hideToast(); await act(() => API.restoreJob(id)); if (!msg) toast('되살렸어요. 대기 탭에 다시 보여요.'); return; }
+  if (a === 'jdelok') { const id = cur && cur.remove; if (!id) return; $('sheet').classList.remove('on'); cur = null; await act(() => API.removeJob(id)); if (!msg) toast('진행 업무에서 삭제했어요.', id); return; }
+  if (a === 'jback') { const id = b.dataset.j; hideToast(); await act(() => API.restoreJob(id)); if (!msg) toast('되살렸어요. 진행 업무 탭에 다시 보여요.'); return; }
   if (a === 'edit') { const j = job(b.dataset.j); if (!j) { await lost(); return; } svDrop(); openEdit(j); return; }
   if (a === 'close') { if (dirty()) askClose(); else closeSheet(); return; }
   if (a === 'askstay') { askOff(); return; }
