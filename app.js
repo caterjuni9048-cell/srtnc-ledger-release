@@ -77,7 +77,7 @@ function freshUndo() { const u = FRK.undo; FRK.undo = null; hideToast(); if (!u)
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.80.0';
+const APP_VERSION = '0.82.0';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -196,6 +196,7 @@ const DemoAPI = {
   async putFile(id, i) { return window.__demoPutFile || { name: ['1. 가짜 월별.xlsx', '3. 가짜 총출고.xlsx'][i], data: btoa('PK 시험'.replace(/[^\x00-\x7f]/g, '')) }; },
   async closes() { if (window.__demoCloseFail) throw window.__demoCloseFail; return JSON.parse(JSON.stringify(window.__demoClose || { mode: '끔', months: [], books: [], picks: [] })); },   // 월말결산(설계 113). 시험용 손잡이: window.__demoClose
   async closePick(key, row, name) { const c = window.__demoClose; c.picks = c.picks.filter(x => x.key !== key); if (row) c.picks.unshift({ key, to: row, name, at: new Date().toISOString() }); return DemoAPI.closes(); },
+  async closeCut(month, sheet, l) { const c = window.__demoClose, f = x => !(x.month === month && x.sheet === sheet); if (window.__demoCutFail) throw window.__demoCutFail; c.cuts = (c.cuts || []).filter(f); c.plains = (c.plains || []).filter(f); if (l) c.cuts.push({ sheet, month, day: l[0], nth: l[1], kg: l[2] }); else c.plains.push({ sheet, month }); return DemoAPI.closes(); },
   async closeForce(month, book, rev, keys) { const x = window.__demoClose.books.find(y => y.month === month && y.book === book); if (x.rev !== rev) throw new Error('그 사이 바뀌었어요. 새로 고친 뒤 다시 눌러 주세요'); x.force = [...new Set([...(x.force || []), ...keys])]; x.status = '대기'; x.rev++; return DemoAPI.closes(); },
   async mapExtra() { if (window.__demoExtraFail) throw window.__demoExtraFail; return JSON.parse(JSON.stringify(window.__demoExtra || { works: [], fresh: [] })); },
   async fileKnown(rel) { const x = window.__demoExtra; x.fresh = x.fresh.filter(f => f.rel !== rel); return DemoAPI.mapExtra(); },
@@ -496,6 +497,7 @@ const CloudAPI = {
   async putFile(id, i) { return CloudAPI.rpc('ledger_put_file', { p_job: id, p_i: i }); },
   async shotList() { return (await CloudAPI.rpc('ledger_shot_list', {})) || []; },
   async closes() { return CloudAPI.rpc('ledger_close_list', {}); }, async closePick(key, row, name) { return CloudAPI.rpc('ledger_close_pick', { p_key: key, p_row: row, p_name: name }); },   // 월말결산(SQL 059)
+  async closeCut(month, sheet, l) { return CloudAPI.rpc('ledger_close_cut', { p_month: month, p_sheet: sheet, p_day: l ? l[0] : null, p_nth: l ? l[1] : null, p_kg: l ? l[2] : null }); },   // 월말 경계(SQL 063)
   async closeForce(month, book, rev, keys) { return CloudAPI.rpc('ledger_close_force', { p_month: month, p_book: book, p_rev: rev, p_keys: keys }); },
   async mapExtra() { return CloudAPI.rpc('ledger_map_extra', {}); }, async fileKnown(rel) { return CloudAPI.rpc('ledger_file_known', { p_rel: rel }); },   // 새 엑셀, 엑셀에 적는 업무
   async matches() { return await CloudAPI.rpc('ledger_match_list', {}); },   // 폴더의 엑셀 이름과 바꾼 짝(SQL 055)
@@ -4157,6 +4159,24 @@ function clAsk(a, rows) {
   return `<div class="ask"><div><b>${esc(it)}</b><div class="lb">${esc([(a.days || []).join('·'), a.addr].filter(Boolean).join(' · '))}<br>어느 줄에 적을까요? 지금은 ${esc(a.guess)} 줄에 있어요.</div></div><div class="btns">${(a.opts.length ? a.opts : [a.guess]).map(o => `<button class="bt sm" data-a="clpick" data-k="${k}" data-v="${esc(o)}">${esc(o)}</button>`).join('')}${more.length ? `<button class="bt sm" data-a="clmore" data-k="${k}" aria-expanded="${open}">다른 줄</button>` : ''}</div>
   ${open ? `<div class="clo"><select id="in_clrow" aria-label="적을 줄">${more.map(r => `<option>${esc(r)}</option>`).join('')}</select><button class="bt sm bp" data-a="clpick" data-k="${k}">이 줄로</button></div>` : ''}</div>`;
 }
+// 월말 경계(설계 122): 달이 겹치는 생산을 어디까지 그 달로 셀지 제품마다. 줄 = [날짜, 그날 몇째, kg, 비고]
+function clEdges() {
+  const d = CL.d || {}, month = CL.mon + '-01', next = clStep(CL.mon, 1) + '-01', own = !!clOne('months')[0], mine = l => (d[l] || []).filter(x => x.month === month);
+  if (d.mode === '끔' || !d.open || month < d.open) return [];
+  return ((d.edges || {})[CL.mon] || []).map(([t, l]) => {
+    const cut = mine('cuts').find(x => x.sheet === t), by = l.reduce((a, x, i) => x[0] < next ? i : a, -1), same = cut ? l.map((x, i) => i).filter(i => l[i][0] === cut.day && +l[i][2] === +cut.kg) : [], hit = same.find(i => l[i][1] === cut.nth), at = hit !== undefined ? hit : same.length === 1 ? same[0] : -1, lost = !!cut && at < 0;
+    const end = !cut ? by : lost ? l.reduce((a, x, i) => x[0] <= cut.day ? i : a, -1) : at, over = l.some(x => x[0] >= next), set = !!cut || mine('plains').some(x => x.sheet === t);
+    return { t, l, by, end, lost, over, set, ask: lost || own && over && !set };
+  });
+}
+function clEdge() {
+  const all = clEdges(); if (!all.length) return ''; const a = +CL.mon.slice(5), z = a % 12 + 1, own = !!clOne('months')[0], asks = all.filter(x => x.ask), set = all.filter(x => !x.ask && (x.set || x.over)), rest = all.filter(x => !x.ask && !x.set && !x.over), off = CL.cut ? ' disabled' : '';
+  const line = `<div class="egl">여기까지 ${a}월</div>`, card = x => { const k = esc(x.t), up = x.l.filter((_, i) => i > x.by && i <= x.end).reduce((s, v) => s + v[2], 0), down = x.l.filter((_, i) => i <= x.by && i > x.end).reduce((s, v) => s + v[2], 0);
+    return `<div class="egp${x.ask ? ' q' : ''}" role="group" aria-label="${k}"><div class="egh"><b>${k}</b><span class="chip ${x.ask ? 'am' : x.set ? 'ok' : ''}">${x.lost ? '줄이 바뀌었어요 · 다시 정해 주세요' : x.set ? '준이 정함' : x.ask ? '아직 안 정함 · 날짜대로' : '날짜대로'}</span></div>${x.end < 0 ? line : ''}${x.l.map((v, i) => `<button class="egr${i <= x.end ? ' in' : ''}" data-a="clcut" data-k="${k}" data-v="${i === x.by ? '' : i}" aria-pressed="${i === x.end}"${off}><span>${+v[0].slice(5, 7)}/${+v[0].slice(8)}</span><span><b>${clN(v[2])}</b>kg${v[3] ? `<small>${esc(v[3])}</small>` : ''}</span><span>${i > x.end ? z : v[0].slice(0, 7) < CL.mon ? +v[0].slice(5, 7) : a}월</span></button>${i === x.end ? line : ''}`).join('')}<div class="lb">${up ? `날짜보다 ${clN(up)}kg을 ${a}월에 더 셌어요` : down ? `${clN(down)}kg을 ${z}월로 넘겼어요` : '날짜 그대로예요'}</div>${x.ask && !x.lost ? `<button class="bt bp" data-a="clcut" data-k="${k}" data-v=""${off}>이대로 정하기</button>` : ''}</div>`; };
+  const grid = l => `<div class="eg">${l.map(card).join('')}</div>`, tell = `<div class="lb">줄을 누르면 그 줄까지 ${a}월, 그 아래부터 ${z}월로 셉니다.${own ? '' : ` ${a}월 엑셀은 적혀 있던 그대로 두고, ${z}월에 셀지만 바뀌어요.`}</div>`, more = rest.length ? `<details class="fold" id="clegrest"><summary><b>${z}월 초 생산이 없는 제품 ${rest.length}</b></summary>${grid(rest)}</details>` : '';
+  return asks.length ? `<div class="cd" id="cledge"><div class="top"><b>어디까지 ${a}월 생산인가요?</b><span class="lb">${asks.length}개 제품을 정해 주세요</span></div>${tell}${grid([...asks, ...set])}${asks.filter(x => !x.lost).length > 1 ? `<button class="bt" data-a="clall"${off}>안 정한 ${asks.filter(x => !x.lost).length}개 모두 날짜대로 정하기</button>` : ''}${more}</div>`
+    : `<details class="cd fold" id="cledge"><summary><b>어디까지 ${a}월 생산인가요?</b> <span class="lb">${set.some(x => x.set) ? `정한 제품 ${set.filter(x => x.set).length}` : '날짜대로 세고 있어요'}</span></summary>${tell}${set.length ? grid(set) : ''}${more}</details>`;
+}
 function clTop() {
   const m = clOne('months')[0], x = clOne('books', b => b.book === CL.bk)[0], r = (x && x.result) || {}, out = [], d = CL.d;
   if (CL.none) out.push('<div class="warn">서버에 아직 안 들어갔어요. 지금은 엑셀 그림만 볼 수 있어요.</div>');
@@ -4164,8 +4184,9 @@ function clTop() {
   else if (!d) out.push('<div class="lb">불러오는 중…</div>');
   else if (d.mode === '끔') out.push('<div class="warn">자동으로 적기가 꺼져 있어요. 지금은 엑셀 그림만 볼 수 있어요.</div>');
   else if (!m) out.push(`<div class="lb">${CL.mon >= '2026-12' ? '노트북이 아직 이 달을 안 셌어요.' : '이 달은 프로그램이 적지 않고, 적혀 있던 그대로 보여요.'}</div>`);
+  if (m) out.push(`<div class="clsum">${clTotals(m.counts)}</div>`);
+  if (d) out.push(clEdge());
   if (m) {
-    out.push(`<div class="clsum">${clTotals(m.counts)}</div>`);
     const names = (clOne('books', b => b.book === '종합')[0] || {}).result, rows = (names && names.names) || [...new Set(m.asks.flatMap(a => a.opts).concat('기타'))], picks = d.picks || [];
     const asks = m.asks.filter(a => !picks.some(p => p.key === a.key));   // 고른 것은 노트북이 다시 세기 전에도 안 물음
     if (CL.bk === '종합' && asks.length) out.push(`<div class="cd" id="clasks"><div class="top"><b>확인할 것 ${asks.length}</b><span class="lb">한 번 고르면 기억해서 다음 달부터 안 물어요</span></div>${asks.map(a => clAsk(a, rows)).join('')}</div>`);
@@ -4192,10 +4213,16 @@ async function clLoad() {
   if (CL.busy || !(DEMO || uid)) return; CL.busy = true; CL.at = Date.now();
   try { CL.d = await API.closes() || { mode: '끔' }; CL.err = ''; CL.none = false; } catch (e) { CL.none = /PGRST202|could not find/i.test(`${e && e.code} ${e && e.message}`); CL.err = (e && e.message) || String(e); } CL.busy = false; clDraw();
 }
+async function clCut(todo) {   // [[시트, 줄(없으면 날짜대로)]]
+  if (CL.cut || !todo.length) return; const mon = CL.mon, a = +mon.slice(5); CL.cut = true; clDraw(); let n = 0;
+  try { for (const [t, l] of todo) { CL.d = await API.closeCut(mon + '-01', t, l); n++; } CL.say = `${n > 1 ? `${n}개 제품을` : `${todo[0][0]}: ${todo[0][1] ? `${+todo[0][1][0].slice(5, 7)}/${+todo[0][1][0].slice(8)} ${clN(todo[0][1][2])}kg까지 ${a}월로` : '날짜대로'}`} 정했어요. 노트북이 몇 분 안에 다시 세어 엑셀에 적어요.`; }
+  catch (e) { CL.say = `${n ? `${n}개는 정했고 나머지는 ` : ''}못 정했어요: ${(e && e.message) || e}`; CL.at = 0; } CL.cut = false; clDraw();
+}
 async function clClick(a, b) {
   const v = b.dataset.v, k = b.dataset.k; if (a === 'clmon') { if (v) { CL.mon = v; CL.say = ''; clDraw(); } return; } if (a === 'clbk') { CL.bk = v; CL.say = ''; clDraw(); return; } if (a === 'clre') { await clLoad(); return; }
   if (a === 'clmore') { CL.other = CL.other === k ? '' : k; clDraw(); if (CL.other && $('in_clrow')) $('in_clrow').focus({ preventScroll: true }); return; }
-  const say = t => { CL.say = t; clDraw(); }; b.disabled = true;
+  const say = t => { CL.say = t; clDraw(); }; if (a === 'clcut' || a === 'clall') { await clCut(a === 'clall' ? clEdges().filter(x => x.ask && !x.lost).map(x => [x.t, null]) : [[k, v === '' ? null : (clEdges().find(x => x.t === k) || { l: [] }).l[+v] || null]]); return; }
+  b.disabled = true;
   try {
     if (a === 'clpick') { const q = clOne('months')[0].asks.find(x => x.key === k), to = v || $('in_clrow').value; CL.d = await API.closePick(k, to, q ? `${q.items.map(x => x[0]).join(', ')} · ${q.addr}` : null); CL.other = ''; say(`'${to}' 줄로 기억했어요. 노트북이 몇 분 안에 엑셀에 옮겨 적어요.`); }
     else if (a === 'clforget') { CL.d = await API.closePick(k, null, null); say('잊었어요. 다음에 셀 때 다시 물어요.'); }
@@ -5802,7 +5829,7 @@ document.addEventListener('click', async e => {
   if (a.startsWith('rx')) { await rxClick(a, b); return; }
   if (a.startsWith('jl')) { await jlClick(a, b); return; }
   if (/^sm(co|z|cp|big)$/.test(a)) { await smClick(a, b); return; }
-  if (/^cl(mon|bk|re|more|pick|forget|force)$/.test(a)) { await clClick(a, b); return; }
+  if (/^cl(mon|bk|re|more|pick|forget|force|cut|all)$/.test(a)) { await clClick(a, b); return; }
   if (a.startsWith('bx')) { await bxClick(a, b); return; }
   if (a.startsWith('mk')) { await mkClick(a, b); return; }
   if (a === 'reset') { S = SEED(); demoSave(); DEMO_LAPTOP = DEMO_SCHEMA = DEMO_REJECT = false; REJ = null; clearTimeout(sigTimer); DEFER = AGAIN = false; setSeen(new Date().toISOString()); try { localStorage.removeItem(FRESH_KEY); } catch (e) {} await refresh(); return; }
