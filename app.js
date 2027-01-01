@@ -77,7 +77,7 @@ function freshUndo() { const u = FRK.undo; FRK.undo = null; hideToast(); if (!u)
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.73.0';
+const APP_VERSION = '0.74.0';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -2040,7 +2040,7 @@ function card(j, fresh) {
   <div class="row"><span>하차지</span><span>${esc(j.dest_addr || '미정')}${noDong ? ` <button class="bt sm" data-a="dong" data-j="${esc(j.id)}">동 찾기</button>` : ''}</span></div>
   ${j.receiver ? `<div class="row"><span>인수자</span><span>${esc(j.receiver)} ${esc(j.phone || '')}</span></div>` : ''}
   ${thinBox(j)}
-  ${j.note ? `<div class="row"><span>참조</span><span>${esc(j.note)}</span></div>` : ''}
+  ${j.note ? `<div class="row"><span>참조</span><span>${hotT(j.note, 'memo')}</span></div>` : ''}
   <div class="items">${it}</div>
   ${sure.length ? `<div class="lb autof">자동으로 채움: ${sure.map(esc).join(', ')}</div>` : ''}
   ${guess.length ? `<div class="lb autog" style="color:#FDE68A">자동으로 넣었어요 · 맞는지 봐 주세요: ${guess.map(esc).join(', ')}</div>` : ''}
@@ -2418,7 +2418,7 @@ function openDayFix(x) { const items = deItems(x); let at = items.findIndex(i =>
 function dayFixForm(row) {   // row = 적은 것에서 펼친 줄: 지우기까지 함께. 날짜·제품은 누를 때만
   const r = deCheck(), id = esc(DE.id), full = DE.full;
   return `<div id="deform">${full ? `<label for="de_day">생산한 날</label><input id="de_day" type="date" max="${kstToday()}" value="${esc(DE.day)}"><label for="de_item">제품</label><select id="de_item">${DE.items.map((i, k) => `<option value="${k}" ${k === DE.at ? 'selected' : ''}>${esc(facName(i.f))} · ${esc(i.p)}</option>`).join('')}</select>` : ''}
-  <div class="des"><label for="de_qty">수량(<span id="de_unit">${esc(DE.items[DE.at].u)}</span>)</label><input id="de_qty" inputmode="decimal" autocomplete="off" class="mono" value="${esc(DE.qty)}"></div><div class="dem"><label for="de_memo">비고</label><input id="de_memo" maxlength="100" autocomplete="off" value="${esc(DE.memo)}"></div></div>
+  <div class="des"><label for="de_qty">수량(<span id="de_unit">${esc(DE.items[DE.at].u)}</span>)</label><input id="de_qty" inputmode="decimal" autocomplete="off" class="mono" value="${esc(DE.qty)}"></div><div class="dem"><label for="de_memo">비고</label><input id="de_memo" maxlength="100" autocomplete="off"${hotI(DE.memo)} value="${esc(DE.memo)}"></div></div>
   <div class="lb" id="de_msg" role="status">${deWhy(r)}</div><div class="btns"><button class="bt bp" id="de_ok" data-a="dyfok" data-d="${id}" ${r.row ? '' : 'disabled'}>${DE.x.status === '들어감' ? '장부에도 고치기' : '고치기'}</button>${row ? DY.off === DE.id ? dayBtn(DE.x, 'dyx', '정말 지우기', 'br') : dayBtn(DE.x, 'dyask', '지우기', '') : `<button class="bt" data-a="dyfoff" data-d="${id}">그만두기</button>`}${full ? '' : `<button class="bt frq" data-a="dyfull" data-d="${id}">날짜·제품 바꾸기</button>`}</div>`;
 }
 function setDayFix(t) {
@@ -2551,7 +2551,7 @@ function dayWhat(x) {   // [글, 색, 버튼]
 const fxLive = id => { const f = fixRow(id); return !!f && FX_WAIT.concat(FX_ASK).includes(f.status); };
 function dayFixHtml(x) {   // 장부에 들어간 생산 줄을 고치는 중이면 그 상태
   const f = x.kind === '생산' && x.status === '들어감' && fixRow(x.id); if (!f) return ''; const r = f.new_row;
-  return `<div class="fxday">${f.status !== '들어감' && r ? `<div class="lb">고칠 내용: <b>${esc(dayTitle({ ...r, kind: '생산' }))}</b>${r.memo ? ` · ${esc(r.memo)}` : ''}</div>` : ''}${fixState(f, `data-d="${esc(x.id)}"`)}</div>`;
+  return `<div class="fxday">${f.status !== '들어감' && r ? `<div class="lb">고칠 내용: <b>${esc(dayTitle({ ...r, kind: '생산' }))}</b>${r.memo ? ` · ${hotT(r.memo)}` : ''}</div>` : ''}${fixState(f, `data-d="${esc(x.id)}"`)}</div>`;
 }
 const fxAsk = x => fixDays().some(f => f.day_id === x.id), fxNow = x => { const f = x.kind === '생산' && x.status === '들어감' && fixOn() && fixRow(x.id); return !!f && FX_WAIT.concat('생산 대기', '확인 필요', '실패').includes(f.status); };   // 들어간 줄을 고치는 중이거나 고치다 멈춤
 const dyNeed = x => ['확인 필요', '실패'].includes(x.status) || fxAsk(x), dyPin = x => dyNeed(x) || x.status === '생산 대기' || fxNow(x);   // 접으면 안 되는 줄
@@ -2560,15 +2560,15 @@ const dyQty = x => `${Number(x.qty).toLocaleString('ko-KR')}${x.unit}`, dyGoods 
 const dyOpen = x => DY.row === x.id;
 function dayRow(x, day) {   // 한 줄. 누르면 고치는 칸이나 상태
   const made = x.kind === '생산', s = x.status, open = dyOpen(x), tag = x.cancel_requested ? '빼는 중' : s === '대기' ? (dayReady(x) ? '' : '상차 뒤') : stWord(s), test = dyMode(x) === '시험' && s === '대기', see = s === '취소' ? '' : dayBtn(x, 'mxsee', '엑셀 미리보기로');
-  const tbl = LAY && day, where = [!tbl && (day || !dyIs(x, kstToday())) ? Ship.md(x.day) : '', made ? dyPlace(dyIn2(x) ? x.book : '', x.factory) : `출고 · ${x.no || '번호 없음'}`, x.memo].filter(Boolean).join(' · ');
-  const head = `<button class="dyh" data-a="dyopen" data-d="${esc(x.id)}" aria-expanded="${open}">${tbl ? `<span class="dyd">${Ship.md(x.day)}</span>` : ''}<span class="dyw"><b>${esc(made ? x.product : dyGoods(x))}</b><span class="lb">${esc(where)}</span></span>${tag || test ? `<span class="chip ${s === '들어감' ? 'ok' : ''}">${esc(tag || '시험')}</span>` : ''}${made ? `<b class="dyn">${esc(dyQty(x))}</b>` : ''}</button>`;
+  const tbl = LAY && day, where = [!tbl && (day || !dyIs(x, kstToday())) ? Ship.md(x.day) : '', made ? dyPlace(dyIn2(x) ? x.book : '', x.factory) : `출고 · ${x.no || '번호 없음'}`].filter(Boolean).map(esc).concat(x.memo ? hotT(x.memo) : []).join(' · ');
+  const head = `<button class="dyh" data-a="dyopen" data-d="${esc(x.id)}" aria-expanded="${open}">${tbl ? `<span class="dyd">${Ship.md(x.day)}</span>` : ''}<span class="dyw"><b>${esc(made ? x.product : dyGoods(x))}</b><span class="lb">${where}</span></span>${tag || test ? `<span class="chip ${s === '들어감' ? 'ok' : ''}">${esc(tag || '시험')}</span>` : ''}${made ? `<b class="dyn">${esc(dyQty(x))}</b>` : ''}</button>`;
   if (!open) return `<div class="dyr2 ${DY.said === x.id ? 'nw' : ''}" data-day="${esc(x.id)}">${head}</div>`;
   const easy = dyEasy(x) && DE && DE.id === x.id, w = dayWhat(x), t = w[0], b = easy ? (x.result || {}).view ? dayBtn(x, 'dyview', '사본 · 엑셀 받기') : '' : w[2];
   return `<div class="dyr2 on" data-day="${esc(x.id)}">${head}<div class="dyb">${t ? `<div class="${w[1] || 'lb'}">${t}</div>` : ''}${b || see ? `<div class="chips">${see}${b}</div>` : ''}${easy ? dayFixForm(true) : ''}${dayFixHtml(x)}</div></div>`;
 }
 function dayAsk1(x) {   // 확인할 줄: 늘 펼쳐 둠
   const made = x.kind === '생산', [t, c, b] = dayWhat(x), f = fxNow(x) && !dyNeed(x);
-  return `<div class="dyk ${dyNeed(x) ? 'am' : ''}" data-day="${esc(x.id)}"><div class="top"><b>${esc(made ? `${x.product} ${dyQty(x)}` : dyGoods(x))}</b><span class="chip ${f ? '' : 'am'}">${esc(fxAsk(x) ? '확인 필요' : f ? '고치는 중' : stWord(x.status))}</span></div><div class="lb">${esc([Ship.md(x.day), made ? `생산 · ${dyPlace(dyIn2(x) ? x.book : '', x.factory)}` : `출고 · ${x.no || '번호 없음'}`, x.memo].filter(Boolean).join(' · '))}</div>${t ? `<div class="${c === 'warn' ? 'dykw' : c || 'lb'}">${t}</div>` : ''}<div class="chips">${dayBtn(x, 'mxsee', '엑셀 미리보기로')}${b}</div>${dayFixHtml(x)}</div>`;
+  return `<div class="dyk ${dyNeed(x) ? 'am' : ''}" data-day="${esc(x.id)}"><div class="top"><b>${esc(made ? `${x.product} ${dyQty(x)}` : dyGoods(x))}</b><span class="chip ${f ? '' : 'am'}">${esc(fxAsk(x) ? '확인 필요' : f ? '고치는 중' : stWord(x.status))}</span></div><div class="lb">${esc([Ship.md(x.day), made ? `생산 · ${dyPlace(dyIn2(x) ? x.book : '', x.factory)}` : `출고 · ${x.no || '번호 없음'}`].filter(Boolean).join(' · '))}${x.memo ? ` · ${hotT(x.memo)}` : ''}</div>${t ? `<div class="${c === 'warn' ? 'dykw' : c || 'lb'}">${t}</div>` : ''}<div class="chips">${dayBtn(x, 'mxsee', '엑셀 미리보기로')}${b}</div>${dayFixHtml(x)}</div>`;
 }
 function dayList() {
   const at = x => dyNeed(x) ? (x.status === '실패' ? 1 : 0) : 2, late = (a, b) => b.day.localeCompare(a.day) || String(b.updated_at).localeCompare(String(a.updated_at)), today = kstToday(), upd = x => x.updated_at && new Date(Date.parse(x.updated_at) + 9 * 3600e3).toISOString().slice(0, 10) === today;
@@ -2783,7 +2783,7 @@ function inHint() {   // 보이기만 함(지대및액상입고대장: 5,000장 
   return k === '지대' && GI.unit === '장' ? r(q / 5000, ' PLT') : k === '액상' && GI.unit === '말' ? r(q * 20, 'kg') : k === '바탕조정재' && GI.unit === 'kg' ? r(q / 20, '포') : '';
 }
 function inLineHtml() {
-  const { row, why, same } = inRow(), o = inOrig(), was = o ? `<div class="lb">지금 적힌 것: ${esc(inText(o))}${o.memo ? ` · ${esc(o.memo)}` : ''}</div>` : ''; if (!row) return was + (why ? `<div class="warn">${esc(why)}</div>` : '<div class="lb">위에서 고르고 수량을 적어 주세요.</div>');
+  const { row, why, same } = inRow(), o = inOrig(), was = o ? `<div class="lb">지금 적힌 것: ${esc(inText(o))}${o.memo ? ` · ${hotT(o.memo)}` : ''}</div>` : ''; if (!row) return was + (why ? `<div class="warn">${esc(why)}</div>` : '<div class="lb">위에서 고르고 수량을 적어 주세요.</div>');
   if (GI.id && !o) return '<div class="warn">그 사이 지워진 입고예요. [그만두기]를 눌러 주세요.</div>'; if (same) return was + '<div class="lb">고칠 곳을 바꾸면 저장할 수 있어요.</div>';
   const dup = !GI.id && JN().ins.some(x => x.day === row.day && x.factory === row.factory && x.item === row.item), h = inHint();
   return `${was}<div class="good" id="insum">${esc(inText(row))}${h ? ` <small>(${esc(h)})</small>` : ''}</div>${dup ? '<div class="warn">이날 이미 적은 줄이 아래에 있어요. 더 들어온 것이면 그대로 적으세요.</div>' : ''}${JN().since && row.day < JN().since ? `<div class="warn">${Ship.md(JN().since)} 전의 일지는 자동으로 고치지 않아요. 적어 두기만 해요.</div>` : o && (inOld(o) || inOld(row)) ? `<div class="warn">${IN_OLD}</div>` : ''}`;
@@ -2840,8 +2840,8 @@ function inList() {
   if (!IV.all) for (const x of l) { const n = k === '지대' ? facName(x.factory) : k === '바탕조정재' ? inWho(x.item) || x.item : x.item, id = n + '|' + x.unit, o = sum.get(id) || { n, u: x.unit, q: 0, c: k === '지대' ? inFacC(x.factory) : '' }; o.q += Number(x.qty); sum.set(id, o); }
   const from = x => x.id in inq().from ? `<span class="chip">${inq().from[x.id] ? '업무비서 · 고침' : '업무비서'}</span>` : '', bt = x => `<span class="inbt"><button class="bt sm" data-a="inedit" data-d="${esc(x.id)}" ${GI.id === x.id ? 'disabled' : ''}>${GI.id === x.id ? '고치는 중' : '고치기'}</button><button class="bt sm ${GI.off === x.id ? 'br' : ''}" data-a="${GI.off === x.id ? 'indrop' : 'inask'}" data-d="${esc(x.id)}">${GI.off === x.id ? '정말 지우기' : '지우기'}</button></span>`;
   const old = x => GI.off === x.id && inOld(x) ? `<div class="warn">${IN_OLD}</div>` : '', fac = x => `<span class="inf ${inFacC(x.factory)}">${esc(facName(x.factory))}</span>`, md = x => `${+x.day.slice(5, 7)}/${+x.day.slice(8)}`;
-  const rows = LAY ? `<table class="intb"><thead><tr><th>날짜</th><th>공장</th><th>들어온 것</th><th class="n">수량</th><th class="mk">업체</th><th></th></tr></thead><tbody>${l.map(x => `<tr data-in-id="${esc(x.id)}" class="${GI.id === x.id ? 'on' : ''}"><td>${md(x)}</td><td>${fac(x)}</td><td><b>${esc(x.item)}</b> ${from(x)}${x.maker ? `<div class="lb mks">${esc(x.maker)}</div>` : ''}${x.memo ? `<div class="lb">${esc(x.memo)}</div>` : ''}${old(x)}</td><td class="n">${esc(inQty(x))}</td><td class="mk">${esc(x.maker || '')}</td><td class="n">${bt(x)}</td></tr>`).join('')}</tbody></table>`
-    : l.map(x => `<div class="dyi" data-in-id="${esc(x.id)}"><div class="inr"><b>${esc(x.item)} ${esc(inQty(x))}</b>${from(x)}</div><div class="lb">${md(x)} · ${fac(x)}${x.maker ? ` · ${esc(x.maker)}` : ''}${x.memo ? ` · ${esc(x.memo)}` : ''}</div>${old(x)}<div class="chips">${bt(x)}</div></div>`).join('');
+  const rows = LAY ? `<table class="intb"><thead><tr><th>날짜</th><th>공장</th><th>들어온 것</th><th class="n">수량</th><th class="mk">업체</th><th></th></tr></thead><tbody>${l.map(x => `<tr data-in-id="${esc(x.id)}" class="${GI.id === x.id ? 'on' : ''}"><td>${md(x)}</td><td>${fac(x)}</td><td><b>${esc(x.item)}</b> ${from(x)}${x.maker ? `<div class="lb mks">${esc(x.maker)}</div>` : ''}${x.memo ? `<div class="lb">${hotT(x.memo)}</div>` : ''}${old(x)}</td><td class="n">${esc(inQty(x))}</td><td class="mk">${esc(x.maker || '')}</td><td class="n">${bt(x)}</td></tr>`).join('')}</tbody></table>`
+    : l.map(x => `<div class="dyi" data-in-id="${esc(x.id)}"><div class="inr"><b>${esc(x.item)} ${esc(inQty(x))}</b>${from(x)}</div><div class="lb">${md(x)} · ${fac(x)}${x.maker ? ` · ${esc(x.maker)}` : ''}${x.memo ? ` · ${hotT(x.memo)}` : ''}</div>${old(x)}<div class="chips">${bt(x)}</div></div>`).join('');
   const tot = [...sum.values()].sort((a, b) => a.c < b.c ? -1 : a.c > b.c ? 1 : 0);
   return `<div class="inh"><b>${+mon.slice(5)}월 ${IV.all ? '모든' : esc(k)} 입고</b><span class="lb">${l.length}줄</span><span class="inm"><button class="bt sm" data-a="inmon" data-v="${monOf(mon, -1)}" aria-label="앞 달" ${mon <= inMin() ? 'disabled' : ''}>◀</button><button class="bt sm" data-a="inmon" data-v="${monOf(mon, 1)}" aria-label="다음 달" ${mon >= now ? 'disabled' : ''}>▶</button></span><span class="chips" role="group" aria-label="보기"><button class="fc ${IV.all ? '' : 'on'}" data-a="inall" data-v="" aria-pressed="${!IV.all}">${esc(k)}</button><button class="fc ${IV.all ? 'on' : ''}" data-a="inall" data-v="1" aria-pressed="${IV.all}">전체</button></span></div>
   ${sum.size ? `<div class="ints">${tot.map(o => `<div class="${o.c}"><small>${esc(o.n)}</small><b>${o.q.toLocaleString('ko-KR')}${esc(o.u)}</b></div>`).join('')}</div>` : ''}${l.length ? rows : '<div class="lb">이달에 적은 것이 없어요.</div>'}`;
@@ -2994,7 +2994,7 @@ function putTable(p) {   // {sheet, title, cols:[[열, 너비]], rows:[{r, new, 
     R.forEach(r => C.forEach(c => skip.add(r + ',' + c))); skip.delete(R[0] + ',' + C[0]); span[R[0] + ',' + C[0]] = ` rowspan="${R.length}" colspan="${C.length}"`;
   }
   const num = t => /^[-(]?[\d,.]+\)?$/.test(t), hex = b => /^[0-9a-f]{6}$/.test(b || '') ? ` style="background:#${b}"` : '';
-  const line = (x, i) => { const g = i > 1 && x.r > rs[i - 1] + 1; return `<tr class="${i ? x.new ? 'lvnew' : '' : 'lvhd'}${g ? ' lvgap' : ''}"><th>${x.r}</th>${cs.map((c, k) => { const id = x.r + ',' + c, t = x.t[k] || ''; return skip.has(id) ? '' : `<td${span[id] || ''}${num(t) ? ' class="n"' : ''}${x.new && i ? '' : hex((x.bg || [])[k])}>${esc(t)}</td>`; }).join('')}</tr>`; };
+  const line = (x, i) => { const g = i > 1 && x.r > rs[i - 1] + 1; return `<tr class="${i ? x.new ? 'lvnew' : '' : 'lvhd'}${g ? ' lvgap' : ''}"><th>${x.r}</th>${cs.map((c, k) => { const id = x.r + ',' + c, t = x.t[k] || ''; return skip.has(id) ? '' : `<td${span[id] || ''}${num(t) || (x.red || []).includes(k) ? ` class="${[num(t) ? 'n' : '', (x.red || []).includes(k) ? 'xred' : ''].filter(Boolean).join(' ')}"` : ''}${x.new && i ? '' : hex((x.bg || [])[k])}>${esc(t)}</td>`; }).join('')}</tr>`; };
   return `<div class="lvbox" tabindex="0"><table class="lvt"><colgroup><col style="width:34px">${p.cols.map(c => `<col style="width:${Math.min(320, Math.max(28, Math.round(c[1] * 1.33)))}px">`).join('')}</colgroup><tbody>${p.rows.map(line).join('')}</tbody></table></div>`;
 }
 const lvFile = (name, at) => { const d = new Date(at), z = n => String(n).padStart(2, '0'); return name.replace(/\.xlsx$/, '') + `_사본_넣은직후_${z(d.getMonth() + 1)}${z(d.getDate())}_${z(d.getHours())}${z(d.getMinutes())}.xlsx`; };
@@ -3713,7 +3713,7 @@ function mxTable(m, sheet, o) {   // 실제 엑셀 줄. o {r 강조할 행, add 
     const A = o.add, src = tr.find(e => +e.dataset.r === A.prev.r) || tr.find(e => own.includes(+e.dataset.r)), sty = m.book.styles(), C = m.book.cells(sheet).cells, say = (k, v) => { const x = C.get(k + A.prev.r), f = ((x && sty[x.s]) || {}).f || 'General'; return XlRead.show(v, f === 'General' && k !== 'A' ? '#,##0.###' : f === 'General' ? 'yyyy-mm-dd' : f); };
     if (src) {
       const e = src.cloneNode(true), put = (k, v, right) => { const d = [...e.children].find(y => y.dataset.ref === k + A.prev.r); if (!d) return; d.textContent = v; if (right && !/text-align/.test(d.getAttribute('style') || '')) d.style.textAlign = 'right'; };
-      for (const d of e.children) { d.textContent = ''; d.removeAttribute('rowspan'); } e.className = 'mxn'; e.dataset.r = '+'; e.style.height = ''; put('A', say('A', Date.parse(A.day + 'T00:00:00Z') / 864e5 + 25569)); if (A.v != null) put('B', say('B', A.v), true); if (A.stock != null) put('D', say('D', A.stock), true); if (A.memo) put('E', A.memo);
+      for (const d of e.children) { d.textContent = ''; d.removeAttribute('rowspan'); } e.className = 'mxn'; e.dataset.r = '+'; e.style.height = ''; put('A', say('A', Date.parse(A.day + 'T00:00:00Z') / 864e5 + 25569)); if (A.v != null) put('B', say('B', A.v), true); if (A.stock != null) put('D', say('D', A.stock), true); if (A.memo) { put('E', A.memo); const d = [...e.children].find(y => y.dataset.ref === 'E' + A.prev.r); if (d && isHot(A.memo)) d.classList.add('xred'); }
       for (const d of e.children) delete d.dataset.ref; const f = e.children[5] || e.lastElementChild, g = document.createElement('i'); g.className = 'mxtag'; g.textContent = A.tag; if (f) f.append(g);
       const next = tr.find(y => +y.dataset.r >= A.at && +y.dataset.r > 2); if (next) next.before(e); else tb.tBodies[0].append(e);
     }
@@ -3874,8 +3874,8 @@ function dvCard(k, co, name, day) {
   else if (l.length) {
     const g = new Map(); for (const q of l) { const id = q.no || `${q.sheet}:${q.r}`; (g.get(id) || g.set(id, []).get(id)).push(q); }
     const md = d => d ? Ship.md(d) : '-';
-    body = LAY ? `<div class="tblw"><table class="lt dvl"><thead><tr><th class="l">상차일</th><th class="l">도착일</th><th class="l">품목</th><th>수량</th><th class="l">납품 장소</th><th class="l">받는 사람 · 공장</th><th class="l">번호</th><th class="l">비고</th></tr></thead><tbody>${[...g.values()].map(x => x.map((q, i) => `<tr>${i ? '' : `<td class="l" rowspan="${x.length}">${md(q.ship)}</td><td class="l" rowspan="${x.length}">${md(q.arr)}</td>`}<td class="l w">${esc(q.item)}</td><td>${num(q.qty)} ${esc(q.unit)}</td>${i ? '' : `<td class="l w" rowspan="${x.length}">${esc(q.place)}</td><td class="l" rowspan="${x.length}">${esc([q.who, q.from].filter(Boolean).join(' · '))}</td><td class="l" rowspan="${x.length}">${rxCell('out', co, q, 'no', q.no ? `<b>${esc(q.no)}</b>` : '', '번호 적기') || '<b>-</b>'}${rxChip(q)}</td><td class="l w" rowspan="${x.length}">${rxCell('out', co, q, 'note1,note2', esc(x.map(y => y.note).filter(Boolean).join(' · ')), '비고 적기')}</td>`}</tr>`).join('') + (h => h ? `<tr class="rxr"><td colspan="8">${h}</td></tr>` : '')(rxHere('out', co, x[0]))).join('')}</tbody></table></div>`
-      : [...g.values()].map(x => `<div class="dvr"><div><b>${md(x[0].ship)} 상차</b><b>${md(x[0].arr)} 도착</b></div>${x.map(q => `<div><span>${esc(q.item)}</span><span>${num(q.qty)} ${esc(q.unit)}</span></div>`).join('')}<small>${esc([x[0].place, x[0].who, x[0].from].filter(Boolean).join(' · '))}</small><div class="rxn2">${rxCell('out', co, x[0], 'no', x[0].no ? `<b>${esc(x[0].no)}</b>` : '', '번호 적기') || '<b>-</b>'}${edOn() ? rxCell('out', co, x[0], 'note1,note2', esc(x.map(y => y.note).filter(Boolean).join(' · ')), '비고 적기') : esc(x.map(y => y.note).filter(Boolean).join(' · '))}${rxChip(x[0])}</div>${rxHere('out', co, x[0])}</div>`).join('');
+    body = LAY ? `<div class="tblw"><table class="lt dvl"><thead><tr><th class="l">상차일</th><th class="l">도착일</th><th class="l">품목</th><th>수량</th><th class="l">납품 장소</th><th class="l">받는 사람 · 공장</th><th class="l">번호</th><th class="l">비고</th></tr></thead><tbody>${[...g.values()].map(x => x.map((q, i) => `<tr>${i ? '' : `<td class="l" rowspan="${x.length}">${md(q.ship)}</td><td class="l" rowspan="${x.length}">${md(q.arr)}</td>`}<td class="l w">${esc(q.item)}</td><td>${num(q.qty)} ${esc(q.unit)}</td>${i ? '' : `<td class="l w" rowspan="${x.length}">${esc(q.place)}</td><td class="l" rowspan="${x.length}">${esc([q.who, q.from].filter(Boolean).join(' · '))}</td><td class="l" rowspan="${x.length}">${rxCell('out', co, q, 'no', q.no ? `<b>${esc(q.no)}</b>` : '', '번호 적기') || '<b>-</b>'}${rxChip(q)}</td><td class="l w" rowspan="${x.length}">${rxCell('out', co, q, 'note1,note2', hotT(x.map(y => y.note).filter(Boolean).join(' · '), 'memo'), '비고 적기')}</td>`}</tr>`).join('') + (h => h ? `<tr class="rxr"><td colspan="8">${h}</td></tr>` : '')(rxHere('out', co, x[0]))).join('')}</tbody></table></div>`
+      : [...g.values()].map(x => `<div class="dvr"><div><b>${md(x[0].ship)} 상차</b><b>${md(x[0].arr)} 도착</b></div>${x.map(q => `<div><span>${esc(q.item)}</span><span>${num(q.qty)} ${esc(q.unit)}</span></div>`).join('')}<small>${esc([x[0].place, x[0].who, x[0].from].filter(Boolean).join(' · '))}</small><div class="rxn2">${rxCell('out', co, x[0], 'no', x[0].no ? `<b>${esc(x[0].no)}</b>` : '', '번호 적기') || '<b>-</b>'}${edOn() ? rxCell('out', co, x[0], 'note1,note2', hotT(x.map(y => y.note).filter(Boolean).join(' · '), 'memo'), '비고 적기') : hotT(x.map(y => y.note).filter(Boolean).join(' · '), 'memo')}${rxChip(x[0])}</div>${rxHere('out', co, x[0])}</div>`).join('');
   }
   const meta = `${Ship.md(day)} ${k === 'make' ? `${l.length}줄` : `${DV.by === 'ship' ? '출고' : '도착'} ${dvCount(k, l)}건 · 장부 ${l.length}줄`} · ${tm((l.length ? dvOwn(st, l[0].sheet) : st.b).file_at)} 저장`;
   const miss = st.m.miss.length ? `<div class="warn">못 읽은 시트: ${st.m.miss.map(esc).join(', ')}</div>` : '';
@@ -3992,9 +3992,15 @@ const rxHas = (q, f) => !!q.top.cols[f], rxOf = (k, q, f) => DayBook.edGet(k, q,
 const rxShow = (f, v) => { if (f !== 'fare') return v; const n = DayBook.edFare(v); return n == null ? v : bxN(n); }, rxSame = (a, b) => String(a ?? '').replace(/\s/g, '') === String(b ?? '').replace(/\s/g, '');
 const rxDiff = (k, q) => Object.keys(q.top.cols).filter(f => rxHas(q, f) && !rxSame(rxShow(f, RX.v[f] ?? rxNow(k, q, f)), rxShow(f, rxOf(k, q, f))));   // 장부와 달라질 칸
 const rxDirty = (k, q) => Object.keys(RX.v).some(f => !rxSame(rxShow(f, RX.v[f]), rxShow(f, rxNow(k, q, f))));                                   // 지금 걸린 것과도 다른지
+// 비고에 따로 적은 말은 늘 눈에 띄는 색(설계 110). mode: memo 늘, mix 번호·양·물류회사뿐이면 아님
+const isHot = (t, mode = 'mix') => { if (typeof DayBook === 'undefined' || !DayBook.hot) return false; DayBook.usual(Object.values(Ship.CFG.FACTORY).map(f => f.name)); return DayBook.hot(t, mode); };   // 그 파일을 못 읽은 화면도 글은 보이게
+const hotT = (t, mode = 'mix') => isHot(t, mode) ? `<span class="memo">${esc(t)}</span>` : esc(t);
+const hotI = (t, mode = 'mix') => ` data-hot="${mode}"${isHot(t, mode) ? ' class="memo"' : ''}`, hotSet = e => { if (e && e.dataset && e.dataset.hot) e.classList.toggle('memo', isHot(e.value, e.dataset.hot)); };
+const RX_HOT = { note1: 'memo', note2: 'memo', memo: 'mix' }, rxHot = (f, v) => RX_HOT[f] ? hotT(v, RX_HOT[f]) : esc(v);
+document.addEventListener('input', e => hotSet(e.target));
 function rxCell(k, w, q, f, html, name) {   // 누르면 고치는 칸이 열리는 글
   if (!edOn() || !q.top || !q.top.cols) return html; const e = q.ed, on = e && ['대기', '교체중'].includes(e.status) && f.split(',').some(x => x in e.sets), to = f.split(',').find(x => q[DayBook.ED_KIND[k].on[x]] || (x === 'fare' && q.fare != null)) || f.split(',').filter(x => rxHas(q, x)).at(-1);
-  if (!to) return html; const text = on ? (k === 'fr' && !LAY ? { fare: '공급가액 ', car: '차 ' }[f] || '' : '') + (esc(f.split(',').map(x => rxShow(x, rxNow(k, q, x))).filter(Boolean).join(' · ')) || '비움') : html, id = rxId(k, w, q);
+  if (!to) return html; const text = on ? (k === 'fr' && !LAY ? { fare: '공급가액 ', car: '차 ' }[f] || '' : '') + (f.split(',').map(x => rxHot(x, rxShow(x, rxNow(k, q, x)))).filter(Boolean).join(' · ') || '비움') : html, id = rxId(k, w, q);
   return `<button class="rxb${on ? ' on' : ''}" data-a="rxgo" data-v="${esc(id)}|${to}" aria-expanded="${RX.id === id}" title="누르면 고쳐요">${text || `<span class="lb">${name}</span>`}<i aria-hidden="true">✎</i></button>`;
 }
 function rxChip(q) {
@@ -4006,7 +4012,7 @@ function rxOften(k, f) {   // 그 칸에 자주 적은 글
   return [...n].filter(x => x[1] > 1).sort((a, b) => b[1] - a[1]).slice(0, LAY ? 6 : 4).map(x => x[0]);
 }
 function rxPrev(x) {   // 바뀌는 곳 + 실제 엑셀 줄
-  const { k, w, q, g } = x, d = rxDiff(k, q), C = q.top.cols, val = f => RX.v[f] ?? rxNow(k, q, f), say = [], warn = [], row = f => `<div>${rxLabel(k, q, f).replace(/<\/?small>/g, '')} <s>${esc(rxShow(f, rxOf(k, q, f)) || '빈칸')}</s> → <b>${esc(rxShow(f, val(f)) || '빈칸')}</b></div>`;
+  const { k, w, q, g } = x, d = rxDiff(k, q), C = q.top.cols, val = f => RX.v[f] ?? rxNow(k, q, f), say = [], warn = [], row = f => `<div>${rxLabel(k, q, f).replace(/<\/?small>/g, '')} <s>${esc(rxShow(f, rxOf(k, q, f)) || '빈칸')}</s> → <b>${rxHot(f, rxShow(f, val(f))) || '빈칸'}</b></div>`;
   if (d.length) {
     if (k === 'out') { say.push(w === 'a' ? '총 출고내역 파일의 같은 줄(총출고·현장별)' : '업체별 출고내역 파일의 같은 줄'); if (d.includes('no') && q.no) say.push('생산일보와 운반비 세 시트의 같은 번호', ...(/공주|^빌드/.test(q.from) ? ['공주 공장 출고내역의 같은 번호'] : [])); }
     else say.push('총운반비·업체·물류(택배) 세 시트의 같은 줄');
@@ -4015,9 +4021,9 @@ function rxPrev(x) {   // 바뀌는 곳 + 실제 엑셀 줄
     if (d.includes('fare') && String(val('fare')).trim() && DayBook.edFare(val('fare')) == null) warn.push('공급가액이 숫자가 아니라 합계에 안 들어가요.');
   }
   if (d.some(f => /^\s*[=＝]/.test(val(f)))) warn.push('= 로 시작하는 글은 엑셀이 식으로 읽어서 못 넣어요.');
-  const set = {}; for (const f of d) for (const p of f === 'no' ? g : [q]) set[C[f] + p.r] = rxShow(f, val(f)) || '(비움)';
+  const set = {}, red = []; for (const f of d) for (const p of f === 'no' ? g : [q]) { set[C[f] + p.r] = rxShow(f, val(f)) || '(비움)'; if (RX_HOT[f] && isHot(val(f), RX_HOT[f])) red.push(C[f] + p.r); }
   let xl = '<div class="lb" role="status">실제 엑셀 줄을 불러오는 중…</div>';
-  if (RX.book && RX.book.err) xl = `<div class="lb">${esc(RX.book.err)}</div>`; else if (RX.book && RX.book.b) { const n = g.length, r = q.r; try { xl = `<div class="rxxl" tabindex="0" aria-label="실제 엑셀 줄 미리보기">${XlRead.table(RX.book.b, q.sheet, { rows: [q.top.head, r - 1, ...g.map(y => y.r), g[n - 1].r + 1].filter((y, i) => i === 0 || y > q.top.head), set, on: g.map(y => y.r) }).html}</div>`; } catch (e) { xl = `<div class="lb">미리보기를 못 만들었어요: ${esc(e.message || e)}</div>`; } }
+  if (RX.book && RX.book.err) xl = `<div class="lb">${esc(RX.book.err)}</div>`; else if (RX.book && RX.book.b) { const n = g.length, r = q.r; try { xl = `<div class="rxxl" tabindex="0" aria-label="실제 엑셀 줄 미리보기">${XlRead.table(RX.book.b, q.sheet, { rows: [q.top.head, r - 1, ...g.map(y => y.r), g[n - 1].r + 1].filter((y, i) => i === 0 || y > q.top.head), set, red, on: g.map(y => y.r) }).html}</div>`; } catch (e) { xl = `<div class="lb">미리보기를 못 만들었어요: ${esc(e.message || e)}</div>`; } }
   return `<div class="rxh2"><b>엑셀 미리보기</b><span class="lb">${esc(q.sheet)} 시트 ${q.r}행${d.length ? ' · 민트색 칸이 바뀌어요' : ' · 지금 장부 그대로'}</span></div>${xl}${d.length ? `<div class="rxl">${d.map(row).join('')}</div><div class="lb">함께 고치는 곳: ${say.join(', ')}</div>` : ''}${warn.map(t => `<div class="am">${t}</div>`).join('')}`;
 }
 function rxBtns(x) {
@@ -4026,7 +4032,7 @@ function rxBtns(x) {
 }
 function rxForm(x) {
   const { k, q } = x, e = q.ed, l = q.last, main = RX_MAIN[k].filter(f => rxHas(q, f)), more = RX_MORE[k].filter(f => rxHas(q, f)), often = RX.f && rxHas(q, RX.f) && !['no', 'fare', 'car', 'phone'].includes(RX.f) ? rxOften(k, RX.f) : [];
-  const box = f => `<label class="rxf${['note1', 'note2', 'memo', 'place'].includes(f) ? ' w' : ''}"><span>${rxLabel(k, q, f)}</span><input id="rx_${f}" data-rx="${f}" maxlength="200" autocomplete="off" ${f === 'fare' ? 'inputmode="numeric"' : ''} value="${esc(RX.v[f] ?? rxShow(f, rxNow(k, q, f)))}"></label>`;
+  const box = f => `<label class="rxf${['note1', 'note2', 'memo', 'place'].includes(f) ? ' w' : ''}"><span>${rxLabel(k, q, f)}</span><input id="rx_${f}" data-rx="${f}" maxlength="200" autocomplete="off"${RX_HOT[f] ? hotI(RX.v[f] ?? rxNow(k, q, f), RX_HOT[f]) : ''} ${f === 'fare' ? 'inputmode="numeric"' : ''} value="${esc(RX.v[f] ?? rxShow(f, rxNow(k, q, f)))}"></label>`;
   const miss = ((e || l || {}).result || {}).miss || [], why = e ? e.reasons || [] : [];
   return `<div class="rx" id="rx" role="group" aria-label="엑셀 줄 고치기"><div class="rxh"><b>${[q.ship, q.arr].map((d, i) => d ? `${Ship.md(d)} ${['상차', '도착'][i]}` : '').filter(Boolean).join(' · ')} 고치기</b><span class="lb">${esc([q.item, k === 'out' ? (q.qty == null ? '' : bxN(q.qty) + ' ' + q.unit) : q.route, q.no || '번호 없음'].filter(Boolean).join(' · '))}</span>${rxChip(q)}</div>
   ${e && why.length && !['교체중'].includes(e.status) ? `<div class="warn">${why.map(esc).join('<br>')}</div>` : ''}${!e && l && miss.length ? `<div class="warn"><b>같이 못 고친 곳</b><br>${miss.map(esc).join('<br>')}</div>` : ''}
@@ -4064,7 +4070,7 @@ async function rxClick(a, b) {
   if (!x) { rxDraw(); return; } const { k, w, q } = x;
   if (a === 'rxc') { rxShut(); rxDraw(); const e = [...document.querySelectorAll('.rxb')].find(y => y.dataset.v.startsWith(rxId(k, w, q) + '|')); if (e) e.focus({ preventScroll: true }); }
   else if (a === 'rxmore') { RX.more = true; rxDraw(); }
-  else if (a === 'rxput') { const e = $('rx_' + RX.f); if (!e) return; RX.v[RX.f] = e.value = v; e.focus(); rxFill(); }
+  else if (a === 'rxput') { const e = $('rx_' + RX.f); if (!e) return; RX.v[RX.f] = e.value = v; hotSet(e); e.focus(); rxFill(); }
   else if (a === 'rxu') { for (const [f, t] of Object.entries(q.last.was)) RX.v[f] = rxShow(f, t); if (Object.keys(q.last.was).some(f => RX_MORE[k].includes(f))) RX.more = true; rxDraw(); }
   else if (a === 'rxx') await rxDo(() => API.editCancel(q.ed.id), '취소했어요. 엑셀은 그대로예요.');
   else if (a === 'rxr') await rxDo(() => API.editRetry(q.ed.id), '다시 걸었어요.');
@@ -4075,7 +4081,7 @@ async function rxClick(a, b) {
 }
 // 아직 장부에 없는 건: 번호·비고를 정해서 넣기
 const rxPendOk = j => { const p = putOf(j); return edOn() && putOn(j) && (!p || ['대기', '생산 대기', '취소', '실패'].includes(p.status) || (p.status === '확인 필요' && !(p.look || []).length)); };
-const rxPend = j => !rxPendOk(j) ? '' : RX.pj !== j.id ? `<button class="bt sm" data-a="rxp" data-v="${esc(j.id)}">번호·비고 적고 넣기</button>` : `<div class="rx rxp" role="group" aria-label="번호와 비고를 정해 장부에 넣기"><div class="rxg"><label class="rxf"><span>출고번호</span><input id="rp_no" data-rp="no" maxlength="40" autocomplete="off" placeholder="비우면 저절로 정해요" value="${esc(RX.pv.no || '')}"></label><label class="rxf w"><span>비고(송장표기 등)</span><input id="rp_note" data-rp="note" maxlength="200" autocomplete="off" placeholder="비우면 출고증에 적은 대로" value="${esc(RX.pv.note || '')}"></label></div>
+const rxPend = j => !rxPendOk(j) ? '' : RX.pj !== j.id ? `<button class="bt sm" data-a="rxp" data-v="${esc(j.id)}">번호·비고 적고 넣기</button>` : `<div class="rx rxp" role="group" aria-label="번호와 비고를 정해 장부에 넣기"><div class="rxg"><label class="rxf"><span>출고번호</span><input id="rp_no" data-rp="no" maxlength="40" autocomplete="off" placeholder="비우면 저절로 정해요" value="${esc(RX.pv.no || '')}"></label><label class="rxf w"><span>비고(송장표기 등)</span><input id="rp_note" data-rp="note" maxlength="200" autocomplete="off"${hotI(RX.pv.note, 'memo')} placeholder="비우면 출고증에 적은 대로" value="${esc(RX.pv.note || '')}"></label></div>
   ${RX.say ? `<div class="warn" role="alert">${esc(RX.say)}</div>` : ''}<div class="rxk"><button class="bt bp" data-a="rxps" ${RX.busy ? 'disabled' : ''}>장부에 넣기</button><button class="bt" data-a="rxpc">닫기</button></div></div>`;
 let RXP = false;
 async function rxPoll() {   // 걸어 둔 것이 있으면 30초마다 확인. 끝났으면 새 장부도 다시 읽음
@@ -4119,9 +4125,9 @@ const fvMd = d => d ? Ship.md(d) : '-', fvTons = t => !t ? '-' : /^\d+(\.\d+)?$/
 const fvFare = q => q.fare != null ? bxN(q.fare) : q.fareText ? esc(q.fareText) : '<span class="lb">빈 칸</span>', fvC = (q, f, h, n) => q.tag ? rxCell('fr', q.tag, q, f, h, n) : h, fvHere = q => q.tag ? rxHere('fr', q.tag, q) : '';
 function fvTable(rows, co) {   // co = 업체명 칸을 보임
   if (!LAY) return rows.map(q => `<div class="dvr"><div><b>${fvMd(q.ship)} 상차</b><b>${fvMd(q.arr)} 도착</b></div><div><span>${esc(q.item || '-')}</span><span class="rxn2">${fvC(q, 'tons', esc(fvTons(q.tons)))} ${fvC(q, 'car', '차 ' + esc(q.car || '-'))}</span></div>
-    <small>${co ? `${esc(q.co || '-')} · ` : ''}${esc(q.route || '-')} · ${esc(q.by || '-')}${edOn() ? '' : ` · 공급가액 ${fvFare(q)}`}</small><div class="rxn2">${edOn() ? fvC(q, 'fare', '공급가액 ' + fvFare(q)) : ''}${fvC(q, 'no', `<b>${esc(q.no || '-')}</b>`)}${edOn() ? fvC(q, 'memo', esc(q.memo), '비고 적기') : esc(q.memo)}${rxChip(q)}</div>${fvHere(q)}</div>`).join('');
+    <small>${co ? `${esc(q.co || '-')} · ` : ''}${esc(q.route || '-')} · ${esc(q.by || '-')}${edOn() ? '' : ` · 공급가액 ${fvFare(q)}`}</small><div class="rxn2">${edOn() ? fvC(q, 'fare', '공급가액 ' + fvFare(q)) : ''}${fvC(q, 'no', `<b>${esc(q.no || '-')}</b>`)}${edOn() ? fvC(q, 'memo', hotT(q.memo), '비고 적기') : hotT(q.memo)}${rxChip(q)}</div>${fvHere(q)}</div>`).join('');
   return `<div class="tblw"><table class="lt dvl"><thead><tr><th class="l">상차일</th><th class="l">도착일</th>${co ? '<th class="l">업체</th>' : ''}<th class="l">제품</th><th class="l">상차지 → 하차지</th><th>톤수</th><th>차량번호</th><th>공급가액</th><th class="l">물류업체</th><th class="l">송장번호</th><th class="l">비고</th></tr></thead><tbody>${rows.map(q =>
-    `<tr><td class="l">${fvMd(q.ship)}</td><td class="l">${fvMd(q.arr)}</td>${co ? `<td class="l">${esc(q.co || '-')}</td>` : ''}<td class="l w">${esc(q.item || '-')}</td><td class="l w">${esc(q.route || '-')}</td><td>${fvC(q, 'tons', esc(fvTons(q.tons)))}</td><td>${fvC(q, 'car', `<b>${esc(q.car || '-')}</b>`)}</td><td>${fvC(q, 'fare', fvFare(q))}</td><td class="l">${esc(q.by || '-')}</td><td class="l">${fvC(q, 'no', `<b>${esc(q.no || '-')}</b>`)}${rxChip(q)}</td><td class="l w">${edOn() ? fvC(q, 'memo', esc(q.memo), '비고 적기') : esc(q.memo || '-')}</td></tr>${(h => h ? `<tr class="rxr"><td colspan="${co ? 11 : 10}">${h}</td></tr>` : '')(fvHere(q))}`).join('')}</tbody></table></div>`;
+    `<tr><td class="l">${fvMd(q.ship)}</td><td class="l">${fvMd(q.arr)}</td>${co ? `<td class="l">${esc(q.co || '-')}</td>` : ''}<td class="l w">${esc(q.item || '-')}</td><td class="l w">${esc(q.route || '-')}</td><td>${fvC(q, 'tons', esc(fvTons(q.tons)))}</td><td>${fvC(q, 'car', `<b>${esc(q.car || '-')}</b>`)}</td><td>${fvC(q, 'fare', fvFare(q))}</td><td class="l">${esc(q.by || '-')}</td><td class="l">${fvC(q, 'no', `<b>${esc(q.no || '-')}</b>`)}${rxChip(q)}</td><td class="l w">${edOn() ? fvC(q, 'memo', hotT(q.memo), '비고 적기') : hotT(q.memo || '-')}</td></tr>${(h => h ? `<tr class="rxr"><td colspan="${co ? 11 : 10}">${h}</td></tr>` : '')(fvHere(q))}`).join('')}</tbody></table></div>`;
 }
 function fvPend(who, day, books) {   // 앱의 운반비 대기 건 중 원본에 같은 송장번호가 없는 것. 건수·합계에 안 더함
   if (FV.all || FV.by !== 'ship' || !['all', 'c1', 'c2'].includes(who)) return '';
@@ -5221,7 +5227,7 @@ function openEdit(j) {
   <label for="e_factory">공장</label><select id="e_factory" data-k="factory">${OPT(['', '당진', '공주'], j.factory)}</select>
   ${F('load_date', '상차일', j.load_date, 'type="date"')}${F('arrive_date', '도착일', j.arrive_date, 'type="date"')}${F('arrive_time', '도착 시간', j.arrive_time, 'placeholder="오전 7시"')}
   ${F('dest_addr', '하차지', j.dest_addr, 'placeholder="시·도 + 주소 + (동)"')}${F('site_name', '현장명', j.site_name)}${F('receiver', '인수자', j.receiver)}${F('phone', '전화', j.phone, 'inputmode="tel"')}
-  ${F('invoice_note', '송장 표기', j.invoice_note, 'placeholder="실제와 다를 때만. 예: 27톤, 또는 ○○ 프라이머 8말"')}${F('ship_no', '출고번호', j.ship_no, 'placeholder="적으면 출고증에 찍혀요. 예: 20261222-01"')}${F('note', '참조', j.note)}
+  ${F('invoice_note', '송장 표기', j.invoice_note, 'placeholder="실제와 다를 때만. 예: 27톤, 또는 ○○ 프라이머 8말"' + hotI(j.invoice_note, 'memo'))}${F('ship_no', '출고번호', j.ship_no, 'placeholder="적으면 출고증에 찍혀요. 예: 20261222-01"')}${F('note', '참조', j.note)}
   </div>
   <b>품목</b>
   <div id="items">${(j.items || []).map(itemRow).join('')}</div>

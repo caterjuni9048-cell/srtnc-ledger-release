@@ -150,6 +150,18 @@
     }
     return out;
   }
-  const api = { ED_KIND, edGet, edKey, edited, edFare, monthOf, journalDays, sheetRows, ledger, made, FR_KEYS, FR_WHAT, freight, freightDiff };
+  // ---- 비고 글씨색(설계 110). 노트북 ledger_core.hot 과 같은 규칙(tests/memo_hot.json 으로 함께 시험) ----
+  const NUM_ = String.raw`[^/,]*[^\s/,\d-]\s*-\s?\d+(?:\s*,\s*-\d+)*(?![\d.])(?:\s*<[^<>/\s]+>)?`, AMT_ = String.raw`[\d,.]+\s*(?:톤|말|포|세트|set|kg|장|통|box)`;
+  const USUAL = new RegExp(String.raw`^(?:${NUM_}|약?\s*${AMT_}(?:\s*생산\s*완료)?|입고\s*(?:\(\s*${AMT_}\s*\)|${AMT_}|확인)?|\S+\s입고|\S*물류|\S*(?:화물|택배)(?:\(\S+?\))?(?:\s\S+\d+)?)$`, 'i'), SELF = new Set();   // 회사 이름은 코드에 안 적음(공개 저장소): 공장·물류회사 이름은 usual 로 받음
+  const NEWS = /송장|라벨|반품|회수|회차|오류|확인|변경|취소|추가|잔량|마무리|주의|누락|파손|대체|대신|재고|없음|없이/;
+  /** 비고 글을 빨갛게 보일지. memo = 글이 있으면 늘, mix = 늘 적히는 글(번호·실은 양·물류회사)만 있으면 아님, desc = 챙길 말이 있을 때만 */
+  function hot(text, mode = 'mix') {
+    const s = typeof text === 'string' ? text.trim() : ''; if (!s.replace(/[\s`']/g, '') || /^=/.test(s)) return false;
+    if (mode === 'memo') return true; if (mode === 'desc') return NEWS.test(s);
+    return s.split(/\s*\/\s*/).some(t => { const m = /^(.*-\s?\d+)\s*\(([^()\d]+)\)$/.exec(t); if (m && !NEWS.test(m[2])) t = m[1]; return !!t && !SELF.has(t) && (!USUAL.test(t) || (NEWS.test(t) && !/^입고\s*확인$/.test(t))); });
+  }
+  /** 늘 적히는 공장·물류회사 이름(서버 설정과 장부에서 읽은 것) */
+  function usual(names) { for (const n of names || []) if (typeof n === 'string' && n.trim()) SELF.add(n.trim()); }
+  const api = { hot, usual, ED_KIND, edGet, edKey, edited, edFare, monthOf, journalDays, sheetRows, ledger, made, FR_KEYS, FR_WHAT, freight, freightDiff };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.DayBook = api;
 })(this);

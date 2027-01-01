@@ -105,7 +105,7 @@
     return res;
   }
   /** 시트 → {html, text, rows, cols}. 글자가 하나도 없으면 null.
-      o.rows = 그 행들만(화면에 보일 조각: 엑셀에 보이는 글로 적음), o.set = {칸: 새 글} 적힌 것처럼 보이고 표시함, o.on = 눈에 띄게 할 행들 */
+      o.rows = 그 행들만(화면에 보일 조각: 엑셀에 보이는 글로 적음), o.set = {칸: 새 글} 적힌 것처럼 보이고 표시함, o.red = 그 가운데 빨간 글씨로 적힐 칸들, o.on = 눈에 띄게 할 행들 */
   function table(b, sheet, o = {}) {
     const t = b.cells(sheet); if (!t) throw new Error('그 시트가 엑셀 파일에 없어요'); const sty = b.styles();
     let r1 = 1e9, r2 = 0, c1 = 1e9, c2 = 0; const grow = (r, c) => { r1 = Math.min(r1, r); r2 = Math.max(r2, r); c1 = Math.min(c1, c); c2 = Math.max(c2, c); };
@@ -129,7 +129,7 @@
         const e = m && sty[(t.cells.get(m.last) || {}).s], side = e ? (e.css.match(/border-(?:right|bottom):[^;]+/g) || []).join(';') : '';   // 합친 칸의 오른쪽·아래 선은 마지막 칸이 가짐
         const css = [st.css, side, x && x.k === 'n' && !/text-align/.test(st.css) ? 'text-align:right' : '', only ? '' : 'white-space:nowrap', fmt && fmt !== 'General' ? `mso-number-format:'${fmt.replace(/[\\#,;@%:/]/g, '\\$&').replace(/"/g, '\\0022').replace(/'/g, '\\0027')}'` : ''].filter(Boolean).join(';');
         tx.push(/[\t\n"]/.test(shown) ? `"${shown.replace(/"/g, '""')}"` : shown);
-        td.push(`<td${m && m.cs > 1 ? ` colspan="${m.cs}"` : ''}${m && m.rs > 1 ? ` rowspan="${m.rs}"` : ''}${only ? ` data-ref="${ref}"${put.has(ref) ? ' class="rxn"' : ''}` : ''} style="${esc(css)}">${esc(cell).replace(/\r?\n/g, '<br style="mso-data-placement:same-cell">')}</td>`);
+        td.push(`<td${m && m.cs > 1 ? ` colspan="${m.cs}"` : ''}${m && m.rs > 1 ? ` rowspan="${m.rs}"` : ''}${only ? ` data-ref="${ref}"${put.has(ref) ? ` class="rxn${(o.red || []).includes(ref) ? ' xred' : ''}"` : ''}` : ''} style="${esc(css)}">${esc(cell).replace(/\r?\n/g, '<br style="mso-data-placement:same-cell">')}</td>`);
       }
       text.push(tx.join('\t').replace(/\t+$/, '')); html.push(`<tr${only ? ` data-r="${r}"` : ''}${on.has(r) ? ' class="rxo"' : ''}${t.high[r] ? ` style="height:${t.high[r]}pt"` : ''}>${td.join('')}</tr>`);
     }
