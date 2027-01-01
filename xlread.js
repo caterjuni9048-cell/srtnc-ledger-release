@@ -131,7 +131,7 @@
         tx.push(/[\t\n"]/.test(shown) ? `"${shown.replace(/"/g, '""')}"` : shown);
         td.push(`<td${m && m.cs > 1 ? ` colspan="${m.cs}"` : ''}${m && m.rs > 1 ? ` rowspan="${m.rs}"` : ''}${only ? ` data-ref="${ref}"${put.has(ref) ? ' class="rxn"' : ''}` : ''} style="${esc(css)}">${esc(cell).replace(/\r?\n/g, '<br style="mso-data-placement:same-cell">')}</td>`);
       }
-      text.push(tx.join('\t').replace(/\t+$/, '')); html.push(`<tr${on.has(r) ? ' class="rxo"' : ''}${t.high[r] ? ` style="height:${t.high[r]}pt"` : ''}>${td.join('')}</tr>`);
+      text.push(tx.join('\t').replace(/\t+$/, '')); html.push(`<tr${only ? ` data-r="${r}"` : ''}${on.has(r) ? ' class="rxo"' : ''}${t.high[r] ? ` style="height:${t.high[r]}pt"` : ''}>${td.join('')}</tr>`);
     }
     return { rows: R.length, cols: C.length, text: text.join('\r\n'), html: `<table style="border-collapse:collapse;table-layout:fixed;width:${C.reduce((n, c) => n + px(c), 0)}px"><colgroup>${C.map(c => `<col width="${px(c)}" style="width:${px(c)}px">`).join('')}</colgroup><tbody>${html.join('')}</tbody></table>` };
   }

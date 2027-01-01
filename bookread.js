@@ -98,6 +98,21 @@
   const month = (q, ym) => q.rows.reduce((a, x) => { if (x.day.slice(0, 7) === ym) { a.i += x.i || 0; a.o += x.o || 0; } else if (!x.day && (x.i || x.o)) a.loose = true; return a; }, { i: 0, o: 0, loose: false });
   /** 총괄표가 안 가리키는 제품 시트들 */
   const others = (b, used) => b.names.filter(n => { if (used.has(n) || MID.includes(sq(n))) return false; const t = b.cells(n); return !!t && !!shape(t) && rows(b, n).rows.length > 0; });   // 줄이 없는 칸막이 시트는 뺌
-  const api = { stock, join, source, rows, month, others, formula, goal, sq };
+  // ---- 적은 생산이 엑셀의 어느 줄인지(설계 99) ----
+  const YR = /^20\d\d년$/, hasNo = (t, no) => { const a = sq(t), i = a.indexOf(no); return i >= 0 && !/\d/.test(a[i + no.length] || '') && !/[\d가-힣A-Za-z]/.test(a[i - 1] || ''); };
+  /** 같은 내용의 줄들, 기록된 행에 가까운 것부터. q = rows() 결과, x = {day, k:'i' 생산|'o' 출고, v 수량(null = 안 봄), no 출고번호, r 기록된 행} */
+  function seek(q, x) {
+    let d = ''; const no = x.k === 'o' ? sq(x.no) : '', hit = q.rows.filter(y => { d = y.day || d; return d === x.day && y[x.k] != null && y[x.k] !== 0 && (x.v == null ? !!no : near(y[x.k], x.v)) && (!no || hasNo(y.a, no)); });
+    return x.r ? hit.slice().sort((a, b) => Math.abs(a.r - x.r) - Math.abs(b.r - x.r)) : hit;
+  }
+  /** 새 생산 줄이 끼워질 자리. 노트북(day_core·bukuk_day 의 spot)과 같은 규칙: 날짜 차례, 같은 날은 맨 뒤, 그 해 구분 줄 아래. {at 행, prev 바로 위 자료 줄, year 구분 줄도 새로 들어가는지}. 모르면 null */
+  function spot(q, day) {
+    let d = ''; const data = q.rows.filter(y => y.day || y.i || y.o).map(y => ({ y, d: d = y.day || d })); if (!data.length) return null;
+    let n = data.length; while (n && data[n - 1].d > day) n--; if (!n) return null;
+    const prev = data[n - 1].y, end = n < data.length ? data[n].y.r : q.sum || Infinity, marks = q.rows.filter(y => YR.test(sq(y.label))), y4 = day.slice(0, 4); let at = prev.r + 1;
+    for (const m of marks) if (m.r >= at && m.r < end && sq(m.label).slice(0, 4) <= y4) at = m.r + 1;
+    return { at, prev, year: marks.some(m => m.r < at) && !marks.some(m => sq(m.label) === y4 + '년') && !data.some(x => x.d.slice(0, 4) === y4) && data[n - 1].d.slice(0, 4) < y4 };
+  }
+  const api = { seek, spot, stock, join, source, rows, month, others, formula, goal, sq };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.BookRead = api;
 })(typeof self !== 'undefined' ? self : this);

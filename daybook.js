@@ -58,7 +58,7 @@
     for (const w of s.wet) if (w.sheet) sheets.set(w.sheet, { name: w.name, f: '', u: w.u });
     for (const n of Rd.others(b, s.used)) if (!sheets.has(n)) sheets.set(n, { name: n, f: '', u: '' });
     const out = [];
-    for (const [sheet, x] of sheets) { const q = Rd.rows(b, sheet); if (!q || q.put !== '생산') continue; for (const r of q.rows) if (r.day && typeof r.i === 'number' && r.i > 0) out.push({ day: r.day, sheet, item: x.name, factory: x.f, unit: x.u, qty: r.i, stock: typeof r.s === 'number' ? r.s : null }); }
+    for (const [sheet, x] of sheets) { const q = Rd.rows(b, sheet); if (!q || q.put !== '생산') continue; for (const r of q.rows) if (r.day && typeof r.i === 'number' && r.i > 0) out.push({ day: r.day, sheet, r: r.r, item: x.name, factory: x.f, unit: x.u, qty: r.i, stock: typeof r.s === 'number' ? r.s : null }); }
     return out;
   }
   // ---- 운반비 장부(설계 81): 시트 다섯 개. 읽기만 함 ----
