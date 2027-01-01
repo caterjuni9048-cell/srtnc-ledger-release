@@ -33,7 +33,7 @@ let DEMO_LAPTOP = false, DEMO_SCHEMA = false, DEMO_REJECT = false, REJ = null;
 const LAPTOP_MIN = 10;
 let BK = { st: 'none', err: '', books: [], maps: {}, mapErr: {}, pst: 'none', perr: '', open: null, ref: false, q: '' };   // 장부 지도(3-2), 읽기만
 
-let NF = { g: 0, m: {} }, LK = null;   // 대기 카드 정식명 표시(3-3): 결과 기억(종류+글자) · 이름 연결 시트
+let NF = { g: 0, m: {} }, LK = null, BN = null;   // 대기 카드 정식명 표시(3-3): 결과 기억(종류+글자) · 이름 연결 시트
 let NM = { st: 'none', err: '', names: [], aliases: [], kind: '제품', q: '', adding: null, saving: false };   // 정식명(3-1)
 let IMPORTING = null, IMPORT_RES = null; // 가져오기 잠금(자동·수동 겹침 방지) + 마지막 결과
 const LAST_KEY = 'ledger_last_import';
@@ -77,7 +77,7 @@ function freshUndo() { const u = FRK.undo; FRK.undo = null; hideToast(); if (!u)
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.70.0';
+const APP_VERSION = '0.71.0';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -153,6 +153,8 @@ const demoPutView = id => { const t = (r, a, n) => ({ r, new: n || 0, t: a }), H
   return { at: new Date().toISOString(), view: { 월별: p('202612', '', 0, 41), 총출고: p('총출고내용', '', 1, 555), 현장: p('제품A_예시', '예시 현장', 1, 20) }, files: [{ name: '1. 가짜 월별.xlsx', size: 1, here: true }, { name: '3. 가짜 총출고.xlsx', size: 1, here: true }] }; };
 const demoPick = (x, ask, v) => { const r = (x && x.result) || {}; if (!x || x.status !== '확인 필요') throw new Error('고를 것이 없습니다'); if (r.ask_id !== ask) throw new Error('물음이 바뀌었어요. 화면을 새로 열고 다시 골라 주세요');
   if (!r.ask.every(a => a.options.includes(v[a.key]))) throw new Error('보기에서 모두 골라 주세요'); Object.assign(x, { status: '대기', picks: { ...(x.picks || {}), ...v }, reasons: [], look: [], result: null, updated_at: new Date().toISOString() }); };
+const wetKey = x => x.unit === '말' && x.lid_color ? nkey(x.product).replace(/코팅제/g, '코팅재') + '|' + x.lid_color : '';   // 시험 모드 기억 열쇠(서버 ledger_key + 색)
+const demoBook = (i, o) => o && wetKey(o) === wetKey(i) && o.unit === i.unit ? { ...i, book_name: o.book_name } : { ...i, book_name: (S.colors || {})[wetKey(i)] || null };
 const DemoAPI = {
   async load() { Ship.setConfig(S.settings || DEMO_CFG); setOwn(S.settings); demoLoad(); D.slips = (S.slips || []).map(x => ({ ...x })); D.devices = S.devices || []; await loadOuts(D.jobs.concat(D.removed).map(j => j.id)); D.slips = D.slips.filter(x => !slipDone(x)); await loadPuts(); await loadMarks(); await loadFixes(); await loadProducts(); await loadDays(); await loadJournals(); await loadFreights(), loadPlants(); await loadLearn(); await loadPast(); await loadWait(); await loadChg(); await loadCars(); await loadSends(); await loadAsks(); },
   async saveSettings(x) { S.settings = x; demoSave(); await DemoAPI.recheck(); },
@@ -281,9 +283,18 @@ const DemoAPI = {
   async slipsOfJobs(ids) { return (S.slips || []).filter(x => ids.includes(x.job_id)).map(x => ({ ...x })); },
   async saveJob(job, patch, items) {
     const j = S.jobs.find(x => x.id === job.id);
-    Object.assign(j, patch); if (items) j.items = items.map(({ as_typed, ...i }) => as_typed ? { ...i, user_edited: [SlipMake.AS_TYPED] } : i);
+    const old = j.items || []; Object.assign(j, patch); if (items) j.items = items.map(({ as_typed, ...i }) => as_typed ? { ...i, user_edited: [SlipMake.AS_TYPED] } : i).map(i => demoBook(i, old.find(o => o.id && o.id === i.id)));
     demoSave();
   },
+  // 말통 장부 이름(설계 109). 서버 ledger_item_name_set 과 같은 규칙. 시험용 손잡이: window.__demoBnFail
+  async bookName(o) {
+    await new Promise(r => setTimeout(r, 5)); if (window.__demoBnFail) throw new Error('시험: 저장 실패'); const x = S.jobs.flatMap(j => j.items || []).find(y => y.id === o.id);
+    if (!x || x.product !== o.product || (x.lid_color || '') !== (o.lid || '') || (x.book_name || null) !== (o.was || null)) throw new Error('그 사이 이 품목이 바뀌었습니다. 다시 열어 확인해 주세요');
+    S.ln = S.ln || LN_SEED(); let n = 0; const k = wetKey(x), C = S.colors = S.colors || {};
+    if (o.name && !S.ln.names.some(y => y.kind === '제품' && y.name === o.name)) { if (!o.isNew) throw new Error('정식명에 없는 이름입니다'); const id = 'b' + Date.now(); S.ln.names.push({ id, kind: '제품', name: o.name, category: '제품', auto_input: true, status: '확정', note: '' }); S.ln.aliases.push({ alias: o.name, name_id: id, approved_by: '준' }); }
+    x.book_name = o.name || null;
+    if (o.keep && k) { if (!o.name) delete C[k]; else { C[k] = o.name; S.jobs.forEach(j => (j.items || []).forEach(y => { if (y !== x && !y.book_name && wetKey(y) === k && !(S.puts || []).some(p => p.job_id === j.id)) { y.book_name = o.name; n++; } })); } }
+    demoSave(); return { name: x.book_name, n }; },
   async savePrint(id, key, e) { if (window.__demoPrintFail) throw new Error('시험: 저장 실패'); const j = S.jobs.find(x => x.id === id), p = { ...(j.slip_print || {}) }; if (e) p[key] = JSON.parse(JSON.stringify(e)); else delete p[key]; j.slip_print = p; demoSave(); },
   async savePlt(id, rows) { if (window.__demoPltFail) throw new Error('시험: 저장 실패'); const j = S.jobs.find(x => x.id === id);
     for (const r of rows) { const x = j && j.items.find(y => y.id === r.id && y.qty === r.qty && y.unit === r.unit && (y.pallets ?? null) === r.was); if (!x) throw Object.assign(new Error(r.name), { stale: true }); x.pallets = r.pallets; r.done = true; } demoSave(); },
@@ -565,6 +576,7 @@ const CloudAPI = {
     await CloudAPI.rpc('ship_assign_batch', { p_job: job.id });
     if ((D.slips || []).some(x => x.job_id === job.id)) await CloudAPI.rpc('ship_job_resnap', { p_job: job.id });   // 기다리는 출고증은 고친 내용으로(SQL 011)
   },
+  async bookName(o) { return CloudAPI.rpc('ledger_item_name_set', { p_item: o.id, p_name: o.name || null, p_keep: !!o.keep, p_new: !!o.isNew, p_product: o.product, p_lid: o.lid || null, p_was: o.was || null }); },   // 말통 장부 이름(SQL 058)
   async savePlt(id, rows) {   // PLT 칸만. '준이 고침' 표시는 안 건드림(업무비서에서 수량이 바뀌면 전처럼 따라가게). 그 사이 수량이나 PLT가 바뀐 품목은 안 적음
     for (const r of rows) { const { data, error } = await sb.from('ship_items').update({ pallets: r.pallets }).eq('id', r.id).eq('job_id', id).eq('qty', r.qty).eq('unit', r.unit)[r.was === null ? 'is' : 'eq']('pallets', r.was).select('id'); if (error) throw error; if (!(data || []).length) throw Object.assign(new Error(r.name), { stale: true }); r.done = true; }
   },
@@ -1401,7 +1413,7 @@ const hsBook = tag => { const { b } = skFind(tag), m = BX.bk[tag]; return b && b
 function hsBag(p, l) { const k = (Ship.CFG.SLIP || {}).kg_per_bag || {}; return [p, ...l].map(n => Number(k[n])).find(n => n > 0) || null; }
 function hsCalc() {   // 못 읽었으면 null. 같은 자료면 앞의 답
   if (NM.st !== 'ok' || !window.StockLeft) return null; const ms = hsTags().map(([c, t]) => [c, hsBook(t)]); if (!ms.some(x => x[1])) return null;
-  const jobs = D.jobs.filter(j => !/^시험/.test(String(j.company || '').trim()) && carOf(j).k !== '취소').map(j => ({ id: j.id, company: j.company, factory: j.factory, load_date: j.load_date, arrive_date: j.arrive_date, items: j.items, put: D.puts.some(x => x.job_id === j.id && x.status === '들어감' && x.mode === '실제') }));
+  const jobs = D.jobs.filter(j => !/^시험/.test(String(j.company || '').trim()) && carOf(j).k !== '취소').map(j => ({ id: j.id, company: j.company, factory: j.factory, load_date: j.load_date, arrive_date: j.arrive_date, items: (j.items || []).map(x => x.book_name ? { ...x, product: x.book_name } : x), put: D.puts.some(x => x.job_id === j.id && x.status === '들어감' && x.mode === '실제') }));
   const key = JSON.stringify([kstToday(), NF.g, ms.map(x => x[1] && x[1].key), jobs]); if (HS.key === key) return HS.r;
   try { HS.r = StockLeft.calc({ books: Object.fromEntries(ms.map(([c, m]) => [c, m && { s: m.s, rows: s => bxRows(m, s) }])), jobs, names: NM.names, aliases: NM.aliases, cos: { a: putCfg().companies || [], b: (book2() || {}).name || '' }, today: kstToday(), bagKg: hsBag }); } catch (e) { HS.r = { err: (e && e.message) || String(e) }; }
   HS.key = key; return HS.r;
@@ -1675,7 +1687,7 @@ const nfk = (kind, text) => kind + '\u0001' + text;
 const badName = t => !t || /^미확인/.test(t) || !/[가-힣a-z]/i.test(t);   // 정식명에 연결하면 안 되는 이름(빈 칸·미확인·숫자뿐)
 function cardNames() {   // 대기 건의 이름(중복 뺌)
   const o = {}; const add = (k, v) => { const t = String(v ?? '').trim(); o[nfk(k, t)] = { kind: k, text: t }; };
-  D.jobs.forEach(j => { add('업체', j.company); (j.items || []).forEach(i => add('제품', i.product)); }); return Object.values(o);
+  D.jobs.forEach(j => { add('업체', j.company); (j.items || []).forEach(i => { if (!bnOf(i)) add('제품', i.product); }); }); return Object.values(o);
 }
 function nameState(kind, text) {
   if (badName(text)) return { st: 'bad' };
@@ -1692,15 +1704,15 @@ function markHtml(kind, text) {
 }
 const nmark = (kind, v) => { const t = String(v ?? '').trim(); return `<span class="nmk" data-k="${kind}" data-t="${esc(t)}">${markHtml(kind, t)}</span>`; };
 function nameLine() {
-  const all = cardNames(), L = all.map(x => nameState(x.kind, x.text).st), n = k => L.filter(x => x === k).length;
+  const all = needNames(), L = all.map(x => nameState(x.kind, x.text).st), n = k => L.filter(x => x === k).length;
   if (n('err')) return '<div class="warn" role="status">정식명을 확인하지 못했어요. <button class="bt sm" data-a="nfretry">다시 확인</button></div>';
   const t = [n('none') ? `정식명 확인 필요 이름 <b class="mono">${n('none')}</b>개` : '', n('bad') ? `이름부터 고칠 것 <b class="mono">${n('bad')}</b>개` : ''].filter(Boolean).join(' · ');
   const need = all.filter((x, i) => L[i] === 'none'), top = need.slice(0, 8);
-  const list = top.map(x => `<div class="hl nmneed" data-k="${x.kind}" data-t="${esc(x.text)}"><div style="flex:1;min-width:0"><span class="lb">${x.kind}</span> <b>${esc(x.text)}</b></div><button class="bt sm" data-a="nlink" aria-label="${esc(x.text)} 정식명 연결">연결</button></div>`).join('');
+  const list = top.map(x => `<div class="hl nmneed" data-k="${x.kind}" data-t="${esc(x.text)}"><div style="flex:1;min-width:0"><span class="lb">${x.kind}</span> <b>${esc(x.text)}</b>${x.wet ? ` ${lidChip(x.lid)}` : ''}</div>${x.wet ? `<button class="bt sm" data-a="bname" data-j="${esc(x.j)}" data-i="${esc(x.i)}" aria-label="${esc(x.text)} ${esc(x.lid || '뚜껑색 없음')} 장부 이름 고르기">고르기</button>` : `<button class="bt sm" data-a="nlink" aria-label="${esc(x.text)} 정식명 연결">연결</button>`}</div>`).join('');
   return t ? `<div class="lb">${t}</div>${list}${need.length > top.length ? `<div class="lb">${need.length - top.length}개 더 있어요 · 연결하면 이어서 나와요</div>` : ''}` : '';
 }
 function drawMarks() {   // 표시 자리만 바꿈(화면 전체를 다시 그리지 않아 스크롤·입력 유지)
-  document.querySelectorAll('#app .nmk').forEach(e => { const h = markHtml(e.dataset.k, e.dataset.t); if (e._h !== h) { e._h = h; e.innerHTML = h; } });
+  document.querySelectorAll('#app .nmk').forEach(e => { const h = e.dataset.i ? bnInner(e.dataset) : markHtml(e.dataset.k, e.dataset.t); if (e._h !== h) { e._h = h; e.innerHTML = h; } });
   const l = $('nmline'), h = l && nameLine(); if (l && l._h !== h) { l._h = h; l.innerHTML = h; }
 }
 let NF_P = null;
@@ -1766,6 +1778,77 @@ async function saveLink() {
   await loadNames();   // 성공이든 '이미 있음'이든 서버 목록으로 다시 맞춤
   if (open) closeSheet(); else if (TAB === 'pending') checkNames();
   toast(r || `'${L.text}'을(를) '${n.name}'에 연결했어요.`);
+}
+// ---- 말통은 뚜껑색마다 장부 이름을 고름(설계 109, 서버 058). 출고증 글자(product)는 안 바꿈. 추천은 차례만, 저절로 안 고름 ----
+const isWet = x => x.unit === '말', bnOf = x => (isWet(x) && x.book_name) || null, lidChip = l => l ? `<span class="chip">${esc(l)}뚜껑</span>` : '<span class="chip am">뚜껑색 없음</span>';
+function needNames() {   // 맨 위 '정식명 확인 필요' 줄. 말통은 이름·색마다 한 줄, 나머지는 이름마다
+  const o = new Map(), add = (k, v) => { if (!o.has(k)) o.set(k, v); };
+  D.jobs.forEach(j => { const c = String(j.company ?? '').trim(); add(nfk('업체', c), { kind: '업체', text: c }); (j.items || []).forEach(x => { if (bnOf(x)) return; const t = String(x.product ?? '').trim();
+    if (isWet(x) && x.id && !badName(t)) add(nfk('제품', `${nkey(t)}\u0001${x.lid_color || ''}`), { kind: '제품', text: t, wet: true, lid: x.lid_color || '', j: j.id, i: x.id }); else add(nfk('제품', t), { kind: '제품', text: t }); }); });
+  return [...o.values()];
+}
+function bnInner(d) {   // 말통 품목의 표시 + 고르기 단추
+  const btn = t => ` <button class="bt sm" data-a="bname" data-j="${esc(d.j)}" data-i="${esc(d.i)}" aria-label="${esc(d.t)} 장부 이름 ${t}">${t}</button>`;
+  if (d.b) return `<span class="chip ok" style="white-space:normal">✓ 장부 이름: ${esc(d.b)}</span>${btn('바꾸기')}`;
+  return markHtml('제품', d.t) + (badName(d.t) ? '' : btn(nameState('제품', d.t).st === 'ok' ? '바꾸기' : '장부 이름 고르기'));
+}
+function itemMark(j, x) {
+  if (!isWet(x) || !x.id) return nmark('제품', x.product); const d = { t: String(x.product ?? '').trim(), j: String(j.id), i: String(x.id), b: bnOf(x) || '' };
+  return `<span class="nmk" data-k="제품" data-t="${esc(d.t)}" data-j="${esc(d.j)}" data-i="${esc(d.i)}" data-b="${esc(d.b)}">${bnInner(d)}</span>`;
+}
+const LID_OF = [[/황|노랑|노란/, '황색'], [/청|파랑|파란/, '청색'], [/녹|연두/, '녹색'], [/회/, '회색'], [/적|레드|빨/, '적색'], [/백|흰/, '백색']], lidOf = t => (LID_OF.find(x => x[0].test(t)) || [])[1] || '';
+const bnUse = n => n.kind === '제품' && n.status === '확정' && n.auto_input && n.category !== '부자재', numOf = t => (/\((#[^()\s]+)\)|(#[^()\s]+)/.exec(t) || []).slice(1).find(Boolean) || '';
+function lidNums(lid) {   // 그 색의 번호. 정식명 표의 '#번호 …(색)'에서만 읽음
+  return !lid ? [] : [...new Set(NM.names.filter(bnUse).filter(n => numOf(n.name) && [...n.name.matchAll(/\(([^()#]+)\)/g)].some(m => lidOf(m[1]) === lid)).map(n => numOf(n.name)))];
+}
+const bnKind = t => /프라이머/.test(t) ? 'p' : /코팅|코트/.test(t) ? 'c' : '', bnBrand = t => String(t).replace(/\([^)]*\)|#\S+/g, ' ').replace(/구체강화|코트|코팅[제재]?|프라이머|모르타르|몰탈|지대|말통|액상/g, ' ').replace(/\s+/g, ' ').trim();
+function bnGroups() {   // {rec: 색에 맞는 이름, make: 아직 없는 이름 제안, same: 같은 상표, hits: 찾기}
+  const B = BN, q = nkey(B.q), U = NM.names.filter(bnUse).sort((a, b) => a.name.localeCompare(b.name, 'ko')), nums = lidNums(B.x.lid_color), br = bnBrand(B.x.product), k = bnKind(B.x.product);
+  const mine = n => br && nkey(bnBrand(n.name)) === nkey(br), fit = n => nums.includes(numOf(n.name)) && bnKind(n.name) === k && (br ? mine(n) : !bnBrand(n.name));
+  const rec = U.filter(fit), make = [];
+  if (br && k === 'c') nums.forEach(c => { const t = `${br} 코트(${c})`; if (!rec.some(n => numOf(n.name) === c) && U.some(n => n.name.endsWith(` 코트(${c})`)) && !NM.names.some(n => nkey(n.name) === nkey(t))) make.push(t); });
+  const al = {}; if (q) NM.aliases.forEach(a => { (al[a.name_id] = al[a.name_id] || []).push(a.alias); });
+  return { rec, make, same: U.filter(n => mine(n) && !rec.includes(n)), hits: q ? U.filter(n => nkey(n.name).includes(q) || (al[n.id] || []).some(a => nkey(a).includes(q))) : U };
+}
+function bnList() {
+  if (NM.st !== 'ok') return `<div class="lb">${NM.st === 'err' ? '정식명을 불러오지 못했어요. 닫고 다시 열어 주세요.' : '정식명을 불러오는 중…'}</div>`;
+  const B = BN, G = bnGroups(), was = bnOf(B.x), t = B.q.trim().replace(/\s+/g, ' ');
+  const row = (name, chip, isNew) => `<div class="hl bnrow"><div style="flex:1;min-width:0"><b>${esc(name)}</b>${chip || ''}</div>${name === was ? '<span class="chip ok">지금 이름</span>' : `<button class="bt sm${chip ? ' bp' : ''}" data-a="bnpick" data-n="${esc(name)}"${isNew ? ' data-new="1"' : ''} aria-label="${esc(name)} 고르기">고르기</button>`}</div>`;
+  const sec = (h, l) => l.length ? `<div class="lb" style="margin-top:10px"><b>${h}</b></div>${l.join('')}` : '', nw = ' <span class="chip am">새 이름</span>', fitc = ` <span class="chip vi">${esc(B.x.lid_color || '')}에 맞음</span>`;
+  const more = l => l.length > 50 ? `<div class="lb">${l.length - 50}개 더 있어요 · 더 좁혀 찾아 주세요</div>` : '';
+  if (t) {
+    const same = NM.names.some(n => n.kind === '제품' && nkey(n.name) === nkey(t)), okNew = !same && !badName(t) && t.length <= 60;
+    return sec(`찾은 이름 ${G.hits.length}개`, G.hits.slice(0, 50).map(n => row(n.name))) + more(G.hits) + (okNew ? sec('목록에 없는 이름', [`<div class="hl bnrow"><div style="flex:1;min-width:0"><b>${esc(t)}</b>${nw}<div class="lb">${numOf(t) ? '정식명에 새로 넣고 써요.' : '정식명에 새로 넣고 써요. #번호가 없으면 생산일보 어느 시트인지 몰라 멈출 수 있어요.'}</div></div><button class="bt sm" data-a="bnpick" data-n="${esc(t)}" data-new="1">이 이름 그대로 쓰기</button></div>`]) : G.hits.length ? '' : '<div class="lb">쓸 수 있는 이름이 없어요. 글자를 바꿔 찾아 주세요.</div>');
+  }
+  const top = sec(B.x.lid_color ? `${esc(B.x.lid_color)}뚜껑에 맞는 이름` : '', [...G.rec.map(n => row(n.name, fitc)), ...G.make.map(n => row(n, nw, true))]) + sec('같은 상표', G.same.map(n => row(n.name)));
+  return top ? `${top}<div class="lb" style="margin-top:10px">여기 없으면 위 칸에 이름을 적어 찾거나, 적은 그대로 쓸 수 있어요.</div>` : sec(`모든 이름 ${G.hits.length}개`, G.hits.slice(0, 50).map(n => row(n.name))) + more(G.hits);
+}
+function openBook(j, x, say) {
+  BN = { j: String(j.id), x: { ...x }, q: '', saving: false }; cur = { bname: true }; const was = bnOf(x), lid = x.lid_color;
+  $('sh').innerHTML = `<h2 id="shT" style="margin:0;font-size:19px">장부 이름 고르기</h2><div class="row"><span>제품</span><b id="bnwhat">${esc(x.product)} ${x.qty}${esc(x.unit)} ${lidChip(lid)}</b></div><div class="lb">${esc(jobName(j))}</div>
+  <div class="lb">엑셀 장부에 적을 이름이에요. 출고증에 찍히는 제품명은 그대로예요. 다시 고를 수 있어요.${D.puts.some(p => p.job_id === j.id && p.status === '들어감') ? ' <b>이미 엑셀에 넣은 건이라, 바꾸면 엑셀에 적힌 이름을 고치는 일로 이어져요.</b>' : ''}</div>
+  ${was ? `<div class="hl"><div style="flex:1;min-width:0"><span class="lb">지금</span> <b>${esc(was)}</b></div><button class="bt sm" data-a="bnpick" data-n="">고른 것 지우기</button></div>` : ''}
+  ${lid ? `<label class="bnk"><input type="checkbox" id="bnkeep" checked> <span>다음에도 <b>${esc(x.product)} · ${esc(lid)}뚜껑</b>은 이 이름으로</span></label>` : '<div class="warn">뚜껑색이 비어 있어 이 건에만 쓰여요. 색마다 기억하려면 [수정]에서 뚜껑색을 먼저 골라 주세요.</div>'}
+  <div style="display:flex;flex-direction:column;gap:6px"><label for="bnq" class="lb">찾거나 새로 적기</label><input id="bnq" maxlength="60" autocomplete="off" placeholder="예: 코트"></div><div id="bnlist">${bnList()}</div>
+  <div class="sbar"><div class="lb" id="shMsg" role="status"></div><div class="btns"><button class="bt" data-a="close">닫기</button></div></div>`;
+  $('sheet').classList.add('on'); $('sh').scrollTop = 0; if (say) shSay(say);
+  if (NM.st !== 'ok') loadNames().then(() => { const e = $('bnlist'); if (e && cur && cur.bname) e.innerHTML = bnList(); });
+}
+const bnFind = (jid, iid) => { const j = D.jobs.find(x => String(x.id) === String(jid)), x = j && (j.items || []).find(y => String(y.id) === String(iid)); return x ? [j, x] : null; };
+async function saveBook(name, isNew) {
+  const B = BN, me = cur; if (!B || B.saving || !me || !me.bname) return; const k = $('bnkeep'), keep = !!(k && k.checked), lid = B.x.lid_color; let r;
+  B.saving = true; shLock(true); $('bnq').disabled = true; if (k) k.disabled = true; shSay('저장 중…');
+  const open = () => cur === me;
+  try { r = await API.bookName({ id: B.x.id, name, isNew, keep, product: B.x.product, lid, was: bnOf(B.x) }); } catch (e) {
+    const t = String((e && e.message) || e); B.saving = false; if (!open()) { toast('저장하지 못했어요: ' + t); return; }
+    if (!/그 사이|품목이 없|건이 없/.test(t)) { shLock(false); $('bnq').disabled = false; if (k) k.disabled = false; shSay('저장하지 못했어요: ' + t); return; }
+    await refresh(); if (!open()) return; const f = bnFind(B.j, B.x.id);   // 새로 읽어 한 번만 다시 엶. 저절로 다시 저장하지 않음
+    if (!f || !isWet(f[1])) { closeSheet(); toast('이 품목이 바뀌었거나 빠졌어요. 목록을 새로 읽었어요.'); return; }
+    openBook(f[0], f[1], '저장하지 않았어요. 그 사이 이 품목이 바뀌어 새로 불러왔어요. 다시 골라 주세요.'); return;
+  }
+  B.saving = false; if (isNew) await loadNames(); if (open()) { $('sheet').classList.remove('on'); cur = null; } await refresh();
+  const more = r && r.n ? ` 같은 이름·같은 색 다른 품목 ${r.n}개도 같이 바꿨어요.` : '';
+  toast(name ? `${B.x.product}${lid ? ` · ${lid}뚜껑` : ''} → ${(r && r.name) || name}.${more}` : '고른 장부 이름을 지웠어요.');
 }
 // ---- 장부 지도(3-2): 보기만. 확정·고치기는 PC 넣기 스크립트로(준만) ----
 let BK_P = null, BKM_P = null;
@@ -1944,7 +2027,7 @@ function drawHead() {   // 위 줄과(모바일에서 건 하나를 볼 때) 아
 const AUTO_COL = { 하차지: 'dest_addr', '동 이름': 'dest_addr', '도착 시간': 'arrive_time', 공장: 'factory', '공장(기본)': 'factory', 현장명: 'site_name', '현장명(같은 주소)': 'site_name', 인수자: 'receiver', '인수자(같은 현장)': 'receiver', 전화: 'phone', 종류: 'ship_type' };   // 준이 고친 칸은 '자동' 표시에서 뺌
 function card(j, fresh) {
   const s = D.stage[j.id] || '신규';
-  const it = (j.items || []).map(x => `<div>${esc(x.product)} ${x.qty}${x.unit}${x.lid_color ? ` <span class="chip">${esc(x.lid_color)}뚜껑</span>` : ''}${x.label === '무지' ? ' (무지)' : ''}${pltTag(j, x)}<div class="nmk1">${nmark('제품', x.product)}</div></div>`).join('') || '<div>품목 없음</div>';
+  const it = (j.items || []).map(x => `<div>${esc(x.product)} ${x.qty}${x.unit}${x.lid_color ? ` <span class="chip">${esc(x.lid_color)}뚜껑</span>` : ''}${x.label === '무지' ? ' (무지)' : ''}${pltTag(j, x)}<div class="nmk1">${itemMark(j, x)}</div></div>`).join('') || '<div>품목 없음</div>';
   const miss = Ship.missing(j), putb = putBox(j);
   const past = arrived(j), auto = (j.auto_filled || []).filter(k => !(j.user_edited || []).includes(AUTO_COL[k]));
   const guess = past ? [] : auto.filter(k => k.includes('(') && !(askOn() && ['공장(기본)', '현장명(같은 주소)', '인수자(같은 현장)'].includes(k))), sure = auto.filter(k => !k.includes('('));   // 괄호 붙은 것 = 원문이 아니라 규칙·다른 건에서 온 값
@@ -5484,6 +5567,8 @@ document.addEventListener('click', async e => {
   if (a === 'nacancel') { if (NM.saving) return; NM.adding = null; drawNames(); return; }
   if (a === 'nasave') { await saveAlias(); return; }
   if (a === 'nlink') { const m = b.closest('.nmneed'); if (m) openLink(m.dataset.k, m.dataset.t); return; }
+  if (a === 'bname') { const f = bnFind(b.dataset.j, b.dataset.i); if (f) openBook(...f); return; }
+  if (a === 'bnpick') { await saveBook(b.dataset.n, !!b.dataset.new); return; }
   if (a === 'nfretry') { Object.keys(NF.m).forEach(k => { if (NF.m[k].st === 'err') delete NF.m[k]; }); if (NM.st === 'err') NM.st = 'none'; drawMarks(); await checkNames(); return; }
   if (a === 'lpick') { LK.pick = b.dataset.n; drawLink(); return; }
   if (a === 'lback') { if (LK.saving) return; LK.pick = null; drawLink(); return; }
@@ -5596,6 +5681,7 @@ document.addEventListener('change', e => { if (e.target && e.target.id === 'fmFi
 document.addEventListener('input', e => { if (e.target && e.target.id === 'nq' && !NM.saving) { NM.q = e.target.value; NM.adding = null; drawNames(); }
   setDay(e); setIn(e); setFreight(e);
   if (e.target && e.target.id === 'lq' && LK) { LK.q = e.target.value; const el = $('llist'); if (el) el.innerHTML = linkList(); }
+  if (e.target && e.target.id === 'bnq' && BN && !BN.saving) { BN.q = e.target.value; const el = $('bnlist'); if (el) el.innerHTML = bnList(); }
   if (e.target && e.target.id === 'bq') { BK.q = e.target.value; const el = $('brlist'); if (el) { const q = nkey(BK.q), hits = refs().filter(b => !q || nkey(b.rel_path).includes(q));
     el.innerHTML = (hits.slice(0, 50).map(bookRow).join('') || '<div class="lb">찾는 장부가 없어요.</div>') + (hits.length > 50 ? `<div class="lb" id="bmore">${hits.length - 50}개 더 있어요 · 더 좁혀 찾아 주세요</div>` : ''); } } });
 let downOut = false;   // 창 안에서 글을 끌어 고르다 바깥에서 뗀 것은 바깥 누름이 아님
