@@ -77,7 +77,7 @@ function freshUndo() { const u = FRK.undo; FRK.undo = null; hideToast(); if (!u)
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.78.0';
+const APP_VERSION = '0.78.1';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -4563,13 +4563,13 @@ const bxFiles = k => () => {   // 단추마다 붙일 원본 엑셀(설계 91). 
 function renderBook() {
   if (bookView()) return '<div id="bkb"></div>'; const k = BX.tab, box = '<div id="bkb"></div>';
   const how = `<div class="dys bxk" role="group" aria-label="생산 보는 법">${[['date', '날짜별'], ['item', '제품별']].map(([v, n]) => `<button data-a="bxmk" data-v="${v}" class="${v === BX.mk ? 'on' : ''}" aria-pressed="${v === BX.mk}">${n}</button>`).join('')}</div>`;
-  return `${mkBox()}<div class="chips intabs" id="intabs" role="group" aria-label="장부 고르기">${bxBar()}</div>${k === 'in' && vcView() ? vcBar() : xfBar(k, bxFiles(k))}${['make', 'sum'].includes(k) ? `<div id="npedits">${npEdits()}</div>` : ''}${k === 'make' ? how + (BX.mk === 'item' ? box : dayCard()) : k === 'in' ? inCard() : ['sum', 'raw', 'etc'].includes(k) ? box : (k === 'out' ? plCard() : k === 'fr' ? frCard() : jnCard()) + box}`;
+  return `${mkBox()}<div class="chips intabs" id="intabs" role="group" aria-label="장부 고르기">${bxBar()}</div>${k === 'raw' ? '<section class="cd in0" id="rpv" aria-label="월말 PDF 비교" hidden></section>' : ''}${k === 'in' && vcView() ? vcBar() : xfBar(k, bxFiles(k))}${['make', 'sum'].includes(k) ? `<div id="npedits">${npEdits()}</div>` : ''}${k === 'make' ? how + (BX.mk === 'item' ? box : dayCard()) : k === 'in' ? inCard() : ['sum', 'raw', 'etc'].includes(k) ? box : (k === 'out' ? plCard() : k === 'fr' ? frCard() : jnCard()) + box}`;
 }
 const bxSeg = () => bxCos().length < 2 ? '' : `<div class="dys" role="group" aria-label="회사">${bxCos().map(([k, n]) => `<button data-a="bxco" data-v="${k}" class="${k === BX.co ? 'on' : ''}" aria-pressed="${k === BX.co}">${esc(n)}</button>`).join('')}</div>`;
 const bxRe = '<button class="bt sm" data-a="bxre">다시</button>';
 function bxDraw() {   // 화면을 다시 그릴 때와 장부를 새로 읽었을 때
   const box = $('bkb'); if (!box) return; const f = box.contains(document.activeElement) ? document.activeElement : null, fd = f && { ...f.dataset }, old = box.querySelector('.scr'), y = old ? old.scrollTop : null;
-  if (BX.tab === 'out') { if (!$('dvbox') || !box.contains($('dvbox'))) box.innerHTML = dvBox(); dvDraw(); } else if (BX.tab === 'fr') { if (!$('frv') || !box.contains($('frv'))) box.innerHTML = fvBox(); fvDraw(); } else if (BX.tab === 'jn') { if (!$('jlv') || !box.contains($('jlv'))) box.innerHTML = jlBox(); jlDraw(); } else if (['sum', 'raw', 'etc'].includes(BX.tab)) { if (!$('smv')) box.innerHTML = `${BX.tab === 'raw' ? '<section class="cd in0" id="rpv" aria-label="월말 PDF 비교" hidden></section>' : ''}<section id="smv" class="dv" aria-label="${{ raw: '원재료 총괄', etc: '고른 엑셀 그림' }[BX.tab] || '재고 총괄표'}"></section>`; smDraw(); if (BX.tab === 'raw') { rpDraw(); if (rpStale()) rpList(); } } else box.innerHTML = bxDayHtml();
+  if (BX.tab === 'out') { if (!$('dvbox') || !box.contains($('dvbox'))) box.innerHTML = dvBox(); dvDraw(); } else if (BX.tab === 'fr') { if (!$('frv') || !box.contains($('frv'))) box.innerHTML = fvBox(); fvDraw(); } else if (BX.tab === 'jn') { if (!$('jlv') || !box.contains($('jlv'))) box.innerHTML = jlBox(); jlDraw(); } else if (['sum', 'raw', 'etc'].includes(BX.tab)) { if (!$('smv')) box.innerHTML = `<section id="smv" class="dv" aria-label="${{ raw: '원재료 총괄', etc: '고른 엑셀 그림' }[BX.tab] || '재고 총괄표'}"></section>`; smDraw(); if (BX.tab === 'raw') { rpDraw(); if (rpStale()) rpList(); } } else box.innerHTML = bxDayHtml();
   const now = box.querySelector('.scr'); if (now && y != null) now.scrollTop = y;
   if (fd && fd.a) { const e = [...box.querySelectorAll(`[data-a="${fd.a}"]`)].find(x => x.dataset.v === fd.v); if (e) e.focus({ preventScroll: true }); }
   if (f && f.id === 'in_bxq') { const e = $('in_bxq'), n = f.selectionStart; if (e) { e.focus({ preventScroll: true }); try { e.setSelectionRange(n, n); } catch (x) {} } }
