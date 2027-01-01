@@ -209,6 +209,15 @@ body.pc #frlist,body.pc #pllist,body.pc #jnlist{display:grid;grid-template-colum
 @media(max-width:1119px){body.pc[data-tab=home] .tbl.hm{font-size:13px}body.pc[data-tab=home] .tbl.hm td,body.pc[data-tab=home] .tbl.hm th{padding-left:4px;padding-right:4px}body.pc[data-tab=home] .tbl.hm td.wrap{min-width:60px}body.pc[data-tab=home] .tbl.hm .chip{font-size:11.5px;padding-left:6px;padding-right:6px}}
 body.pc #toast{left:calc(50% + 104px);bottom:24px}
 @media(min-width:1000px){.sheet{align-items:center;padding:24px}.sheet .sh{border-radius:20px;max-width:720px;max-height:calc(100vh - 48px)}.sheet .sh:has(#xlpic){max-width:1280px}.sheet .xlpic{max-height:calc(100vh - 330px)}}
+/* ---- 거래처 월별 비교(설계 95) ---- */
+.vce{flex-direction:row;align-items:center;justify-content:space-between;gap:12px}.vce>div{min-width:0}.vce .bt{width:auto;flex:none}#vcv .inh{margin:0}#vcv .inh .bt,.vcs .bt,#vcv .warn .bt,.vcw .bt{width:auto}#vcx{gap:6px}
+.vcm{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}body.pc .vcm{grid-template-columns:repeat(12,minmax(0,1fr))}.vcm button{min-height:52px;border:1px solid #3F3F46;background:#1C1C20;border-radius:10px;color:#E4E4E7;font-size:15px;padding:4px 0;cursor:pointer}.vcm small{display:block;font-size:12.5px;margin-top:1px}.vcm .g{color:#6EE7B7}.vcm .a{color:#FCD34D;font-weight:700}.vcm .b{color:#93C5FD}.vcm .n{color:#A1A1AA}.vcm button:disabled{opacity:.45;cursor:default}.vcm .on{background:var(--blue);border-color:#93C5FD;color:#fff;font-weight:700}.vcm .on small{color:#fff}.vcm button:focus-visible,.vcp:focus-visible{outline:3px solid var(--am);outline-offset:-2px}
+.vck{display:grid;grid-template-columns:1fr 1fr;gap:8px}body.pc .vck{grid-template-columns:repeat(4,minmax(0,1fr)) minmax(0,1.5fr)}.vck div{border:1px solid var(--line);border-radius:12px;padding:9px 14px}.vck div:last-child{grid-column:1/-1}body.pc .vck div:last-child{grid-column:auto}.vck small{display:block;color:#A1A1AA;font-size:13px}.vck b{font-size:20px}.vck .g b{color:#6EE7B7}.vck .a b{color:#FCD34D}.vck .r b{color:#FDA4AF}.vck .b b{color:#93C5FD}
+.vct{display:inline-block;border-radius:8px;padding:4px 10px;font-size:13.5px;font-weight:700;white-space:nowrap}.vct.g{background:rgba(16,185,129,.18);color:#6EE7B7}.vct.a{background:rgba(245,158,11,.2);color:#FCD34D}.vct.r{background:rgba(244,63,94,.2);color:#FDA4AF}.vct.b{background:rgba(59,130,246,.22);color:#BFDBFE}.vcd{color:#FCD34D;font-weight:700}
+.vcb td{vertical-align:top;padding:12px 8px}.vcb small,.vcv small{display:block;color:#A1A1AA;font-size:13px;font-weight:400;margin-top:2px}.vcb td:first-child{white-space:normal}.vcw{font-size:14.5px;line-height:1.55;color:#D4D4D8;overflow-wrap:anywhere}.vcw b{color:#fff}.vcw .bt.sm{min-height:30px!important;padding:0 9px;font-size:12.5px;margin:1px 0 1px 4px;display:inline-block}body:not(.pc) .vcw .bt.sm{min-height:40px!important}
+.vcc{border:1px solid var(--line);border-radius:12px;padding:12px 13px;display:flex;flex-direction:column;gap:8px}.vch{display:flex;align-items:center;justify-content:space-between;gap:8px}.vch b{font-size:16px}.vcv{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px}.vcg{display:flex;justify-content:space-between;gap:10px;font-size:15px}
+.vcz{border:2px dashed #60A5FA;border-radius:16px;padding:20px 14px;display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;background:rgba(37,99,235,.07)}.vcz.ov{background:rgba(37,99,235,.28);border-style:solid}.vcp{width:72px;height:72px;border-radius:50%;border:0;background:var(--blue);color:#fff;font-size:38px;line-height:1;cursor:pointer}.vcs{display:flex;flex-direction:column;gap:6px}
+.vcx td{white-space:nowrap}.vcz b,.vcw{word-break:keep-all}.vcx{background:#fff;color:#000;overflow:auto;max-height:60vh;border-radius:8px;padding:8px}.sheet .sh:has(.vcx){max-width:1100px}
 /* ---- [장부] 탭(설계 72) ---- */
 #bkb{display:flex;flex-direction:column;gap:12px;min-width:0}.bxs,.bxl,.bxo{gap:10px;min-width:0}.bxst{display:flex;flex-wrap:wrap;gap:2px 10px;align-items:baseline;font-size:15px}.bxe{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.bxe .bt,.bxm{width:auto;align-self:flex-start}
 .bxl input{width:100%;min-height:46px;border:1px solid #52525B;border-radius:12px;background:#18181B;color:var(--t);padding:0 14px;font-size:16px}.bxl input:focus-visible,.pi:focus-visible{outline:3px solid var(--am);outline-offset:-1px}
@@ -255,6 +264,7 @@ body:not(.pc) #jlv .dvt{display:grid;grid-template-columns:42px repeat(3,minmax(
 <main id="app"><p>불러오는 중…</p></main>
 <div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="shT"><div class="sh" id="sh"></div></div>
 <div id="toast" role="status" aria-live="polite"></div>
+<input type="file" id="vcFile" aria-label="거래처 월별 엑셀" accept=".xls,.xlsx" multiple tabindex="-1" hidden>
 <input type="file" id="fmFile" aria-label="출고증 양식 파일" tabindex="-1" hidden>
 <div id="jobbar" hidden></div>
 <nav id="tabs" aria-label="메뉴"></nav>
@@ -267,6 +277,8 @@ body:not(.pc) #jlv .dvt{display:grid;grid-template-columns:42px repeat(3,minmax(
 <script src="bookread.js"></script>
 <script src="stockleft.js"></script>
 <script src="daybook.js"></script>
+<script src="xlsread.js"></script>
+<script src="makercmp.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

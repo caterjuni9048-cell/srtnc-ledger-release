@@ -62,7 +62,7 @@ function freshJobs(list) {
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.53.0';
+const APP_VERSION = '0.54.0';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -178,6 +178,9 @@ const DemoAPI = {
   async shotList() { if (window.__demoShotsFail) throw new Error('시험: 목록 실패'); return window.__demoShots || BK_SEED().filter(b => b.is_primary).map(b => ({ rel: b.rel_path, name: b.file_name, tag: null, size: 1, has: true, why: null, file_at: b.updated_at, sheets: b.map.sheets.filter(x => !x.hidden).map((x, i) => ({ sheet: x.sheet, key: null, at: null, why: '시험 모드에는 엑셀 그림이 없어요', fresh: false, on: !i })) })); },   // 시험용 손잡이: window.__demoShots · __demoShotGet
   async shotGet(rel, key) { return window.__demoShotGet ? window.__demoShotGet(rel, key) : { name: '예시.xlsx', data: btoa('PK demo') }; },
   async putMark(id) { const x = (S.puts || []).find(y => y.job_id === id); if (x) x.status = '이미 있음'; demoSave(); },
+  async makerFiles() { if (window.__demoVcFail) throw window.__demoVcFail; return (window.__demoVc || []).filter(x => !x.hid).map(({ data, ...x }) => x).sort((a, b) => a.at < b.at ? 1 : -1); },   // 거래처 명세(설계 95). 시험용 손잡이: window.__demoVc
+  async makerGet(id) { const x = (window.__demoVc || []).find(y => y.id === id); return x ? { name: x.name, sha: x.sha, data: x.data } : null; }, async makerHide(id) { (window.__demoVc || []).find(y => y.id === id).hid = true; return true; },
+  async makerPut(x) { const l = window.__demoVc = window.__demoVc || [], o = l.find(y => y.sha === x.sha), at = new Date(Date.now() + l.length).toISOString(); if (o) { const had = !o.hid; Object.assign(o, { at, hid: false, name: x.name }); return { id: o.id, had }; } l.push({ ...x, id: 'v' + (l.length + 1), size: atob(x.data).length, at }); return { id: l.at(-1).id, had: false }; },
   async days() { if (window.__demoDaysFail) throw new Error('시험: 생산일보 실패'); return { mode: (((S.settings || {}).ledger || {}).day) || '끔', mode2: (((S.settings || {}).ledger || {}).book2 || {}).mode || '끔', rows: (S.days || []).filter(x => x.status !== '취소' || x.kind === '출고').map(x => ({ ...x })) }; },   // 서버 ledger_day_* 와 같은 규칙. 시험용 손잡이: window.__demoDaysFail
   async dayAdd(rows) { if (window.__demoDaysFail) throw new Error('시험: 생산 적기 실패'); S.days = S.days || []; let n = 0; rows.forEach(r => { if (S.days.some(x => x.id === r.id)) return; n++; S.days.push({ ...r, kind: '생산', job_id: null, status: '대기', reasons: [], look: [], result: null, updated_at: new Date().toISOString() }); }); demoSave(); if (window.__demoDayCut) { window.__demoDayCut = false; throw new Error('시험: 답이 끊김'); } return n; },
   async daySet(id, st, o) { const x = (S.days || []).find(y => y.id === id); Object.assign(x, { status: st, reasons: [], look: [], result: null, updated_at: new Date().toISOString() }, o || {}); demoSave(); return st; },
@@ -439,6 +442,8 @@ const CloudAPI = {
   async putView(id) { return CloudAPI.rpc('ledger_put_view', { p_job: id }); },
   async putFile(id, i) { return CloudAPI.rpc('ledger_put_file', { p_job: id, p_i: i }); },
   async shotList() { return (await CloudAPI.rpc('ledger_shot_list', {})) || []; },
+  async makerFiles() { return CloudAPI.rpc('ledger_maker_file_list', {}); }, async makerGet(id) { return CloudAPI.rpc('ledger_maker_file_get', { p_id: id }); }, async makerHide(id) { return CloudAPI.rpc('ledger_maker_file_hide', { p_id: id }); },   // 거래처 명세(설계 95). 서버 051
+  async makerPut(x) { return CloudAPI.rpc('ledger_maker_file_put', { p_name: x.name, p_sha: x.sha, p_data: x.data, p_months: x.months }); },
   async shotGet(rel, key) { return CloudAPI.rpc('ledger_shot_get', { p_rel: rel, p_key: key || null }); },
   async putMark(id) { return CloudAPI.rpc('ledger_put_mark', { p_job: id }); },
   async days() { return CloudAPI.rpc('ledger_day_list', {}); },
@@ -2376,9 +2381,11 @@ function jnList() {
   return `${JN().mode === '시험' ? '<div class="lb">시험 모드: 사본에만 적고 원본 일지는 그대로 둬요.</div>' : ''}${live.concat(show).map(jnRow).join('') || '<div class="lb">아직 자동으로 적은 일지가 없어요. 그날 저녁 7시가 지나면 적어요.</div>'}${done.length > 2 ? `<button class="bt sm" data-a="jnmore" aria-expanded="${GI.all}">${GI.all ? '접기' : `끝난 것 ${done.length}개 모두 보기`}</button>` : ''}`;
 }
 function inCard() {
+  if (D.jnBad && vcView()) { setTimeout(() => vcLoad(), 0); return vcBox(); }
   if (D.jnBad) return '<div class="cd" id="incard"><b>오늘 입고</b><div class="lb">입고 적은 것을 못 읽었어요. 잠시 뒤 다시 열어 주세요.</div></div>';
   const t = GI.id ? '입고 고치기' : GI.ask ? '업무비서 입고 적기' : '입고 적기';
-  return !jnOn() ? '' : `<div class="in0"><div id="inbox">${inAsks()}</div>${LAY ? `<div class="in2" id="incard"><div class="cd ${GI.id || GI.ask ? 'edt' : ''}"><b>${t}</b>${inForm()}</div><div class="cd" id="inlist">${inList()}</div></div>` : `<div class="cd ${GI.id || GI.ask ? 'edt' : ''}" id="incard"><b>${t}</b>${inForm()}<div id="inlist">${inList()}</div></div>`}</div>`;
+  if (vcView()) { setTimeout(() => vcLoad(), 0); return vcBox(); }
+  return !jnOn() ? '' : `<div class="in0">${vcOn() ? vcCard() : ''}<div id="inbox">${inAsks()}</div>${LAY ? `<div class="in2" id="incard"><div class="cd ${GI.id || GI.ask ? 'edt' : ''}"><b>${t}</b>${inForm()}</div><div class="cd" id="inlist">${inList()}</div></div>` : `<div class="cd ${GI.id || GI.ask ? 'edt' : ''}" id="incard"><b>${t}</b>${inForm()}<div id="inlist">${inList()}</div></div>`}</div>`;
 }
 function jnCard() {
   if (D.jnBad) return '<div class="cd" id="jncard"><b>일일생산일지 · 일일업무일지</b><div class="lb">일지 상태를 못 읽었어요. 잠시 뒤 다시 열어 주세요.</div></div>';
@@ -2625,6 +2632,139 @@ async function bookGet(btn, b, say) {
   try { const f = await bookFile(b); saveFile(f); say(`받았어요: ${f.name}${isPhone() ? ' · 폰의 파일 앱(다운로드)에서 누르면 열려요.' : ''}`); }
   catch (e) { say('엑셀을 못 받았어요 · ' + ((e && e.message) || e)); } finally { btn.disabled = false; }
 }
+// ---- 거래처 월별 비교(설계 95): 거래처가 보낸 월별 엑셀과 우리 입고를 견줌. 읽기만 함. 업체 이름·품목 짝은 서버 설정 ledger.maker_cmp 에만. 서버 051·설정이 없으면 안 보임 ----
+const VC_MAX = 5242880, VC_SRC = { d0: '일지', d1: '업무일지', i0: '입고대장', i1: '원료총괄표', app: '앱 입고' };
+const VC = { open: false, list: null, at: 0, err: '', no: false, ym: '', file: '', drop: false, over: false, up: '', say: [], note: '', busy: false, key: '', bad: '', res: null, miss: [], last: '', got: new Map(), rows: new Map(), refs: [], hide: '', n: 0 };
+const vcCfg = () => { const c = putCfg().maker_cmp, t = c ? JSON.stringify(c) : ''; if (VC.raw !== t) { VC.raw = t; VC.cfg = window.MakerCmp && window.XlsRead ? MakerCmp.setup(c) : null; VC.res = null; VC.key = ''; } return VC.cfg; };
+const vcOn = () => (DEMO || !!uid) && !VC.no && !!vcCfg(), vcView = () => TAB === 'book' && BX.tab === 'in' && VC.open && vcOn(), vcSrc = t => VC_SRC[t] || `${bookShort((t[0] === 'b' ? (book2() || {}).name : (putCfg().companies || [])[0]) || '')} 생산일보`.trim();
+const vcName = f => f.name.replace(/\.xlsx?$/i, ''), vcYm = m => `${m.slice(0, 4)}년 ${+m.slice(5)}월`, vcMd = d => `${+d.slice(5, 7)}/${+d.slice(8)}`, vcErr = e => (e && e.message) || String(e);
+const vcUse = () => { const m = new Map(); for (const f of VC.list || []) for (const y of f.months) if (!m.has(y)) m.set(y, f); return m; };   // 달 → 그 달이 든 가장 나중에 올린 파일
+async function vcList() {
+  VC.at = Date.now(); try { VC.list = await API.makerFiles() || []; VC.err = ''; } catch (e) { if (/PGRST202|could not find|does not exist/i.test(`${e && e.code} ${vcErr(e)}`)) VC.no = true; else VC.err = vcErr(e); }
+  if (VC.list && !VC.list.some(f => f.id === VC.file)) VC.file = (VC.list[0] || {}).id || ''; vcDraw();
+}
+async function vcBook(f) {   // 올려 둔 명세 하나. 받은 것이 올린 것과 같은지 지문으로 확인
+  if (VC.got.has(f.id + f.sha)) return VC.got.get(f.id + f.sha); const r = await API.makerGet(f.id); if (!r || !r.data) throw new Error('올린 파일을 못 찾았어요'); const raw = unb64(r.data); if (window.crypto && crypto.subtle && await sha256(raw) !== f.sha) throw new Error('받는 중에 깨졌어요. 다시 눌러 주세요');
+  const o = { raw, book: await vcRead(raw) }; VC.got.set(f.id + f.sha, o); while (VC.got.size > 6) VC.got.delete(VC.got.keys().next().value); return o;
+}
+const vcRead = async raw => { if (XlsRead.isXls(raw)) return XlsRead.book(raw); if (raw[0] === 0x50 && raw[1] === 0x4B) { let z; try { z = await SlipMake.unzip(raw); } catch (e) { throw new Error('엑셀 파일을 읽지 못했어요'); } return XlRead.book(z); } throw new Error('엑셀 파일이 아니에요(.xls 나 .xlsx 만 돼요)'); };
+const vcRest = () => new Promise(r => setTimeout(r, 0));
+async function vcOurs(yms, cfg) {   // 우리 장부에서 필요한 달만. 저장한 때가 바뀐 장부만 다시 읽음 → {ours, other, last, miss, no 일지를 못 읽은 까닭}
+  if (!SK.list || skStale(SK_AGE)) await (SK.busy && SK.p ? SK.p : skList()); if (!SK.list) throw new Error('장부 목록을 못 불러왔어요 · ' + SK.err);
+  const a = monOf(yms[0], -1), z = monOf(yms.at(-1), 1), near = d => d.slice(0, 7) >= a && d.slice(0, 7) <= z, need = new Map([['d0', null], ['d1', null]]), miss = [], out = { d0: [], d1: [] }, tab = new Map(); let last = '';
+  for (const i of cfg.items) for (const [t, s] of i.at) need.set(t, (need.get(t) || new Set()).add(s));
+  for (const [tag, want] of need) {
+    const all = skAll(tag), l = all.filter(b => b.has && (want || b.sheets.some(s => DayBook.journalDays(s.sheet).some(near)))); if (!l.length) { miss.push([tag, all.length && !all.some(b => b.has) ? '파일이 아직 안 올라옴' : want ? '장부가 아직 없음' : '그 달 시트가 없음']); continue; }
+    for (const b of l) {
+      const k = [b.rel, b.file_at, want ? '' : a + z].join('|'); let r = VC.rows.get(k);
+      if (!r) try {
+        const x = await xlBook(b); await vcRest(); r = { rows: [], tab: new Map(), last: '', gone: [] }; let n = 0;
+        if (want) for (const i of cfg.items) for (const [t, s, m] of i.at) { if (t !== tag) continue; const nm = x.names.find(y => MakerCmp.sq(y) === s); if (!nm) { r.gone.push(s); continue; } r.tab.set(i.n + '|' + s, MakerCmp.table(x, nm, m, i)); if (++n % 4 === 0) await vcRest(); }
+        else for (const s of x.names) { const d = DayBook.journalDays(s).filter(near); if (!d.length) continue; if (d.at(-1) > r.last) r.last = d.at(-1); r.rows.push(...(tag === 'd0' ? MakerCmp.journalSheet : MakerCmp.workSheet)(x, s, cfg)); if (++n % 12 === 0) await vcRest(); }
+        for (const o of VC.rows.keys()) if (o.startsWith(b.rel + '|')) VC.rows.delete(o); VC.rows.set(k, r);
+      } catch (e) { miss.push([tag, vcErr(e)]); continue; }
+      if (r.gone.length && b === l[0]) miss.push([tag, `'${r.gone.join("', '")}' 시트를 못 찾음`]); if (tag === 'd0' && r.last > last) last = r.last; if (!want) out[tag].push(...r.rows.map(x => ({ ...x, rel: b.rel }))); for (const [id, v] of r.tab) tab.set(id + '|' + b.rel, { tag, rel: b.rel, rows: v });
+    }
+  }
+  const d1 = MakerCmp.workLast(out.d1), other = new Map(cfg.items.map(i => [i.n, [{ src: 'd1', rows: d1.filter(x => x.item === i) }, ...[...new Set(i.at.map(x => x[0]))].map(t => ({ src: t, rows: [...tab].filter(([id, v]) => v.tag === t && id.startsWith(i.n + '|')).flatMap(([, v]) => v.rows.map(x => ({ ...x, rel: v.rel }))) }))]]));
+  const no = miss.find(x => x[0] === 'd0'); return { ours: MakerCmp.joinIn(out.d0, D.jnBad ? [] : MakerCmp.appIn(JN().ins, cfg)), other, last, miss: miss.filter(x => x !== no), no: no && no[1] };
+}
+async function vcLoad(force) {   // 비교 화면이 열려 있을 때만. 명세·우리 장부·앱 입고가 바뀌었을 때만 다시 견줌
+  if (!vcView() || VC.busy) return; const cfg = vcCfg(); VC.busy = true; vcDraw();
+  try {
+    if (!VC.list || force) await vcList(); if (!VC.list || VC.no) return; const use = vcUse(), yms = [...use.keys()].sort(); if (!yms.length) { VC.res = null; VC.key = ''; VC.bad = ''; return; } if (!yms.includes(VC.ym)) VC.ym = yms.at(-1);
+    if (!SK.list || skStale(SK_AGE)) await (SK.busy && SK.p ? SK.p : skList());
+    const key = JSON.stringify([yms.map(y => use.get(y).id), (SK.list || []).map(b => b.file_at), JN().ins.map(x => [x.id, x.day, x.item, x.qty, x.unit, x.maker, x.gone])]); if (key === VC.key && !force) return; VC.bad = '';
+    const months = []; for (const f of new Set(use.values())) { const b = await vcBook(f); months.push(...MakerCmp.read(b.book, cfg).filter(m => use.get(m.ym) === f)); await vcRest(); } months.sort((a, b) => a.ym < b.ym ? -1 : 1);
+    const o = await vcOurs(yms, cfg); VC.miss = o.miss; VC.last = o.last; if (o.no) throw new Error(`일일생산일지를 못 읽어서 견줄 수 없어요 · ${o.no}`);
+    VC.res = MakerCmp.compare(months, o.ours, o.other, o.last, cfg); VC.key = key;
+  } catch (e) { VC.bad = vcErr(e); VC.res = null; VC.key = ''; } finally { VC.busy = false; vcDraw(); }
+}
+async function vcPut(files) {   // ＋로 고른 것이나 끌어 놓은 것. 하나씩 읽어 확인한 뒤에만 올림
+  const cfg = vcCfg(), l = [...files].slice(0, 12); if (!cfg || !l.length || VC.up) return; VC.say = []; VC.over = false; let ok = '', ms = [];
+  for (const f of l) {
+    VC.up = f.name; vcDraw(); const bad = t => VC.say.push(['am', `${f.name}: ${t}`]);
+    try {
+      if (!/\.xlsx?$/i.test(f.name)) { bad('엑셀 파일이 아니에요(.xls 나 .xlsx 만 돼요)'); continue; } if (f.size > VC_MAX) { bad('파일이 너무 커요(5MB까지)'); continue; }
+      const raw = new Uint8Array(await f.arrayBuffer()), m = MakerCmp.read(await vcRead(raw), cfg), lines = m.reduce((n, x) => n + x.lines.length, 0); if (!lines) { bad('명세 줄이 하나도 없어요'); continue; } if (!m.some(x => x.lines.some(y => y.item))) { bad('아는 품목이 하나도 없어요. 다른 업체 파일이 아닌지 봐 주세요'); continue; }
+      const r = await API.makerPut({ name: f.name.normalize('NFC').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(-200), sha: await sha256(raw), data: b64(raw), months: m.map(x => x.ym) }); ok = r.id; ms = m.map(x => x.ym); VC.say.push(['ok', `${f.name}: ${r.had ? '이미 올린 파일이라 그대로 써요' : '올렸어요'} · ${m.length > 1 ? `${vcYm(m[0].ym)}부터 ${vcYm(m.at(-1).ym)}까지` : vcYm(m[0].ym)} ${lines}줄`]);
+    } catch (e) { bad(vcErr(e)); }
+  }
+  VC.up = ''; if (ok) { VC.file = ok; VC.ym = ms.at(-1); VC.drop = VC.say.some(x => x[0] === 'am'); while (VC.busy) await new Promise(r => setTimeout(r, 50)); await vcLoad(true); } else vcDraw();
+}
+// 화면
+const vcQ = (kg, it) => { const q = kg / it.kg; return bxN(Math.round(q * 1000) / 1000) + it.u; }, vcQ2 = (kg, it) => `${vcQ(kg, it)}${it.u === 'kg' ? '' : `<small>${bxN(kg)}kg</small>`}`, vcSign = (d, it) => !d ? '0' : (d > 0 ? '+' : '−') + vcQ(Math.abs(d), it);
+const vcTag = s => `<span class="vct ${{ 맞음: 'g', '일지 확인': 'b', '날짜 확인': 'b', '수량 다름': 'a' }[s] || 'r'}">${s === '거래처에 없음' ? esc(vcCfg().short) + '에 없음' : s}</span>`, vcTone = r => { const n = r.cells.filter(MakerCmp.isBad).length, k = r.cells.filter(c => c.st !== '맞음' && !MakerCmp.isBad(c)).length; return n ? [`${n}건`, 'a'] : k ? [`확인 ${k}`, 'b'] : r.odd.length || r.plain.length ? ['봐 주세요', 'a'] : ['맞음', 'g']; };
+const vcRef = x => { if (!x || !x.rel) return ''; VC.refs.push({ rel: x.rel, sheet: x.sheet }); return `<button class="bt sm" data-a="vcsee" data-i="${VC.refs.length - 1}">${esc(vcSrc(x.src))} 보기</button>`; };
+function vcLine(p, c) {   // 줄 하나가 어떻게 다른지
+  const it = c.item, me = esc(vcCfg().short), a = p.j[0], x = p.o[0], day = l => [...new Set(l.map(y => vcMd(y.day)))].join('·'), q = l => l.length > 1 ? `${vcQ(l.reduce((t, y) => t + y.kg, 0), it)}(${l.map(y => vcQ(y.kg, it)).join('+')})` : l[0].kg == null ? '수량 모름' : vcQ(l[0].kg, it), src = l => [...new Set(l.map(y => vcSrc(y.src)))].join('·');
+  if (p.ok) return `<div>${day(p.j)} ${me} ${q(p.j)} · 우리 ${q(p.o)}</div>`; const d = `<b>${day(a ? p.j : p.o)}</b> `, jn = x && esc(vcSrc(x.src)), note = x && /확인\s*필요|실수량/.test(x.note || '') ? `<div class="lb">${jn} 비고: ${esc(x.note)}</div>` : '', from = x || p.a[0];
+  const t = p.st === '날짜 확인' ? `${me}·우리 모두 ${q(p.j)}인데 날짜가 ${p.far}일 달라요 (우리 ${day(p.o)})` : p.st === '일지 확인' ? a ? `${me} ${q(p.j)}, ${esc(src(p.a))}도 ${q(p.j)}. ${x ? `${jn}에는 ${q(p.o)}로 적힘` : '일지에는 빠짐'}` : `${jn}에만 ${q(p.o)}. ${me}에도 다른 장부에도 없어 두 번 적힌 것인지 봐 주세요`
+    : p.st === '수량 다름' ? `${me} ${q(p.j)} · 우리 ${q(p.o)} (${esc([...new Set([vcSrc(x.src), ...p.b.map(y => vcSrc(y.src))])].join('·'))})${p.a.length ? `. ${esc(src(p.a))}에는 ${q(p.j)}` : ''}` : p.st === '우리 기록 없음' ? `${me} ${q(p.j)} · ${p.wait ? `${esc(vcSrc(p.wait.src))}에 '입고 예정'만 있음` : p.late ? `일지가 ${vcMd(VC.last)}까지만 적힘` : '우리 장부에 없음'}` : `우리 ${q(p.o)} (${esc([...new Set([vcSrc(x.src), ...p.b.map(y => vcSrc(y.src))])].join('·'))}) · ${me}에 없음`;
+  return `<div>${d}${t}${note} ${vcRef(x && x.rel ? x : from && from.rel ? from : p.wait)}</div>`;
+}
+function vcWhy(c) { const l = c.lines, bad = l.filter(p => !p.ok); if (!bad.length) return `<div class="lb">${[...new Set(l.flatMap(p => p.j.map(x => vcMd(x.day))))].join(' · ')}</div>`; return [...bad, ...l.filter(p => p.ok)].map(p => vcLine(p, c)).join('') + (c.won ? `<div class="lb">우리 수량이 맞다면 ${bxN(Math.abs(Math.round(c.won)))}원 ${c.won > 0 ? '많이' : '적게'} 청구됨 (부가세 별도)</div>` : ''); }
+function vcTable(r) {
+  const me = esc(vcCfg().short), ord = ['수량 다름', '우리 기록 없음', '거래처에 없음', '날짜 확인', '일지 확인', '맞음'], l = [...r.cells].sort((a, b) => ord.indexOf(a.st) - ord.indexOf(b.st)), nm = c => c.name && c.name !== c.item.n ? `<small>${me} 이름: ${esc(c.name)}</small>` : '', df = c => `<span class="${Math.abs(c.maker - c.our) > .01 ? 'vcd' : ''}">${vcSign(c.maker - c.our, c.item)}</span>`;
+  if (LAY) return `<div class="tblw"><table class="intb vcb"><thead><tr><th>품목</th><th class="n">${me}이 보낸 양</th><th class="n">우리 입고</th><th class="n">차이</th><th>결과</th><th>어디가 다른지</th></tr></thead><tbody>${l.map(c => `<tr data-vc="${esc(c.item.n)}"><td><b>${esc(c.item.n)}</b>${nm(c)}</td><td class="n">${vcQ2(c.maker, c.item)}</td><td class="n">${vcQ2(c.our, c.item)}</td><td class="n">${df(c)}</td><td>${vcTag(c.st)}</td><td class="vcw">${vcWhy(c)}</td></tr>`).join('')}</tbody></table></div>`;
+  const good = l.filter(c => c.st === '맞음'); return l.filter(c => c.st !== '맞음').map(c => `<div class="vcc" data-vc="${esc(c.item.n)}"><div class="vch"><b>${esc(c.item.n)}</b>${vcTag(c.st)}</div><div class="vcv"><span><small>${me}</small>${vcQ(c.maker, c.item)}</span><span><small>우리</small>${vcQ(c.our, c.item)}</span><span><small>차이</small>${df(c)}</span></div><div class="vcw">${vcWhy(c)}</div></div>`).join('') + (good.length ? `<div class="vcc"><div>${vcTag('맞음')}</div>${good.map(c => `<div class="vcg"><span>${esc(c.item.n)}</span><b>${vcQ(c.maker, c.item)}</b></div>`).join('')}</div>` : '');
+}
+function vcMonths() {
+  const use = vcUse(), yr = VC.ym.slice(0, 4), yrs = [...new Set([...use.keys()].map(y => y.slice(0, 4)))].sort(), R = VC.res; if (!yr) return '';
+  return `${yrs.length > 1 ? `<div class="chips" role="group" aria-label="해 고르기">${yrs.map(y => `<button class="fc ${y === yr ? 'on' : ''}" data-a="vcyr" data-v="${y}" aria-pressed="${y === yr}">${y}년</button>`).join('')}</div>` : ''}<div class="vcm" role="group" aria-label="${yr}년 달 고르기">${[...Array(12)].map((_, i) => { const y = `${yr}-${String(i + 1).padStart(2, '0')}`, r = R && R.get(y), t = !use.has(y) ? ['없음', 'n'] : r ? vcTone(r) : ['…', 'n']; return `<button data-a="vcmon" data-v="${y}" class="${y === VC.ym ? 'on' : ''}" aria-pressed="${y === VC.ym}" ${use.has(y) ? '' : 'disabled'}>${i + 1}월<small class="${t[1]}">${t[0]}</small></button>`; }).join('')}</div>`;
+}
+function vcDrop() {
+  if (!VC.drop) return ''; const say = VC.say.map(([c, t]) => `<div class="${c === 'ok' ? 'good' : 'warn'}">${esc(t)}</div>`).join('');
+  return `<div class="vcz ${VC.over ? 'ov' : ''}" id="vcz">${VC.up ? `<b>${esc(VC.up)}</b><div class="lb" role="status">읽고 올리는 중…</div>` : `<button class="vcp" data-a="vcpick" aria-label="파일 고르기">＋</button><b>${isPhone() ? '＋를 눌러 엑셀 파일을 고르세요' : '＋를 눌러 고르거나, 파일을 여기로 끌어다 놓으세요'}</b><div class="lb">${esc(vcCfg().short)}에서 온 월별 엑셀(.xls, .xlsx). 여러 개도 돼요.</div>`}</div>${say ? `<div role="status" class="vcs">${say}</div>` : ''}`;
+}
+function vcHtml() {
+  VC.refs = []; const cfg = vcCfg(), me = esc(cfg.short), r = VC.res && VC.res.get(VC.ym), none = VC.list && !VC.list.length, n = s => r.cells.filter(c => s.includes(c.st)).length, box = (c, t, v) => `<div class="${c}"><small>${t}</small><b>${v}</b></div>`;
+  const body = VC.err ? `<div class="warn">올린 파일 목록을 못 불러왔어요 · ${esc(VC.err)} <button class="bt sm" data-a="vcre">다시</button></div>` : none ? `<div class="lb">아직 올린 파일이 없어요. [${me} 엑셀 올리기]로 월별 엑셀을 올리면 우리 입고와 견줘요.</div>` : VC.bad ? `${vcMonths()}<div class="warn" role="alert">${esc(VC.bad)} <button class="bt sm" data-a="vcre">다시</button></div>` : !r ? `${VC.list ? vcMonths() : ''}<div class="lb" role="status">우리 장부를 읽고 견주는 중…</div>`
+    : `${vcMonths()}<div class="vck">${box('g', '맞음', n(['맞음']) + '품목')}${box('a', '수량 다름', n(['수량 다름']) + '품목')}${box('r', '한쪽에만 있음', n(['우리 기록 없음', '거래처에 없음']) + '품목')}${box('b', '일지 확인', n(['일지 확인', '날짜 확인']) + '품목')}${box('', `${+VC.ym.slice(5)}월 ${me} 청구(부가세 별도)`, bxN(Math.round(r.amt)) + '원')}</div>
+    ${VC.miss.length ? `<div class="warn">못 본 장부가 있어요. 그 장부에만 있는 입고는 '우리 기록 없음'으로 나올 수 있어요: ${VC.miss.map(([t, w]) => esc(`${vcSrc(t)}(${w})`)).join(', ')}</div>` : ''}${r.odd.length ? `<div class="warn">${me} 파일에서 봐 주세요: ${r.odd.map(esc).join(' / ')}</div>` : ''}${r.plain.length ? `<div class="warn">짝을 모르는 품목이라 못 견줬어요: ${r.plain.map(x => esc(`${x.name} ${x.kg == null ? '' : bxN(x.kg) + (x.ours ? '' : 'kg')}${x.ours ? '(우리 일지)' : ''}`)).join(', ')}</div>` : ''}
+    ${vcTable(r)}${r.skipped.length ? `<div class="lb">견주지 않은 줄: ${r.skipped.map(x => esc(`${vcMd(x.day)} ${x.name}`)).join(', ')}</div>` : ''}<div class="lb">${esc(vcName(vcUse().get(VC.ym) || { name: '' }))} 파일과 ${vcMd(VC.last)}까지 적힌 일일생산일지를 견줬어요. 일지가 다르거나 없으면 생산일보·업무일지·입고대장·원료총괄표에서 찾은 것을 함께 보여 줘요. 보기만 하고 장부는 안 고쳐요.</div>`;
+  return `<div class="inh"><b>${me} 월별 비교</b><span class="chips"><button class="bt sm" data-a="vcback">입고 적기로</button><button class="bt sm bp" data-a="vcup" aria-expanded="${VC.drop}">${me} 엑셀 올리기</button></span></div>${vcDrop()}${body}`;
+}
+const vcBox = () => `<section class="cd in0" id="vcv" aria-label="월별 비교">${vcHtml()}</section>`;
+function vcBar() { return `<section class="cd xf2" id="vcx" aria-label="거래처 엑셀">${vcBarHtml()}</section>`; }
+function vcBarHtml() {
+  const l = VC.list || [], f = l.find(x => x.id === VC.file) || l[0], me = esc(vcCfg().short); if (!f) return `<div class="xfr"><b>${me} 엑셀</b><span class="lb">${VC.list ? '올린 파일이 없어요' : '불러오는 중…'}</span></div>`;
+  return `<div class="xfr"><b>${me} 엑셀</b>${l.length > 1 ? `<select class="xfs" id="vcsel" aria-label="${me} 엑셀 고르기">${l.map(x => `<option value="${esc(x.id)}" ${x === f ? 'selected' : ''}>${esc(vcName(x))} (${tm(x.at)})</option>`).join('')}</select>` : `<span class="xfn">${esc(vcName(f))}</span>`}<span class="lb">${tm(f.at)} 올림 · ${xfSize(f.size)}</span><div class="xfb"><button class="bt" data-a="vcprev">미리보기</button><button class="bt" data-a="vcget">다운로드</button><button class="bt" data-a="vcsend">카톡 보내기</button><button class="bt ${VC.hide === f.id ? 'br' : ''}" data-a="vchide">${VC.hide === f.id ? '정말 빼기' : '이 파일 빼기'}</button></div></div><div class="lb" role="status" ${VC.note ? '' : 'hidden'}>${esc(VC.note)}</div>`;
+}
+const vcCard = () => { if (!VC.list && !VC.at) setTimeout(() => vcList(), 0); const f = (VC.list || [])[0]; return `<div class="cd vce" id="vce"><div><b>${esc(vcCfg().short)} 월별 비교</b><div class="lb">${esc(vcCfg().short)}에서 보낸 월별 엑셀과 우리 입고를 견줘요${f ? ` · 마지막 파일 ${esc(vcName(f))}` : ''}</div></div><button class="bt bp" data-a="vcopen">비교 보기</button></div>`; };
+function vcDraw() {   // 바뀐 데만. 누르던 자리는 그대로
+  const put = (id, h) => { const e = $(id); if (!e || e._h === h) return; const a = document.activeElement, f = e.contains(a) ? { ...a.dataset, id: a.id } : null; e._h = h; e.innerHTML = h; if (f) { const x = f.id ? $(f.id) : f.a && [...e.querySelectorAll(`[data-a="${f.a}"]`)].find(y => y.dataset.v === f.v && y.dataset.i === f.i); if (x) x.focus({ preventScroll: true }); } };
+  if (!vcOn()) { if ($('vcv') || $('vce')) render(); return; } if ($('vcv')) { put('vcv', vcHtml()); put('vcx', vcBarHtml()); } else if ($('vce') && VC.list) { const f = VC.list[0], e = $('vce').querySelector('.lb'); if (e && f) e.textContent = `${vcCfg().short}에서 보낸 월별 엑셀과 우리 입고를 견줘요 · 마지막 파일 ${vcName(f)}`; }
+}
+const vcNote = t => { VC.note = t; vcDraw(); }, vcShut = () => { VC.open = false; VC.drop = false; VC.say = []; VC.hide = ''; VC.note = ''; render(); const e = document.querySelector('[data-a=vcopen]'); if (e) e.focus({ preventScroll: true }); };
+const vcFile = (f, o) => new File([o.raw], f.name, { type: /x$/i.test(f.name) ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : 'application/vnd.ms-excel' });
+let VP = null;   // 거래처 엑셀 미리보기 창
+function vcShow() {
+  const v = VP, t = (() => { try { const c = v.book.cells(v.sheet); let n = 1; for (const x of c.cells.values()) if (x.k && x.r > n) n = x.r; return XlRead.table(v.book, v.sheet, { rows: Array.from({ length: Math.min(n, 3000) }, (_, i) => i + 1).filter(r => !c.hideR.has(r)) }); } catch (e) { return null; } })();
+  $('sh').innerHTML = `<h2 id="shT" style="margin:0;font-size:18px;overflow-wrap:anywhere">${esc(vcName(v.f))}</h2><div class="lb">올린 엑셀을 그대로 읽어 보여요. 보기만 해요.</div><div class="xlbar"><select id="vcsh" aria-label="시트 고르기">${v.book.names.map(n => `<option ${n === v.sheet ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div><div class="vcx" tabindex="0" aria-label="엑셀 표">${t ? t.html : '<div style="padding:12px">빈 시트예요.</div>'}</div><div class="btns"><button class="bt bp" data-a="vcget">다운로드</button><button class="bt" data-a="close">닫기</button></div><div class="lb" id="shMsg" role="status"></div>`; $('sh').scrollTop = 0;
+}
+async function vcClick(a, b) {
+  const f = (VC.list || []).find(x => x.id === VC.file) || (VC.list || [])[0], v = b.dataset.v; if (a !== 'vchide' && VC.hide) { VC.hide = ''; vcDraw(); }
+  if (a === 'vcopen') { VC.open = true; VC.drop = !!VC.list && !VC.list.length; render(); try { window.scrollTo(0, 0); } catch (e) {} const e = document.querySelector('[data-a=vcback]'); if (e) e.focus({ preventScroll: true }); await vcLoad(); if (VC.list && !VC.list.length && !VC.drop) { VC.drop = true; vcDraw(); } return; }
+  if (a === 'vcback') { vcShut(); return; } if (a === 'vcup') { VC.drop = !VC.drop; VC.say = []; vcDraw(); const e = document.querySelector('.vcp'); if (e) e.focus({ preventScroll: true }); return; }
+  if (a === 'vcpick') { if (!VC.up) $('vcFile').click(); return; } if (a === 'vcre') { VC.err = VC.bad = ''; SK.at = 0; await vcLoad(true); return; }
+  if (a === 'vcmon') { VC.ym = v; const u = vcUse().get(v); if (u) VC.file = u.id; vcDraw(); return; } if (a === 'vcyr') { const l = [...vcUse().keys()].filter(y => y.startsWith(v)).sort(); VC.ym = l.at(-1); const u = vcUse().get(VC.ym); if (u) VC.file = u.id; vcDraw(); return; }
+  if (a === 'vcsee') { const x = VC.refs[+b.dataset.i]; if (x) await openXl(x); return; } if (!f) return;
+  if (a === 'vchide') { if (VC.hide !== f.id) { VC.hide = f.id; vcDraw(); return; } VC.hide = ''; try { await API.makerHide(f.id); VC.key = ''; VC.res = null; VC.note = `'${vcName(f)}'을 뺐어요. 같은 파일을 다시 올리면 되살아나요.`; } catch (e) { VC.note = '못 뺐어요: ' + vcErr(e); } await vcLoad(true); return; }
+  const say = sheetOpen() ? shSay : vcNote; b.disabled = true;
+  try {
+    say('파일을 받는 중…'); const o = await vcBook(f), file = vcFile(f, o);
+    if (a === 'vcprev') { vcNote(''); xlDrop(); svDrop(); LV = null; cur = { vc: true }; VP = { f, book: o.book, sheet: o.book.names.find(n => MakerCmp.ymOf(n) === VC.ym) || o.book.names[0] }; vcShow(); $('sheet').classList.add('on'); }
+    else if (a === 'vcget') { saveFile(file); say(`받았어요: ${file.name}`); }
+    else if (a === 'vcsend') { if (isPhone() && canSend(file)) { say(''); try { await navigator.share({ files: [file] }); } catch (e) { if (e && e.name !== 'AbortError') say('보내기 창을 못 열었어요. [다운로드]로 받아 카톡에서 보내 주세요.'); } } else say(isPhone() ? '[다운로드]한 뒤 폰의 파일 앱에서 이 파일을 카톡으로 공유하세요.' : '[다운로드]로 받은 파일을 카톡 대화창에 끌어다 놓으세요.'); }
+  } catch (e) { say('못 했어요: ' + vcErr(e)); } finally { b.disabled = false; }
+}
+document.addEventListener('change', e => { const t = e.target; if (!t) return; if (t.id === 'vcFile') { const l = [...t.files]; t.value = ''; if (l.length) vcPut(l); } else if (t.id === 'vcsel') { VC.file = t.value; VC.hide = ''; VC.note = ''; vcDraw(); } else if (t.id === 'vcsh' && VP) { VP.sheet = t.value; vcShow(); const s = $('vcsh'); if (s) s.focus(); } });
+// 끌어 놓기: 비교 화면이면 어디에 놓아도 받음. 막지 않으면 브라우저가 화면을 그 파일로 바꿔 버림
+const vcHas = e => !!(e.dataTransfer && [...(e.dataTransfer.types || [])].includes('Files'));
+for (const ev of ['dragenter', 'dragover']) window.addEventListener(ev, e => { if (!vcView() || sheetOpen() || !vcHas(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = VC.up ? 'none' : 'copy'; if (!VC.over && !VC.up) { VC.over = true; VC.drop = true; vcDraw(); } });
+window.addEventListener('dragleave', e => { if (VC.over && !e.relatedTarget) { VC.over = false; vcDraw(); } });
+window.addEventListener('drop', e => { if (!vcHas(e) || !vcView()) return; e.preventDefault(); if (sheetOpen()) return; VC.over = false; VC.drop = true; const l = [...e.dataTransfer.files]; if (l.length) vcPut(l); else { VC.say = [['am', '파일을 못 받았어요. ＋를 눌러 골라 주세요.']]; vcDraw(); } });
 // ---- 원본 엑셀 묶음(설계 91): 장부가 있는 화면마다 같은 한 줄. 미리보기·열기·다운로드·카톡 보내기. 새 장부 화면도 xfBar 만 붙임 ----
 // xfBar(자리, [{tag, sheet, name}] 또는 그것을 주는 함수, 처음 골라질 tag). sheet = 미리보기에서 처음 보일 시트, name = 아직 안 올라왔을 때 보일 이름
 const XF = { at: {}, sel: {}, msg: {} };
@@ -3331,7 +3471,7 @@ const bxFiles = k => () => {   // 단추마다 붙일 원본 엑셀(설계 91). 
 function renderBook() {
   if (bookView()) return '<div id="bkb"></div>'; const k = BX.tab, box = '<div id="bkb"></div>';
   const how = `<div class="dys bxk" role="group" aria-label="생산 보는 법">${[['date', '날짜별'], ['item', '제품별']].map(([v, n]) => `<button data-a="bxmk" data-v="${v}" class="${v === BX.mk ? 'on' : ''}" aria-pressed="${v === BX.mk}">${n}</button>`).join('')}</div>`;
-  return `${mkBox()}<div class="chips intabs" id="intabs" role="group" aria-label="장부 고르기">${bxBar()}</div>${xfBar(k, bxFiles(k))}${['make', 'sum'].includes(k) ? `<div id="npedits">${npEdits()}</div>` : ''}${k === 'make' ? how + (BX.mk === 'item' ? box : dayCard()) : k === 'in' ? inCard() : k === 'sum' ? box : (k === 'out' ? plCard() : k === 'fr' ? frCard() : jnCard()) + box}`;
+  return `${mkBox()}<div class="chips intabs" id="intabs" role="group" aria-label="장부 고르기">${bxBar()}</div>${k === 'in' && vcView() ? vcBar() : xfBar(k, bxFiles(k))}${['make', 'sum'].includes(k) ? `<div id="npedits">${npEdits()}</div>` : ''}${k === 'make' ? how + (BX.mk === 'item' ? box : dayCard()) : k === 'in' ? inCard() : k === 'sum' ? box : (k === 'out' ? plCard() : k === 'fr' ? frCard() : jnCard()) + box}`;
 }
 const bxSeg = () => bxCos().length < 2 ? '' : `<div class="dys" role="group" aria-label="회사">${bxCos().map(([k, n]) => `<button data-a="bxco" data-v="${k}" class="${k === BX.co ? 'on' : ''}" aria-pressed="${k === BX.co}">${esc(n)}</button>`).join('')}</div>`;
 const bxRe = '<button class="bt sm" data-a="bxre">다시</button>';
@@ -4265,7 +4405,7 @@ const askOff = () => { const e = $('shask'); if (e) e.remove(); };
 let HW = 0, HT = false, HN = 0;   // HW 칸을 빼는 중 · HT 뒤로 가기를 받은 뒤 아직 안 누름(이때 넣은 칸은 크롬이 건너뛰어서 누를 때까지 기다림) · HN 빼기 되풀이 수
 const histNow = () => { const x = history.state; return (x && x.sheet) || 0; };
 const innerView = () => SV && SV.from === 'slips' ? 'slips' : cur && cur.link && LK && LK.pick ? 'link' : cur && cur.books && BK.open ? 'books' : cur && cur.xl && XV && XV.book ? 'xl' : '';
-const sheetDepth = () => (jobView() || bookView() ? 1 : 0) + (!sheetOpen() ? 0 : writing() ? 3 : innerView() ? 2 : 1);   // 모바일에서 건 하나를 보는 화면도 한 칸.   // 적는 창은 연달아 눌러도 묻기에 머물게 셋
+const sheetDepth = () => (jobView() || bookView() || vcView() ? 1 : 0) + (!sheetOpen() ? 0 : writing() ? 3 : innerView() ? 2 : 1);   // 모바일에서 건 하나를 보는 화면도 한 칸.   // 적는 창은 연달아 눌러도 묻기에 머물게 셋
 function histSync() {
   if (HW) return;
   const want = sheetDepth(), n = histNow(); if (!want) HT = false; if (n === want) { HN = 0; return; }
@@ -4275,7 +4415,7 @@ function histSync() {
   } catch (e) {}
 }
 function stepBack() {   // 화면의 [뒤로]·[취소]·[← 목록]·[닫기]와 같은 동작
-  if (!sheetOpen()) { if (jobView()) { PV.open = null; render(); } else if (bookView()) bxShut(); return; }
+  if (!sheetOpen()) { if (jobView()) { PV.open = null; render(); } else if (bookView()) bxShut(); else if (vcView()) vcShut(); return; }
   const v = innerView();
   if (v === 'slips') { const j = D.jobs.find(x => String(x.id) === String(SV.j.id)); svDrop(); if (j) openSlips(j); else closeSheet(); }
   else if (v === 'link') { if (!LK.saving) { LK.pick = null; drawLink(); } }
@@ -4319,6 +4459,7 @@ document.addEventListener('click', async e => {
   if (a === 'ingo') { bookGo(b.dataset.v); return; }
   if (/^(hd|mc)/.test(a)) { dashClick(a, b); return; }
   if (/^hs/.test(a)) { hsClick(a, b); return; }
+  if (/^vc/.test(a)) { await vcClick(a, b); return; }
   if (a === 'chkgo') { FILTER = '전체'; go('pending', () => { if (PV_CHK[b.dataset.v]) PV.chk = b.dataset.v; }); return; }
   if (/^tw/.test(a)) { await twClick(a, b); return; }
   if (/^cg/.test(a)) { await chgClick(a, b); return; }
