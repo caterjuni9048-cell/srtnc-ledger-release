@@ -62,7 +62,7 @@ function freshJobs(list) {
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.50.1';
+const APP_VERSION = '0.51.0';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -205,6 +205,9 @@ const DemoAPI = {
   async plantView(id) { return demoPutView(id); }, async plantFile(id, i) { return this.putFile(id, i); },
   async journals() { if (window.__demoJnFail) throw new Error('시험: 일지 실패'); const g = (S.settings || {}).ledger || {}; return { mode: (g.journal_since && g.journal) || '끔', since: g.journal_since || null, ins: (S.ins || []).filter(x => !x.gone).map(x => ({ ...x })), rows: (S.journals || []).map(x => ({ ...x })) }; },   // 서버 ledger_journal_* 와 같은 규칙. 시험용 손잡이: window.__demoJnFail
   async inAdd(rows) { if (window.__demoJnFail) throw new Error('시험: 입고 적기 실패'); S.ins = S.ins || []; let n = 0; rows.forEach(r => { if (S.ins.some(x => x.id === r.id)) return; n++; S.ins.unshift({ ...r }); }); demoSave(); if (window.__demoInCut) { window.__demoInCut = false; throw new Error('시험: 답이 끊김'); } return n; },
+  async inEdit(id, r, at) { if (window.__demoJnFail) throw new Error('시험: 고치기 실패'); const x = (S.ins || []).find(y => y.id === id); if (!x || x.gone) throw new Error('이미 지운 입고예요'); if (['day', 'factory', 'item', 'maker', 'qty', 'unit', 'memo', 'kind'].every(k => (x[k] || '') === (r[k] || ''))) return false; if ((x.at || null) !== (at || null)) throw new Error('그 사이 이 입고가 바뀌었어요. 새로 읽은 내용을 보고 다시 고쳐 주세요'); Object.assign(x, r, { at: new Date().toISOString() }); demoSave(); return true; },
+  async inTasks() { if (window.__demoInqFail) throw new Error('시험: 업무비서 입고 실패'); return S.inq ? JSON.parse(JSON.stringify(S.inq)) : { on: false, asks: [], from: {} }; },   // 서버 ledger_in_tasks_* 의 모양만(셈은 서버에)
+  async inTask(task, key, act, look, row) { const x = S.inq.asks.find(y => y.task === task && y.key === key); if (!x || x.look !== look) throw new Error('그 사이 업무비서 내용이 바뀌었어요. 새로 읽은 내용을 보고 다시 눌러 주세요'); if (act === '적기') { await this.inAdd([row]); S.inq.from[row.id] = true; } S.inq.asks = S.inq.asks.filter(y => y !== x); (window.__demoInAct = window.__demoInAct || []).push(act); demoSave(); return true; },
   async inDrop(id) { const x = (S.ins || []).find(y => y.id === id); if (x) x.gone = true; demoSave(); return !!x; },
   async journalAsk(id) { const x = (S.journals || []).find(y => y.id === id); Object.assign(x, { status: '대기', reasons: [] }); demoSave(); return '대기'; },
   async journalView(id) { return demoPutView(id); }, async journalFile(id, i) { return this.putFile(id, i); },
@@ -459,6 +462,9 @@ const CloudAPI = {
   async journals() { return CloudAPI.rpc('ledger_journal_list', {}); },
   async inAdd(rows) { return CloudAPI.rpc('ledger_in_add', { p_rows: rows }); },
   async inDrop(id) { return CloudAPI.rpc('ledger_in_drop', { p_id: id }); },
+  async inEdit(id, row, at) { return CloudAPI.rpc('ledger_in_edit', { p_id: id, p_row: row, p_at: at }); },
+  async inTasks() { return CloudAPI.rpc('ledger_in_tasks_list', {}); },
+  async inTask(task, key, act, look, row) { return CloudAPI.rpc('ledger_in_task_set', { p_task: task, p_key: key, p_act: act, p_look: look, p_row: row }); },
   async journalAsk(id) { return CloudAPI.rpc('ledger_journal_retry', { p_id: id }); },
   async journalView(id) { return CloudAPI.rpc('ledger_journal_view', { p_id: id }); },
   async journalFile(id, i) { return CloudAPI.rpc('ledger_journal_file', { p_id: id, p_i: i }); },
@@ -1759,7 +1765,7 @@ async function loadWorks() {
 }
 async function wkChanged() {   // 작업이 시작되거나 끝났으면 건 상태도 새로. 창이 열려 있거나 입력 중이면 화면은 안 바꿈
   const was = JSON.stringify([D.puts, D.files, D.fix]); await loadPuts(); await loadFixes(); await loadFiles(D.jobs.map(j => j.id));
-  await Promise.all([loadDays(), loadJournals(), loadFreights(), loadPlants(), loadMarks()]); if (TAB === 'book' && !sheetOpen()) { drawDays(); drawJournals(); drawFreights(); drawPlants(); }
+  await Promise.all([loadDays(), loadJournals(true), loadFreights(), loadPlants(), loadMarks()]); if (TAB === 'book' && !sheetOpen()) { drawDays(); drawJournals(); drawFreights(); drawPlants(); }
   if (JSON.stringify([D.puts, D.files, D.fix]) !== was && !sheetOpen() && !picking() && ['home', 'pending', 'history'].includes(TAB)) render();
 }
 if (!BOARD) setInterval(() => { if (document.visibilityState === 'hidden' || (!DEMO && !uid)) return; if (Date.now() >= WK.next) loadWorks(); else wkDraw(); }, 1000);
@@ -2130,42 +2136,105 @@ async function dayClick(a, b) {
   if (!msg) toast(a === 'dyx' ? (x.status === '들어감' ? '노트북이 생산일보에서 지워요.' : '뺐어요.') : a === 'dym' ? '이미 적은 것으로 표시했어요.' : '다시 걸었어요.');
 }
 // ---- 일일생산일지·일일업무일지(설계 39): 오늘 입고 적기 + 노트북이 적은 날짜별 일지의 상태 ----
-const GI_UNIT = ['톤', '장', '말', '세트', '포', 'kg', '톤백', 'box'], JN = () => D.jn || { mode: '끔', ins: [], rows: [] }, GI0 = () => ({ date: '', fac: '', item: '', qty: '', unit: '', maker: '', memo: '', ids: {}, off: null, more: false, all: false });
-let GI = GI0();
-async function loadJournals() { try { const r = await API.journals(); D.jn = { mode: r.mode, since: r.since, ins: r.ins || [], rows: r.rows || [] }; D.jnBad = false; } catch (e) { D.jnBad = true; } }   // SQL 024 없음 포함: 나머지 화면은 그대로
+const GI_UNIT = ['톤', '장', '말', '세트', '포', 'kg', '톤백', 'box'], JN = () => D.jn || { mode: '끔', ins: [], rows: [] }, GI0 = () => ({ date: '', fac: '', kind: '', item: '', qty: '', unit: '', maker: '', memo: '', own: false, ids: {}, off: null, more: false, all: false, id: null, at: null, ask: null, keep: null });
+// 입고 여섯 칸(설계 88). 품목·업체·공장은 서버 설정 in_items([품목, 단위, 업체, 규격, 종류, 공장들, 더])에만 있음
+const IN_KIND = [['액상', '프라이머·코팅재', /코팅재|코팅제|프라이머|방청제|방지제|구체강화제|액상/], ['지대', '공장별', /지대/], ['원료', '석고·수지', /석고|CSA|수지|실리카|FMC|PP\s*\d|원료|시멘트/i], ['비닐', '튜브·상부·하부', /비닐/], ['바탕조정재', '', /바탕조정/], ['기타', '그 밖의 것', /$/]];
+let GI = GI0(), IV = { mon: '', all: false, open: {} };   // IV = 목록에서 보는 달·전체, 펼친 [다른 지대]
+async function loadJournals(slow) {   // SQL 024 없음 포함: 나머지 화면은 그대로
+  const q = slow && D.inq && !D.inq.bad && Date.now() - D.inq.at < 240e3 ? null : loadInTasks();   // 30초마다 부를 때는 4분에 한 번만(서버가 덜 바쁘게)
+  try { let r = await API.journals(); await q; if (inq().on && Object.keys(inq().from).some(id => !(r.ins || []).some(x => x.id === id))) r = await API.journals(); D.jn = { mode: r.mode, since: r.since, ins: r.ins || [], rows: r.rows || [] }; D.jnBad = false; } catch (e) { D.jnBad = true; }   // 방금 업무비서에서 적힌 줄이 있으면 한 번 더 읽음
+}
 const jnOn = () => !D.jnBad && JN().mode !== '끔', jnLate = x => ['대기', '교체중'].includes(x.status) && ((x.days || []).at(-1) || x.day) < addDay(kstToday(), -1), jnStuck = () => jnOn() ? JN().rows.filter(x => ['확인 필요', '실패'].includes(x.status) || jnLate(x)) : [];   // 하루가 지나도 못 적은 것도 알림
-function inKnown() {   // 고르기 단추: 서버 설정 in_items([품목, 단위, 업체])와 최근 적은 것
-  const seen = new Set(), out = []; for (const [item, unit, maker] of (putCfg().in_items || []).concat(JN().ins.map(x => [x.item, x.unit, x.maker]))) if (item && !seen.has(item)) { seen.add(item); out.push([item, unit, maker || '']); }
-  return out.slice(0, 16);
+// 업무비서 입고(설계 89): 서버가 저절로 적고, 물을 것만 돌려줌
+const inq = () => D.inq || { on: false, asks: [], from: {} };
+async function loadInTasks() { try { const r = await API.inTasks(); D.inq = { on: !!r.on, asks: r.asks || [], from: r.from || {}, at: Date.now() }; } catch (e) { D.inq = { on: false, asks: [], from: {}, bad: !/ledger_in_tasks_list|PGRST202|schema cache/.test(String((e && e.message) || e)), at: 0 }; } }   // SQL 046 전이면 조용히 없음
+const inqN = () => jnOn() ? inq().asks.filter(x => x.ask !== '예정').length : 0;
+const inSet = () => (putCfg().in_items || []).map(([n, u, m, , k, f, more]) => ({ n, u, m: m || '', k: IN_KIND.some(x => x[0] === k) ? k : inGuess(n), f: String(f || '').split(',').map(x => x.trim()).filter(Boolean), more: more === '더' }));
+const inGuess = n => IN_KIND.find(x => x[2].test(String(n)))[0], inKind = x => x.kind || (inSet().find(y => y.n === x.item) || {}).k || inGuess(x.item);
+const inWho = n => (String(n).match(/\(([^()]*)\)\s*$/) || [])[1] || '';   // 바탕조정재(○○)의 ○○
+function inKnown() {   // 고르기 단추: 서버 설정과 최근 적은 것
+  const out = inSet().filter((x, i, l) => l.findIndex(y => y.n === x.n) === i), seen = new Set(out.map(x => x.n));
+  for (const x of JN().ins) if (!seen.has(x.item)) { seen.add(x.item); out.push({ n: x.item, u: x.unit, m: x.maker || '', k: inKind(x), f: [], more: false }); }
+  return out;
 }
+const inKd = () => GI.kind = GI.kind || (IN_KIND.find(x => inKnown().some(y => y.k === x[0])) || IN_KIND[5])[0];
+const inOrig = () => GI.id && JN().ins.find(x => x.id === GI.id);
 function inRow() {   // 적은 칸 → {row} 또는 {why}. 같은 내용을 다시 보내면 같은 번호(두 번 안 들어감)
-  const day = GI.date || kstToday(), q = qtyOf(String(GI.qty).trim()), item = GI.item.trim();
-  if (day > kstToday() || day < addDay(kstToday(), -60)) return { why: '들어온 날은 오늘까지, 60일 안에서 골라 주세요.' };
-  if (!item && !String(GI.qty).trim()) return { why: '' }; if (!item) return { why: '들어온 것을 적어 주세요.' };
-  if (q == null || q > 1e7) return { why: '수량은 0보다 큰 숫자로 적어 주세요.' }; if (!GI_UNIT.includes(GI.unit)) return { why: '단위를 골라 주세요.' };
-  const row = { day, factory: GI.fac, item, maker: GI.maker.trim(), qty: q, unit: GI.unit, memo: GI.memo.trim() }, k = JSON.stringify(row); return { row: { id: GI.ids[k] = GI.ids[k] || newId(), ...row } };
+  const day = GI.date || kstToday(), q = qtyOf(String(GI.qty).trim()), item = GI.item.trim(), o = inOrig();
+  if (day > kstToday() || (day < addDay(kstToday(), -60) && !(o && o.day === day))) return { why: '들어온 날은 오늘까지, 60일 안에서 골라 주세요.' };
+  if (!item && !String(GI.qty).trim()) return { why: '' }; if (!item) return { why: '들어온 것을 골라 주세요.' }; if (!GI.fac) return { why: '어느 공장에 들어왔는지 골라 주세요.' };
+  if (q == null || q > 1e7) return { why: GI.ask && !String(GI.qty).trim() ? '업무비서에 수량이 없어요. 들어온 수량을 적어 주세요.' : '수량은 0보다 큰 숫자로 적어 주세요.' }; if (!GI_UNIT.includes(GI.unit)) return { why: '단위를 골라 주세요.' };
+  const row = { day, factory: GI.fac, item, maker: GI.maker.trim(), qty: q, unit: GI.unit, memo: GI.memo.trim(), kind: inKd() }; if (GI.id) return { row: { id: GI.id, ...row }, same: !!o && Object.keys(row).every(k => k === 'kind' ? inKind(o) === row.kind : k === 'qty' ? Number(o.qty) === q : (o[k] || '') === row[k]) };
+  const k = JSON.stringify(row); return { row: { id: GI.ids[k] = GI.ids[k] || newId(), ...row } };
 }
-const inText = x => `${Ship.md(x.day)} ${facName(x.factory)} · ${x.item} ${Number(x.qty).toLocaleString('ko-KR')}${x.unit}${x.maker ? ` · ${x.maker}` : ''}`;
+const inQty = x => x.qty == null ? '수량 없음' : `${Number(x.qty).toLocaleString('ko-KR')}${x.unit || ''}`, inText = x => `${Ship.md(x.day)} ${x.factory ? facName(x.factory) : '공장 모름'} · ${x.item} ${inQty(x)}${x.maker ? ` · ${x.maker}` : ''}`;
+function inHint() {   // 보이기만 함(지대및액상입고대장: 5,000장 = 1PLT, 1말 = 20kg / 생산일보: 20kg = 1포)
+  const q = qtyOf(String(GI.qty).trim()), k = inKd(), r = (v, u) => `${(Math.round(v * 100) / 100).toLocaleString('ko-KR')}${u}`; if (!q) return '';
+  return k === '지대' && GI.unit === '장' ? r(q / 5000, ' PLT') : k === '액상' && GI.unit === '말' ? r(q * 20, 'kg') : k === '바탕조정재' && GI.unit === 'kg' ? r(q / 20, '포') : '';
+}
 function inLineHtml() {
-  const { row, why } = inRow(); if (!row) return why ? `<div class="warn">${esc(why)}</div>` : '<div class="lb">공장에 들어온 원료나 지대를 하나씩 적어 주세요.</div>';
-  const same = JN().ins.some(x => x.day === row.day && x.factory === row.factory && x.item === row.item);
-  return `<div class="good" id="insum">${esc(inText(row))}</div>${same ? '<div class="warn">이날 이미 적은 줄이 아래에 있어요. 더 들어온 것이면 그대로 적으세요.</div>' : ''}${JN().since && row.day < JN().since ? `<div class="warn">${Ship.md(JN().since)} 전의 일지는 자동으로 고치지 않아요. 적어 두기만 해요.</div>` : ''}`;
+  const { row, why, same } = inRow(), o = inOrig(), was = o ? `<div class="lb">지금 적힌 것: ${esc(inText(o))}${o.memo ? ` · ${esc(o.memo)}` : ''}</div>` : ''; if (!row) return was + (why ? `<div class="warn">${esc(why)}</div>` : '<div class="lb">위에서 고르고 수량을 적어 주세요.</div>');
+  if (GI.id && !o) return '<div class="warn">그 사이 지워진 입고예요. [그만두기]를 눌러 주세요.</div>'; if (same) return was + '<div class="lb">고칠 곳을 바꾸면 저장할 수 있어요.</div>';
+  const dup = !GI.id && JN().ins.some(x => x.day === row.day && x.factory === row.factory && x.item === row.item), h = inHint();
+  return `${was}<div class="good" id="insum">${esc(inText(row))}${h ? ` <small>(${esc(h)})</small>` : ''}</div>${dup ? '<div class="warn">이날 이미 적은 줄이 아래에 있어요. 더 들어온 것이면 그대로 적으세요.</div>' : ''}${JN().since && row.day < JN().since ? `<div class="warn">${Ship.md(JN().since)} 전의 일지는 자동으로 고치지 않아요. 적어 두기만 해요.</div>` : o && (inOld(o) || inOld(row)) ? `<div class="warn">${IN_OLD}</div>` : ''}`;
+}
+const inOld = x => x.day < addDay(kstToday(), -7), IN_OLD = '7일이 지난 날이라 일지는 저절로 안 바뀌어요. 일지도 고칠 것이면 엑셀에서 고쳐 주세요.';   // 노트북 journal_core 의 FIX = 7
+const inFacC = f => `f${Object.keys(Ship.CFG.FACTORY || {}).indexOf(f) + 1}`, inCan = () => { const r = inRow(); return !!r.row && !r.same && !(GI.id && !inOrig()); };
+function inPicks() {   // 고른 종류의 품목 단추
+  const k = inKd(), facs = Object.keys(Ship.CFG.FACTORY || {}), all = inKnown().map((x, i) => ({ ...x, i })).filter(x => x.k === k), own = `<button class="fc dash ${GI.own ? 'on' : ''}" data-a="inown" aria-pressed="${GI.own}">직접 적기</button>`;
+  const btn = (x, f, t) => { const on = !GI.own && GI.item === x.n && (!f || GI.fac === f); return `<button class="fc ${on ? 'on' : ''}" data-a="inpick" data-v="${x.i}" ${f ? `data-f="${esc(f)}"` : ''} aria-pressed="${on}">${esc(t || x.n)}</button>`; };
+  if (k === '지대') return `<div class="inb">${facs.map(f => {
+    const l = all.filter(x => !x.f.length || x.f.includes(f)), more = l.filter(x => x.more), open = IV.open[f] || more.some(x => x.n === GI.item && GI.fac === f), t = x => x.n.replace(/\s*지대(?=\(|$)/, '');
+    return `<div class="inx ${inFacC(f)}" role="group" aria-label="${esc(facName(f))} 지대"><b>${esc(facName(f))}<small>${facName(f) === f ? '' : esc(f)}</small></b><div class="chips">${l.filter(x => !x.more || open).map(x => btn(x, f, t(x))).join('')}${more.length ? `<button class="fc dash" data-a="inopen" data-f="${esc(f)}" aria-expanded="${!!open}">다른 지대 ${open ? '▴' : '▾'}</button>` : ''}</div></div>`;
+  }).join('')}</div><div class="chips">${own}</div>`;
+  if (k === '바탕조정재' && all.length) return `<div class="inb">${all.map(x => { const w = inWho(x.n), z = w && inLast(x.n, w); return `<div class="inx" role="group" aria-label="${esc(w || x.n)}"><b>${esc(w || x.n)}</b><div class="chips">${btn(x)}</div>${z ? `<div class="lb">마지막 입고 ${Ship.md(z.day)} · ${z.q.toLocaleString('ko-KR')}kg (${(z.q / 20).toLocaleString('ko-KR')}포)</div>` : ''}</div>`; }).join('')}</div><div class="chips">${own}</div>`;
+  return all.length ? `<div class="chips" role="group" aria-label="들어온 것 고르기">${all.map(x => btn(x)).join('')}${k === '기타' ? '' : own}</div>` : '';
+}
+const inBook = w => { const b = book2(); return b && b.name.startsWith(w) ? 'b2' : String((putCfg().companies || [])[0] || '').startsWith(w) ? 'a2' : ''; };
+function inLast(item, w) {   // 바탕조정재의 마지막 입고: 앱에 적은 것과 생산일보(읽어 둔 것) 가운데 늦은 날. 못 읽으면 앱 것만
+  const l = JN().ins.filter(x => x.item === item && x.unit === 'kg').map(x => ({ day: x.day, q: Number(x.qty) })), m = BX.bk[inBook(w)];
+  if (m && m.book) for (const n of m.book.names.filter(x => /바탕조정재/.test(x))) for (const r of (bxRows(m, n) || { rows: [] }).rows) if (r.day && r.i > 0) l.push({ day: r.day, q: r.i });
+  return l.sort((a, b) => a.day < b.day ? 1 : -1)[0] || null;
+}
+async function inLastLoad() {   // 바탕조정재 칸을 열 때만 생산일보를 읽음(이미 읽었으면 그대로)
+  if (!window.BookRead) return; try { if (!SK.list) await skList(); for (const t of new Set(inKnown().filter(x => x.k === '바탕조정재').map(x => inBook(inWho(x.n))).filter(Boolean))) await bkRead(t); } catch (e) { return; } if ($('inpicks') && inKd() === '바탕조정재') $('inpicks').innerHTML = inPicks();
 }
 function inForm() {
-  const facs = Object.keys(Ship.CFG.FACTORY || {}); if (!facs.includes(GI.fac)) GI.fac = facs[0] || '';
-  const f = (k, l, more) => `<div class="fm"><label for="in_i${k}">${l}</label><input id="in_i${k}" data-in="${k}" autocomplete="off" value="${esc(GI[k])}" ${more}></div>`;
-  return `<div class="fm"><label for="in_idate">들어온 날</label><input id="in_idate" data-in="date" type="date" max="${kstToday()}" value="${esc(GI.date || kstToday())}"></div>
-  <div class="chips" role="group" aria-label="들어온 공장">${facs.map(x => `<button class="fc ${GI.fac === x ? 'on' : ''}" data-a="infac" data-v="${esc(x)}" aria-pressed="${GI.fac === x}">${esc(facName(x))}</button>`).join('')}</div>
-  ${inKnown().length ? `<div class="chips" role="group" aria-label="들어온 것 고르기">${inKnown().map(([n], i) => `<button class="fc ${GI.item === n ? 'on' : ''}" data-a="inpick" data-v="${i}" aria-pressed="${GI.item === n}">${esc(n)}</button>`).join('')}</div>` : ''}
-  ${f('item', '들어온 것', 'maxlength="80"')}
-  <div class="fm"><label for="in_iqty">수량</label><div class="inq"><input id="in_iqty" data-in="qty" inputmode="decimal" autocomplete="off" class="mono" value="${esc(GI.qty)}"><select id="in_iunit" data-in="unit" aria-label="단위"><option value="">단위</option>${GI_UNIT.map(u => `<option ${GI.unit === u ? 'selected' : ''}>${u}</option>`).join('')}</select></div></div>
-  ${f('maker', '업체', 'maxlength="60" placeholder="모르면 비워 두세요"')}${f('memo', '비고', 'maxlength="100" placeholder="없으면 비워 두세요"')}
-  <div id="inline" role="status">${inLineHtml()}</div><button class="bt bp" id="insave" data-a="insave" ${inRow().row ? '' : 'disabled'}>입고 적기</button>`;
+  const facs = Object.keys(Ship.CFG.FACTORY || {}), k = inKd(), name = GI.own || k === '기타' || (GI.item && !inKnown().some(x => x.k === k && x.n === GI.item)); if (!facs.includes(GI.fac)) GI.fac = GI.ask || GI.id ? '' : facs[0] || '';
+  const f = (k, l, more, hide) => `<div class="fm" ${hide ? 'hidden' : ''}><label for="in_i${k}">${l}</label><input id="in_i${k}" data-in="${k}" autocomplete="off" value="${esc(GI[k])}" ${more}></div>`, sub = x => x[0] !== '바탕조정재' ? x[1] : inKnown().filter(y => y.k === x[0]).map(y => inWho(y.n)).filter(Boolean).join(' / ') || '회사별';
+  const facRow = k === '지대' && !GI.own && !(GI.item && name) ? '<div class="lb">공장 칸 안의 지대를 누르면 공장까지 함께 골라져요.</div>' : `<div class="chips" role="group" aria-label="들어온 공장">${facs.map(x => `<button class="fc ${GI.fac === x ? 'on' : ''}" data-a="infac" data-v="${esc(x)}" aria-pressed="${GI.fac === x}">${esc(facName(x))}</button>`).join('')}</div>`;
+  return `${GI.ask ? `<div class="lb" id="infrom">업무비서에 적힌 것: ${esc(GI.ask.src)}</div>` : ''}<div class="ink" role="group" aria-label="입고 종류">${IN_KIND.map(x => `<button class="${k === x[0] ? 'on' : ''}" data-a="inkind" data-v="${x[0]}" aria-pressed="${k === x[0]}">${['바탕조정재', '기타'].includes(x[0]) ? x[0] : x[0] + ' 입고'}<small>${esc(sub(x))}</small></button>`).join('')}</div>
+  <div class="in22"><div class="fm"><label for="in_idate">들어온 날</label><input id="in_idate" data-in="date" type="date" max="${kstToday()}" value="${esc(GI.date || kstToday())}"></div>${facRow}</div>
+  <div id="inpicks">${inPicks()}</div>${f('item', '들어온 것', 'maxlength="80" placeholder="들어온 것의 이름"', !name)}
+  <div class="in22"><div class="fm"><label for="in_iqty">수량</label><div class="inq"><input id="in_iqty" data-in="qty" inputmode="decimal" autocomplete="off" class="mono" value="${esc(GI.qty)}"><select id="in_iunit" data-in="unit" aria-label="단위"><option value="">단위</option>${GI_UNIT.map(u => `<option ${GI.unit === u ? 'selected' : ''}>${u}</option>`).join('')}</select></div></div>
+  ${f('maker', '업체', 'maxlength="60" placeholder="모르면 비워 두세요"')}</div>${f('memo', '비고', 'maxlength="100" placeholder="없으면 비워 두세요"')}
+  <div id="inline" role="status">${inLineHtml()}</div><div class="insv"><button class="bt bp" id="insave" data-a="insave" ${inCan() ? '' : 'disabled'}>${GI.id ? '고친 내용 저장' : '입고 적기'}</button>${GI.id || GI.ask ? '<button class="bt" data-a="inquit">그만두기</button>' : ''}</div>`;
 }
-function setIn(e) { const t = e.target, k = t && t.dataset && t.dataset.in; if (!k) return; GI[k] = t.value; $('inline').innerHTML = inLineHtml(); $('insave').disabled = !inRow().row; }
+function setIn(e) { const t = e.target, k = t && t.dataset && t.dataset.in; if (!k) return; GI[k] = t.value; $('inline').innerHTML = inLineHtml(); $('insave').disabled = !inCan(); if (k === 'iitem' || k === 'item') xfDraw(); }
+function inAsks() {   // 업무비서에서 온 입고 가운데 준이 볼 것
+  if (inq().bad) return '<div class="cd" id="inasks"><b>업무비서에서 온 입고</b><div class="lb">업무비서 입고를 못 읽었어요. 아래에 적는 것은 그대로 됩니다.</div></div>'; const l = inq().asks; if (!l.length) return '';
+  const b = (x, a, t, c = '') => `<button class="bt sm ${c}" data-a="${a}" data-d="${esc(x.task)}" data-k="${esc(x.key)}" data-v="${esc(t)}">${esc(t)}</button>`, day = x => (x.now || x.base || {}).day, what = v => v ? `${esc(v.item)} <b>${esc(inQty(v))}</b>` : '';
+  const row = x => {
+    const n = x.now || {}, m = x.mine || {}, dup = x.ask === '새것' && x.in_id;
+    const t = x.ask === '예정' ? `<div class="lb">들어올 예정 · ${n.factory ? esc(facName(n.factory)) : '공장 모름'}</div>` : x.ask === '새것' ? `<div class="lb">${n.factory ? esc(facName(n.factory)) : '공장 모름'}${x.src && x.src !== x.raw ? ` · 원문: ${esc(x.src)}` : ''}</div>${dup ? `<div class="inw">이미 적은 ${esc(inText(m))} 과 같은 것 같아요.</div>` : (x.why || []).length ? `<div class="inw">${esc(x.why.filter(t => t !== '수량 없음' || x.why.length > 1).join(' · ') || '수량을 적어 주세요')}</div>` : ''}`
+      : x.ask === '다름' ? `<div class="inw">업무비서가 바뀌었는데 앱에서도 고친 줄이에요.</div><div class="lb">업무비서: ${esc(inText({ ...m, ...n, maker: '' }))}<br>앱: ${esc(inText(m))}</div>` : x.ask === '지운 것' ? `<div class="inw">앱에서 지운 입고인데 업무비서 내용이 바뀌었어요.</div><div class="lb">업무비서: ${esc(inText({ ...m, ...n, maker: '' }))}</div>` : `<div class="inw">업무비서에서 취소되거나 빠졌는데, 앱에서 고친 줄이라 그대로 뒀어요.</div><div class="lb">앱: ${esc(inText(m))}</div>`;
+    const bs = x.ask === '새것' ? (dup ? b(x, 'inans', '같은 것', 'bp') + b(x, 'intake', '따로 적기') : b(x, 'intake', '적기', 'bp')) + b(x, 'inans', '안 적기') : x.ask === '예정' ? '' : b(x, 'inans', '업무비서대로', 'bp') + b(x, 'inans', '앱 그대로');
+    return `<div class="inaq ${x.ask === '예정' ? 'lat' : ''}" data-ask="${esc(x.ask)}"><span class="dt">${Ship.md(day(x))}</span><div>${what(x.ask === '새것' || x.ask === '예정' ? n : m)}${t}</div><div class="chips">${bs}</div></div>`;
+  };
+  const n = inqN(); return `<div class="cd" id="inasks"><div class="pvt"><b>업무비서에서 온 입고</b><span class="lb">${n ? `확인할 것 ${n}개` : '들어올 예정'}</span></div>${l.filter(x => x.ask !== '예정').concat(l.filter(x => x.ask === '예정')).map(row).join('')}</div>`;
+}
+const inMin = () => { const d = addDay(kstToday(), -91), m = d.slice(0, 7); return d.slice(8) === '01' ? m : monOf(m, 1); }, monOf = (m, n) => { const [y, k] = m.split('-').map(Number), t = y * 12 + k - 1 + n; return `${Math.floor(t / 12)}-${String(t % 12 + 1).padStart(2, '0')}`; };   // 서버가 주는 92일 안에서 온전한 달만
 function inList() {
-  const xs = JN().ins, show = GI.more ? xs : xs.slice(0, 5); if (!xs.length) return LAY ? '<b>최근에 적은 입고</b><div class="lb">아직 없어요.</div>' : '';
-  return `<div class="lb">최근에 적은 입고</div>${show.map(x => `<div class="dyi" data-in-id="${esc(x.id)}"><b>${esc(inText(x))}</b>${x.memo ? `<div class="lb">비고: ${esc(x.memo)}</div>` : ''}<div class="chips"><button class="bt sm ${GI.off === x.id ? 'br' : ''}" data-a="${GI.off === x.id ? 'indrop' : 'inask'}" data-d="${esc(x.id)}">${GI.off === x.id ? '정말 지우기' : '지우기'}</button></div></div>`).join('')}${xs.length > 5 ? `<button class="bt sm" data-a="inmore" aria-expanded="${GI.more}">${GI.more ? '접기' : `${xs.length}개 모두 보기`}</button>` : ''}`;
+  const k = inKd(), xs = JN().ins; if (!xs.length) return LAY ? '<b>적은 입고</b><div class="lb">아직 없어요.</div>' : '';
+  const l0 = IV.all ? xs : xs.filter(x => inKind(x) === k), now = kstToday().slice(0, 7), mon = IV.mon || (l0.reduce((a, x) => x.day > a ? x.day : a, '') || now).slice(0, 7), l = l0.filter(x => x.day.slice(0, 7) === mon), sum = new Map();
+  if (!IV.all) for (const x of l) { const n = k === '지대' ? facName(x.factory) : k === '바탕조정재' ? inWho(x.item) || x.item : x.item, id = n + '|' + x.unit, o = sum.get(id) || { n, u: x.unit, q: 0, c: k === '지대' ? inFacC(x.factory) : '' }; o.q += Number(x.qty); sum.set(id, o); }
+  const from = x => x.id in inq().from ? `<span class="chip">${inq().from[x.id] ? '업무비서 · 고침' : '업무비서'}</span>` : '', bt = x => `<span class="inbt"><button class="bt sm" data-a="inedit" data-d="${esc(x.id)}" ${GI.id === x.id ? 'disabled' : ''}>${GI.id === x.id ? '고치는 중' : '고치기'}</button><button class="bt sm ${GI.off === x.id ? 'br' : ''}" data-a="${GI.off === x.id ? 'indrop' : 'inask'}" data-d="${esc(x.id)}">${GI.off === x.id ? '정말 지우기' : '지우기'}</button></span>`;
+  const old = x => GI.off === x.id && inOld(x) ? `<div class="warn">${IN_OLD}</div>` : '', fac = x => `<span class="inf ${inFacC(x.factory)}">${esc(facName(x.factory))}</span>`, md = x => `${+x.day.slice(5, 7)}/${+x.day.slice(8)}`;
+  const rows = LAY ? `<table class="intb"><thead><tr><th>날짜</th><th>공장</th><th>들어온 것</th><th class="n">수량</th><th class="mk">업체</th><th></th></tr></thead><tbody>${l.map(x => `<tr data-in-id="${esc(x.id)}" class="${GI.id === x.id ? 'on' : ''}"><td>${md(x)}</td><td>${fac(x)}</td><td><b>${esc(x.item)}</b> ${from(x)}${x.maker ? `<div class="lb mks">${esc(x.maker)}</div>` : ''}${x.memo ? `<div class="lb">${esc(x.memo)}</div>` : ''}${old(x)}</td><td class="n">${esc(inQty(x))}</td><td class="mk">${esc(x.maker || '')}</td><td class="n">${bt(x)}</td></tr>`).join('')}</tbody></table>`
+    : l.map(x => `<div class="dyi" data-in-id="${esc(x.id)}"><div class="inr"><b>${esc(x.item)} ${esc(inQty(x))}</b>${from(x)}</div><div class="lb">${md(x)} · ${fac(x)}${x.maker ? ` · ${esc(x.maker)}` : ''}${x.memo ? ` · ${esc(x.memo)}` : ''}</div>${old(x)}<div class="chips">${bt(x)}</div></div>`).join('');
+  const tot = [...sum.values()].sort((a, b) => a.c < b.c ? -1 : a.c > b.c ? 1 : 0);
+  return `<div class="inh"><b>${+mon.slice(5)}월 ${IV.all ? '모든' : esc(k)} 입고</b><span class="lb">${l.length}줄</span><span class="inm"><button class="bt sm" data-a="inmon" data-v="${monOf(mon, -1)}" aria-label="앞 달" ${mon <= inMin() ? 'disabled' : ''}>◀</button><button class="bt sm" data-a="inmon" data-v="${monOf(mon, 1)}" aria-label="다음 달" ${mon >= now ? 'disabled' : ''}>▶</button></span><span class="chips" role="group" aria-label="보기"><button class="fc ${IV.all ? '' : 'on'}" data-a="inall" data-v="" aria-pressed="${!IV.all}">${esc(k)}</button><button class="fc ${IV.all ? 'on' : ''}" data-a="inall" data-v="1" aria-pressed="${IV.all}">전체</button></span></div>
+  ${sum.size ? `<div class="ints">${tot.map(o => `<div class="${o.c}"><small>${esc(o.n)}</small><b>${o.q.toLocaleString('ko-KR')}${esc(o.u)}</b></div>`).join('')}</div>` : ''}${l.length ? rows : '<div class="lb">이달에 적은 것이 없어요.</div>'}`;
 }
 const jnTitle = x => `일일${x.file} ${x.sheet}`;
 function jnRow(x) {
@@ -2180,24 +2249,40 @@ function jnList() {
 }
 function inCard() {
   if (D.jnBad) return '<div class="cd" id="incard"><b>오늘 입고</b><div class="lb">입고 적은 것을 못 읽었어요. 잠시 뒤 다시 열어 주세요.</div></div>';
-  return !jnOn() ? '' : LAY ? `<div class="in2" id="incard"><div class="cd"><b>입고 적기</b>${inForm()}</div><div class="cd" id="inlist">${inList()}</div></div>` : `<div class="cd" id="incard"><b>오늘 입고</b>${inForm()}<div id="inlist">${inList()}</div></div>`;
+  const t = GI.id ? '입고 고치기' : GI.ask ? '업무비서 입고 적기' : '입고 적기';
+  return !jnOn() ? '' : `<div class="in0"><div id="inbox">${inAsks()}</div>${LAY ? `<div class="in2" id="incard"><div class="cd ${GI.id || GI.ask ? 'edt' : ''}"><b>${t}</b>${inForm()}</div><div class="cd" id="inlist">${inList()}</div></div>` : `<div class="cd ${GI.id || GI.ask ? 'edt' : ''}" id="incard"><b>${t}</b>${inForm()}<div id="inlist">${inList()}</div></div>`}</div>`;
 }
 function jnCard() {
   if (D.jnBad) return '<div class="cd" id="jncard"><b>일일생산일지 · 일일업무일지</b><div class="lb">일지 상태를 못 읽었어요. 잠시 뒤 다시 열어 주세요.</div></div>';
   return !jnOn() ? '' : foldBox('jn', 'jncard', '일지 자동 입력', `<div id="jnlist">${jnList()}</div>`);
 }
 const jnHome = () => { const n = jnStuck().length; return n ? `<div id="homejn">${tdl('data-a="ingo" data-v="jn"', `일지에서 확인할 것 ${n}건`)}</div>` : ''; };
-function drawJournals() { if ($('inlist')) $('inlist').innerHTML = inList(); if ($('jnlist')) $('jnlist').innerHTML = jnList(); foldDraw('jn'); drawBar(); }   // 적는 칸은 안 건드림
+function drawJournals() { if ($('inbox')) $('inbox').innerHTML = inAsks(); if ($('inlist')) $('inlist').innerHTML = inList(); if ($('jnlist')) $('jnlist').innerHTML = jnList(); foldDraw('jn'); drawBar(); }   // 적는 칸은 안 건드림
+const inHold = o => { const k = GI.id || GI.ask ? GI.keep : { ...GI, off: null }; GI = { ...GI0(), all: GI.all, ...o, keep: k }; render(); const t = $('incard'); if (t && t.scrollIntoView) t.scrollIntoView({ block: 'start' }); const q = $('in_iqty'); if (q && (o.ask || LAY)) q.focus({ preventScroll: true }); };   // 적던 것은 간직했다가 되살림
+const inBack = () => { GI = GI.keep ? { ...GI.keep, all: GI.all } : { ...GI0(), fac: GI.fac, kind: GI.kind, date: GI.date, all: GI.all }; };
 async function jnClick(a, b) {
   if (a === 'infac') { GI.fac = b.dataset.v; render(); return; }
-  if (a === 'inpick') { const [item, unit, maker] = inKnown()[+b.dataset.v]; Object.assign(GI, { item, unit: GI_UNIT.includes(unit) ? unit : '', maker }); render(); const q = $('in_iqty'); if (q) q.focus(); return; }
-  if (a === 'inmore') { GI.more = !GI.more; drawJournals(); return; } if (a === 'jnmore') { GI.all = !GI.all; drawJournals(); return; }
+  if (a === 'inkind') { const k = b.dataset.v; if (k !== inKd()) { if (!GI.id && !GI.ask) Object.assign(GI, { item: '', unit: '', maker: '' }); Object.assign(GI, { kind: k, own: false }); IV.mon = ''; } render(); if (k === '바탕조정재') inLastLoad(); return; }
+  if (a === 'inpick') { const x = inKnown()[+b.dataset.v], f = b.dataset.f || (x.f.length === 1 ? x.f[0] : ''); Object.assign(GI, { item: x.n, unit: GI_UNIT.includes(x.u) ? x.u : '', maker: x.m, own: false }); if (f) GI.fac = f; render(); const q = $('in_iqty'); if (q) q.focus(); return; }
+  if (a === 'inown') { GI.own = !GI.own; if (GI.own) GI.item = ''; render(); const q = $('in_iitem'); if (q && GI.own) q.focus(); return; }
+  if (a === 'inopen') { IV.open[b.dataset.f] = !IV.open[b.dataset.f]; $('inpicks').innerHTML = inPicks(); return; }
+  if (a === 'inmon') { IV.mon = b.dataset.v; drawJournals(); return; } if (a === 'inall') { IV.all = !!b.dataset.v; IV.mon = ''; drawJournals(); return; }
+  if (a === 'jnmore') { GI.all = !GI.all; drawJournals(); return; }
   if (a === 'inask') { GI.off = b.dataset.d; drawJournals(); return; }
-  if (a === 'insave') {
-    const { row } = inRow(); if (!row) return; b.disabled = true; b.textContent = '적는 중…';
-    await act(async () => { await API.inAdd([row]); GI = { ...GI0(), fac: GI.fac, date: GI.date }; }); if (!msg) toast('입고를 적었어요. 일지에 저절로 들어가요.'); return;
+  if (a === 'inedit') { const x = JN().ins.find(y => y.id === b.dataset.d); if (!x) { await refresh(); return; } inHold({ id: x.id, at: x.at, date: x.day, fac: x.factory, kind: inKind(x), item: x.item, qty: Number(x.qty).toLocaleString('ko-KR', { maximumFractionDigits: 6 }), unit: x.unit, maker: x.maker || '', memo: x.memo || '' }); return; }
+  if (a === 'inquit') { inBack(); render(); return; }
+  if (a === 'intake' || a === 'inans') {
+    const x = inq().asks.find(y => y.task === b.dataset.d && y.key === b.dataset.k); if (!x) { await refresh(); return; } const n = x.now || {}, s = inSet().find(y => y.n === n.item);
+    if (a === 'intake') { inHold({ ask: { task: x.task, key: x.key, look: x.look, src: x.src || x.raw }, date: n.day > kstToday() ? '' : n.day, fac: n.factory || '', kind: (s && s.k) || x.kind || '', item: n.item || '', qty: n.qty == null ? '' : Number(n.qty).toLocaleString('ko-KR', { maximumFractionDigits: 6 }), unit: n.unit || (s && s.u) || '', maker: (s && s.m) || x.maker || '', own: !s }); return; }
+    b.disabled = true; await act(() => API.inTask(x.task, x.key, b.dataset.v, x.look, null)); if (!msg) toast({ '안 적기': '안 적기로 했어요.', '같은 것': '이미 적은 것과 이었어요.', '업무비서대로': '업무비서대로 했어요.', '앱 그대로': '앱에 적은 대로 뒀어요.' }[b.dataset.v] || '했어요.'); return;
   }
-  if (a === 'indrop') { b.disabled = true; GI.off = null; await act(() => API.inDrop(b.dataset.d)); if (!msg) toast('지웠어요.'); return; }
+  if (a === 'insave') {
+    const { row } = inRow(); if (!row || !inCan()) return; b.disabled = true; b.textContent = '적는 중…'; const me = GI, ed = me.id, q = me.ask;
+    await act(async () => { if (ed) await API.inEdit(ed, row, me.at); else if (q) await API.inTask(q.task, q.key, '적기', q.look, row); else await API.inAdd([row]); if (GI === me) { if (ed || q) inBack(); else GI = { ...GI0(), all: GI.all, fac: GI.fac, date: GI.date, kind: GI.kind }; } IV.mon = ''; });
+    if (msg && GI === me) { const o = ed && JN().ins.find(x => x.id === ed), z = q && inq().asks.find(x => x.task === q.task && x.key === q.key); if (o) GI.at = o.at; if (z) GI.ask = { ...q, look: z.look, src: z.src || z.raw }; render(); }   // 그 사이 바뀐 것은 새 내용을 보이고, 다시 누르면 저장됨
+    if (!msg) toast(ed ? '고쳤어요. 일지에도 저절로 맞춰져요.' : '입고를 적었어요. 일지에 저절로 들어가요.'); return;
+  }
+  if (a === 'indrop') { b.disabled = true; GI.off = null; const id = b.dataset.d; await act(async () => { await API.inDrop(id); if (GI.id === id) inBack(); }); if (!msg) toast('지웠어요.'); return; }
   const x = JN().rows.find(y => y.id === b.dataset.d); if (!x) { await refresh(); return; }
   if (a === 'jnview') { await openPutView(null, x); return; }
   b.disabled = true; await act(() => API.journalAsk(x.id)); if (!msg) toast('다시 걸었어요.');
@@ -2935,7 +3020,7 @@ document.addEventListener('change', async e => {
 });
 // ---- [장부] 탭 1단계(설계 72): 서버에 올라온 생산일보 엑셀을 그대로 읽어 제품·줄로 보임. 보기만, 쓰기 없음 ----
 const BX_TABS = [   // [열쇠, 이름, 보일지, 확인할 것 수]. 위 = 적는 칸·자동 입력, 아래 = 장부(설계 87)
-  ['make', '생산', () => true, () => dayStuck().length + dayShort().length + fixDays().length], ['sum', '총괄표', () => true, () => 0], ['in', '입고', () => D.jnBad || jnOn(), () => 0], ['out', '출고내역', () => true, () => plStuck().length], ['fr', '운반비', () => true, () => frStuck().length], ['jn', '일지', () => true, () => jnStuck().length]];
+  ['make', '생산', () => true, () => dayStuck().length + dayShort().length + fixDays().length], ['sum', '총괄표', () => true, () => 0], ['in', '입고', () => D.jnBad || jnOn(), () => inqN()], ['out', '출고내역', () => true, () => plStuck().length], ['fr', '운반비', () => true, () => frStuck().length], ['jn', '일지', () => true, () => jnStuck().length]];
 const BX_N = 22;
 const BX = { tab: 'make', mk: 'date', co: 'a', open: false, sel: { a: '', b: '' }, fac: {}, all: false, more: false, q: '', y: 0, bk: {} };   // open 폰에서 제품 하나를 보는 중 · sel 'd:이름'(분말)·'w:이름'(액상)·'o:시트'(총괄표에 없음) · bk 회사별 읽은 장부
 const bxCos = () => [['a', bookShort((putCfg().companies || [])[0] || '첫 회사')], ...(book2() ? [['b', bookShort(book2().name)]] : [])];
@@ -2971,12 +3056,24 @@ function bxFix() { if (!bxCos().some(x => x[0] === BX.co)) BX.co = 'a'; if (!BX_
 function bookGo(k) {   // 홈·대기에서 [장부]의 그 자리로. 확인할 것이 든 묶음은 펼쳐 둠
   const f = { fr: 'fr', pl: 'pl', jn: 'jn' }[k]; BX.tab = k === 'pl' ? 'out' : k; BX.mk = 'date'; if (f) FOLD[f] = { open: true, bad: 0 }; go('book');
 }
+function inFiles(each) {   // 입고 종류마다 그 입고가 적히는 원본(설계 92). 이름이 맞는 시트가 없으면 총괄(종합) 시트, 그것도 없으면 첫 시트: 딴 품목 시트를 그 품목인 것처럼 열지 않게
+  const k = inKd(), nm = t => String(t || '').normalize('NFC').replace(/\s/g, ''), it = nm(GI.item);
+  const sh = (tag, f) => { const b = skAll(tag)[0], s = b && (b.sheets.find(x => f(nm(x.sheet))) || b.sheets.find(x => /^재고총괄$|목록\(종합\)/.test(nm(x.sheet))) || b.sheets[0]); return s ? s.sheet : undefined; };
+  const jn = { tag: 'd0', name: '일일생산일지' }, mk = f => each('2', '생산일보', c => sh(c + '2', f)), box = (tag, name, f) => ({ tag, name, sheet: sh(tag, f) });
+  if (k === '지대') return { items: [box('i0', '지대및액상입고대장', t => t === '지대입고대장'), jn], def: 'i0' };
+  if (k === '액상') return { items: [box('i0', '지대및액상입고대장', t => t.startsWith(/방청제/.test(it) ? '철근방청제' : /코팅재/.test(it) ? '코팅재' : '프라이머')), ...mk(t => t === '재고총괄'), jn], def: 'i0' };
+  if (k === '원료') return { items: [box('i1', '원료총괄표', t => it ? t === '당진-' + it || t.startsWith(`당진-${it}(`) : t === '재고총괄'), jn], def: 'i1' };
+  if (k === '비닐') return { items: [box('i2', '비닐류 재고 현황', t => { const n = /튜브/.test(it) ? '튜브' : /상부|상판/.test(it) ? '상판' : /하부|바닥/.test(it) ? '바닥' : ''; return n ? t === n + '(당진)' : /목록\(종합\)/.test(t); }), jn], def: 'i2' };
+  if (k === '바탕조정재') return { items: [...mk(t => /(^|-)바탕조정재$/.test(t)), jn], def: inBook(inWho(GI.item)) || 'a2' };
+  return { items: [jn], def: 'd0' };
+}
 const bxFiles = k => () => {   // 단추마다 붙일 원본 엑셀(설계 91). 아직 안 올라온 것은 회사 이름으로 알림
   const cos = bxCos(), each = (n, t, sheet) => cos.map(([c, nm]) => ({ tag: c + n, name: `${nm} ${t}`, sheet: sheet && sheet(c) }));
   if (k === 'sum') return { items: each('2', '생산일보', c => (smAt(c).s || {}).sheet), def: (SM.co || 'a') + '2' };
   if (k === 'out') return { items: [...each('0', '출고내역'), ...cos.map(([c]) => ({ tag: c + '1' })), { tag: 'p' }], def: 'a0' };
   if (k === 'fr') { const { b, s } = fvShotSheet(fvBooks(), FV.day || fvLast(fvBooks()) || kstToday()); return { items: FV_BOOKS.map(t => b && b.tag === t ? { tag: t, rel: b.rel, sheet: s ? s.sheet : undefined } : { tag: t }), def: b ? b.tag : 'f0' }; }
-  if (k === 'jn' || k === 'in') { const day = JL.day || jlLast(kstToday()) || kstToday(); return { items: JL_FILES.filter(([t]) => k === 'jn' || t === 'd0').map(([t, f]) => { const x = k === 'jn' ? jlAt(t, day) : null; return { tag: t, name: '일일' + f, rel: x && x.b.rel, sheet: x ? x.s.sheet : undefined }; }), def: JL.one || 'd0' }; }
+  if (k === 'in') return inFiles(each);
+  if (k === 'jn') { const day = JL.day || jlLast(kstToday()) || kstToday(); return { items: JL_FILES.map(([t, f]) => { const x = jlAt(t, day); return { tag: t, name: '일일' + f, rel: x && x.b.rel, sheet: x ? x.s.sheet : undefined }; }), def: JL.one || 'd0' }; }
   const item = BX.mk === 'item', m = item && BX.bk[bxTag()], it = m && m.s && BX.sel[BX.co] && bxItem(m), p = it && bxPlace(it); return { items: each('2', '생산일보', c => p && c === BX.co ? p.sheet : undefined), def: item ? bxTag() : 'a2' };
 };
 function renderBook() {
@@ -4009,7 +4106,7 @@ document.addEventListener('click', async e => {
   if (/^dy/.test(a)) { await dayClick(a, b); return; }
   if (a === 'pick') { setPick(b.dataset.p, +b.dataset.q, b.dataset.v); return; }
   if (a === 'pickgo') { await goPick(b); return; }
-  if (/^(jn|in(fac|pick|more|ask|save|drop)$)/.test(a)) { await jnClick(a, b); return; }
+  if (/^(jn|in(fac|pick|ask|save|drop|kind|own|open|mon|all|edit|quit|take|ans)$)/.test(a)) { await jnClick(a, b); return; }
   if (/^fr/.test(a)) { await frClick(a, b); return; }
   if (/^pl/.test(a)) { await plClick(a, b); return; }
   if (a === 'lview') { const j = job(b.dataset.j); if (j) await openPutView(j); else await lost(); return; }
