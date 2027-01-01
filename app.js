@@ -3,6 +3,8 @@
 const CFG = window.LEDGER_CONFIG || {};
 const DEMO = /[?&]demo\b/.test(location.search) || !CFG.supabaseUrl || !CFG.anonKey || !window.supabase;
 const BOARD = window.LEDGER_BOARD || null;   // 윈도우 출고 대시보드(설계 80, board.html): 읽기만. 그리기는 board.js
+// 업무비서 공장 문자 창 안에 뜨는 출고증 화면(설계 99): ?slip=<업무비서 업무 번호>. 머리·탭 없이 그 건의 출고증만. 보내기·받기·팩스·기록은 아래의 같은 코드
+const EMB = BOARD ? '' : (/[?&]slip=([0-9a-zA-Z-]{1,40})(?:&|$)/.exec(location.search) || [])[1] || '', INNER = (() => { try { return window.parent !== window; } catch (e) { return true; } })();
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const tm = iso => { const d = new Date(iso); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
@@ -62,7 +64,7 @@ function freshJobs(list) {
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.58.0';
+const APP_VERSION = '0.59.0';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -79,6 +81,7 @@ function installCard() {
 const sheetOpen = () => $('sheet').classList.contains('on');
 function signal() { clearTimeout(sigTimer); sigTimer = setTimeout(autoImport, DEB + (DEMO ? 0 : Math.floor(Math.random() * 1000))); }
 function autoImport() {
+  if (EMB && sheetOpen()) return;   // 보고 있는 출고증을 뒤에서 바꾸지 않음. 바뀐 것은 embNew 가 알림
   if (BOARD) { const w = lastAuto + 5e3 - Date.now(); if (w > 0) { clearTimeout(sigTimer); sigTimer = setTimeout(autoImport, w); return; } return boardLoad(); }   // 신호가 몰려도 5초에 한 번
   if (sheetOpen()) { if (!DEFER) { DEFER = true; render(); } return; }
   if (IMPORTING) { AGAIN = true; return; }
@@ -901,6 +904,7 @@ function pill() {
 }
 function go(t, show) { if (!TAB_OK(t)) return; TAB = t; if (t === 'pending') { markSeen(); pvReset(); if (show) show(); } if (t === 'home') HD = HD0(); if (t === 'book') BX.open = false; MC = null; try { history.replaceState(history.state, '', '#' + t); } catch (e) {} REJ = null; render(); try { window.scrollTo(0, 0); } catch (e) {} }
 function toast(text, backId) {
+  if (EMB && $('shMsg')) { shSay(text); return; }
   const el = $('toast'); el.innerHTML = `<span style="flex:1">${esc(text)}</span>${backId ? `<button class="bt sm" data-a="jback" data-j="${esc(backId)}">되살리기</button>` : ''}`;
   el.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(hideToast, 5000);
 }
@@ -1589,6 +1593,7 @@ document.addEventListener('input', e => { if (KO && e.isComposing === false) koE
 for (const ev of ['click', 'keydown']) document.addEventListener(ev, e => { if (ev === 'click' || e.key === 'Enter') KO = null; }, true);   // 누르거나 엔터를 치면 미루지 않음: 폰 자판은 낱말이 끝날 때까지 조합 중이라고 함
 function render() {
   if (BOARD) { BOARD.draw(); return; }
+  if (EMB) { embDraw(); return; }
   if (KO && KO === document.activeElement && KO.closest('#app')) { KO_LATE = true; return; }
   const P = todoOf(D.jobs), was = JV, y = window.scrollY || 0, scr = LAY ? Object.fromEntries([...document.querySelectorAll('#app .scr')].map(e => [e.dataset.scr, e.scrollTop])) : {};
   const now = !!(WIDE && WIDE.matches); if (now !== LAY) { LAY = now; if (PV) PV.mo = null; if (LAY && !D.cars && SERVER !== 'err' && D.jobs.length) loadCars().then(render); }
@@ -3885,7 +3890,7 @@ function openSlips(j, note) {
   ${rows}
   ${!isPhone() && (filesOf(j).some(f => f.status === '저장됨') || ownSlips(j).some(x => x.status === '만들어짐')) ? `<div class="lb">[폴더의 출고증 열기]는 노트북 폴더의 파일을 엑셀로 열어요. 고치고 저장하면 그 파일이 바뀌어요. 여기 [미리보기]와 카톡 보내기에는 안 들어가고, 앱에서 출고증을 다시 만들면 고친 파일은 _옛출고증 폴더로 옮겨져요. ${OPEN_HERE}</div>` : ''}
   <div class="lb" id="shMsg" role="status"></div>
-  <div class="btns"><button class="bt" data-a="edit" data-j="${esc(j.id)}">내용 수정</button><button class="bt" data-a="close">닫기</button></div>`;
+  <div class="btns"><button class="bt" data-a="edit" data-j="${esc(j.id)}">내용 수정</button>${EMB ? '' : '<button class="bt" data-a="close">닫기</button>'}</div>`;
   $('sheet').classList.add('on'); slipPoll(j); ckLoad(j);
 }
 // ---- 내보낸 출고증 기록(설계 22): 카톡·다운로드한 것과 지금 내용이 다르면 알림. 저절로 다시 보내지 않음 ----
@@ -3898,6 +3903,7 @@ async function loadOuts(ids) {   // 못 읽어도(SQL 015 없음 포함) 나머�
 }
 async function readOuts(ids) {
   try { const xs = ids.length ? await API.outsOfJobs(ids) : [], h = new Set(ids); D.outs = D.outs.filter(x => !h.has(x.job_id)).concat((xs || []).filter(x => !testRec(x))); D.outsErr = ''; } catch (e) { D.outsErr = (e && e.message) || String(e); }
+  embTell();
 }
 const byTime = (a, b) => String(a.created_at).localeCompare(String(b.created_at));
 const outsOf = j => D.outs.filter(x => x.job_id === j.id).sort(byTime);
@@ -4075,7 +4081,7 @@ async function loadForms() {   // 겹치면 마지막에 시작한 것만 반영
 function drawForms() {   // 양식 상태가 바뀌면 보이는 곳만 다시 그림(입력 중인 창은 안 건드림)
   if ($('fmList')) $('fmList').innerHTML = formsLine();
   if ($('fmMsg')) $('fmMsg').textContent = FM.say;
-  if (TAB === 'pending') render();
+  if (TAB === 'pending' || EMB) render();
   if (cur && cur.slips) { const j = D.jobs.find(x => x.id === cur.slips.id); if (j) openSlips(j, cur.note); }
 }
 let FM_WAIT = null;
@@ -4299,7 +4305,7 @@ function drawSlipView(it, body) {
   $('sh').innerHTML = `<h2 id="shT" style="margin:0;font-size:19px">출고증 미리보기</h2>
   <div class="lb">${esc(j.company || '')} · ${esc(j.site_name || '')} · ${esc(it ? `${it.product} ${it.qty}${it.unit}` : jobItems(j))}</div>
   ${body}
-  <div class="btns"><button class="bt" data-a="svback">뒤로</button><button class="bt" data-a="edit" data-j="${esc(j.id)}">내용 수정</button></div>
+  <div class="btns">${EMB && SV.from !== 'slips' ? '' : '<button class="bt" data-a="svback">뒤로</button>'}<button class="bt" data-a="edit" data-j="${esc(j.id)}">내용 수정</button></div>
   <div class="lb" id="shMsg" role="status"></div>`;
   $('sheet').classList.add('on');
 }
@@ -4592,7 +4598,7 @@ const histNow = () => { const x = history.state; return (x && x.sheet) || 0; };
 const innerView = () => SV && SV.from === 'slips' ? 'slips' : cur && cur.link && LK && LK.pick ? 'link' : cur && cur.books && BK.open ? 'books' : cur && cur.xl && XV && XV.book ? 'xl' : '';
 const sheetDepth = () => (jobView() || bookView() || vcView() ? 1 : 0) + (!sheetOpen() ? 0 : writing() ? 3 : innerView() ? 2 : 1);   // 모바일에서 건 하나를 보는 화면도 한 칸.   // 적는 창은 연달아 눌러도 묻기에 머물게 셋
 function histSync() {
-  if (HW) return;
+  if (HW || EMB) return;   // 업무비서 창 안에서는 뒤로 가기를 업무비서가 받음
   const want = sheetDepth(), n = histNow(); if (!want) HT = false; if (n === want) { HN = 0; return; }
   try {
     if (n < want) { if (!HT) for (let i = n + 1; i <= want; i++) history.pushState({ sheet: i }, ''); }
@@ -4614,6 +4620,7 @@ if ([FAX_NONE, XL_NONE].includes(location.hash)) { if (location.hash === XL_NONE
 window.addEventListener('popstate', () => {
   if ([FAX_NONE, XL_NONE].includes(location.hash)) { FAX_BACK = true; history.back(); FAX_STOP(true); return; }   // 연결 앱이 없어 크롬이 되돌려 보낸 것. 열린 창은 그대로 둠
   if (FAX_BACK) { FAX_BACK = false; return; }
+  if (EMB) return;
   if (HW) { clearTimeout(HW); HW = 0; try { history.replaceState(history.state, '', '#' + TAB); } catch (e) {} histSync(); return; }   // 빼면서 옛 주소로 돌아간 것을 지금 탭으로
   if (histNow() >= sheetDepth()) { histSync(); return; }   // 앞으로 가기로 빈 칸에 들어옴
   if (!writing()) { stepBack(); histSync(); return; }
@@ -4636,6 +4643,46 @@ async function saveSheet(fn, fix) {   // 저장이 끝난 뒤에만 창을 닫�
   }
   msg = ''; if (me && me.edit && draftOf(me.edit.id)) dropDraft(); if (cur === me) { $('sheet').classList.remove('on'); cur = null; }
   await refresh(); return true;
+}
+// ---- 업무비서 창 안의 출고증(설계 99) ----
+let EMB_SIG = null, EMB_SENT = '', EMB_H = 0;
+const embJob = () => D.jobs.find(j => String(j.task_id) === EMB);
+const embPost = o => { if (INNER) try { window.parent.postMessage({ ledgerSlip: EMB, ...o }, location.origin); } catch (e) {} };
+function embTell() {   // 보냄·안 보냄을 업무비서 카드에도 알림. 바뀐 때만
+  if (!EMB || D.outsErr) return; const j = embJob(), st = j ? slipSt(j) : ''; if (!j || st === EMB_SENT) return;
+  EMB_SENT = st; embPost({ state: st });
+}
+function embKey(j) {   // 한 장으로 끝나는 건은 그 장을 바로. 여러 장이면 null(고르는 목록)
+  if (wholeJob(j)) return wetJob(j) ? '~' : '*';
+  const t = tonsOf(j); return t.length === 1 && formOf(t[0]) ? keyIn(j)(t[0]) : null;
+}
+const embBox = h => { $('app').innerHTML = h; };
+const embRe = '<button class="bt" data-a="reload">다시 읽기</button>';
+function embDraw() {
+  if (sheetOpen() || IMPORTING) return; document.body.classList.remove('eo'); const j = embJob();
+  if (SERVER === 'err') { embBox(`<div class="warn" id="emberr">출고증을 못 불러왔어요. 인터넷을 확인해 주세요.</div>${embRe}`); return; }
+  if (!j) { embBox(SERVER === 'wait' ? '<p class="lb">불러오는 중…</p>' : `<div class="warn" id="embno">장부앱 대기 목록에 이 출고가 없어요. 장부앱에서 뺐거나 도착이 오래 지난 건이에요.</div>${embRe}`); return; }
+  embTell();
+  if (chgOf(j)) { embBox(`${chgBox(j)}<div class="lb" id="embchg">먼저 위에서 골라 주세요. 고르면 출고증이 나와요.</div>`); return; }   // 업무비서와 다른 내용으로 보내지 않게
+  if (FM.st === 'none' || FM.st === 'loading') { embBox('<p class="lb">출고증 양식 확인 중…</p>'); return; }
+  if (FM.st === 'err' || !FM.list.length) { embBox(formBar()); return; }
+  if (IMPORT_RES && IMPORT_RES.ok === false) embBar('embold', '업무비서의 새 내용을 못 가져왔어요. 아래 출고증이 옛 내용일 수 있어요.');
+  document.body.classList.add('eo'); const k = embKey(j);
+  if (k) openSlipView(j, k, 'card'); else openSlips(j);
+}
+const embSig = r => canon([r.details, r.content, r.task_date]);
+async function embBase() { try { const { data } = await sb.from('tasks').select('details, content, task_date').eq('id', EMB).maybeSingle(); if (data) EMB_SIG = embSig(data); } catch (e) {} }
+function embBar(id, t) {
+  if ($(id)) return; const d = document.createElement('div'); d.id = id; d.className = 'warn embbar'; d.setAttribute('role', 'alert'); d.innerHTML = t + embRe; document.body.prepend(d);
+}
+function embNew(r) {   // 창을 띄워 둔 사이 업무비서에서 이 출고의 내용이 바뀜
+  if (!EMB_SIG || ['details', 'content', 'task_date'].some(k => r[k] === undefined) || embSig(r) === EMB_SIG) return;
+  embBar('embnew', '업무비서에서 이 출고의 내용이 바뀌었어요. 보내기 전에 다시 읽어 주세요.');
+}
+if (EMB) {
+  document.body.classList.add('emb');
+  const tell = () => { const h = Math.ceil(document.body.getBoundingClientRect().height); if (h && h !== EMB_H) { EMB_H = h; embPost({ h }); } };
+  if (window.ResizeObserver) new ResizeObserver(tell).observe(document.body); else setInterval(tell, 500);
 }
 document.addEventListener('click', async e => {
   if (BOARD) return; const b = e.target.closest('[data-a]'); if (!b) return;
@@ -4902,6 +4949,7 @@ async function boardStart() {
   const { data } = await sb.auth.getSession();
   uid = data.session && data.session.user ? data.session.user.id : null;
   if (BOARD) { await boardStart(); return; }
+  if (!data.session && EMB) { embBox(`<div class="warn" id="emblogin">장부앱에 로그인이 안 돼 있어요. 장부앱을 열어 한 번 로그인한 뒤 다시 읽어 주세요.</div><a class="bt" href="./" target="_blank" rel="noopener" style="text-align:center;text-decoration:none">장부앱 열기</a>${embRe}`); return; }
   if (!data.session) {
     $('app').innerHTML = `<section class="cd login"><b style="font-size:18px">로그인</b><div class="lb">업무비서와 같은 계정이에요. 메일로 받은 링크를 이 기기에서 열면 로그인돼요.</div>
     <label for="em" class="lb">이메일</label><input id="em" type="email" autocomplete="email"><button class="bt bp" data-a="login">로그인 링크 받기</button><div class="lb" id="lmsg" role="status"></div></section>`;
@@ -4911,8 +4959,10 @@ async function boardStart() {
     return;
   }
   sb.auth.onAuthStateChange(ev => { if (ev === 'TOKEN_REFRESHED') { TOKOFF = 0; if (SERVER === 'err') signal(); } });   // 로그인을 새로 받는 순간 못 읽은 화면을 다시(콜백 안에서 sb 를 부르지 않음)
+  if (EMB) embBase();
   await runImport(true);
   listenTasks();
+  if (EMB) return;
   setInterval(() => { if (document.visibilityState !== 'hidden') autoImport(); }, POLL_MS);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - lastAuto > BACK_MS) autoImport(); });
 })();
@@ -4923,6 +4973,7 @@ function listenTasks() {
     const r = p.new || {};
     if (r.owner_id && r.owner_id !== uid) return;
     if (r.category && !['출고', '생산'].includes(r.category)) return;
+    if (EMB) { if (String(r.id) === EMB) embNew(r); return; }
     signal();
   }).subscribe(st => {
     const was = RT;
