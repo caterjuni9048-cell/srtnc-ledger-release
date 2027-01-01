@@ -77,10 +77,56 @@ function freshUndo() { const u = FRK.undo; FRK.undo = null; hideToast(); if (!u)
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.85.0';
+const APP_VERSION = '0.86.0';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
-    if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
+    if (v && v !== APP_VERSION) { if (v !== NEWVER) { NEWVER = v; render(); } if (!BOARD && !EMB && !upOf(v)) await upLoad(); } } catch (e) {}
+}
+// ---- 업데이트 기록(설계 125). updates.json = {list: [{v 번호, d 올린 날, t 제목, l 바뀐 내용}]}, 새것이 위. 새 버전을 올릴 때 맨 위에 한 줄 더함(tests/updates.test.js 가 빠졌는지 봄) ----
+const UP = { list: null, err: '', busy: null, q: '', open: null, seen: null }, UP_KEY = 'ledger_seen_ver';
+const verCmp = (a, b) => { const x = String(a).split('.'), y = String(b).split('.'); for (let i = 0; i < 3; i++) { const n = (+x[i] || 0) - (+y[i] || 0); if (n) return n; } return 0; };
+const upOf = v => (UP.list || []).find(x => x.v === v), upAbove = (lo, hi) => (UP.list || []).filter(x => verCmp(x.v, lo) > 0 && verCmp(x.v, hi) <= 0);
+const upSeen = () => { try { return localStorage.getItem(UP_KEY) || UP.seen; } catch (e) { return UP.seen; } }, upSaw = v => { UP.seen = v; try { localStorage.setItem(UP_KEY, v); } catch (e) {} };
+function upLoad() {
+  return UP.busy || (UP.busy = (async () => {
+    const was = JSON.stringify(UP.list);
+    try {
+      const r = await fetch('updates.json', { cache: 'no-store' }); if (!r.ok) throw new Error(`서버 응답 ${r.status}`); const l = (await r.json()).list;
+      if (!Array.isArray(l) || !l.length) throw new Error('기록 모양이 달라요');
+      UP.list = l.filter(x => x && /^\d+\.\d+\.\d+$/.test(x.v) && /^\d{4}-\d\d-\d\d$/.test(x.d) && x.t).map(x => ({ v: x.v, d: x.d, t: String(x.t), l: (Array.isArray(x.l) ? x.l : []).map(String) })).sort((a, b) => verCmp(b.v, a.v)); UP.err = '';
+    } catch (e) { UP.err = (e && e.message) || String(e); }
+    UP.busy = null; upDraw(); if (JSON.stringify(UP.list) !== was && !BOARD && !EMB) render();
+  })());
+}
+const upLines = x => x.l.length ? `<ul class="upl">${x.l.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : '';
+function upShort(l) {   // 띠 안: 셋까지
+  return `<div class="upn">${l.slice(0, 3).map(x => `<div><b>${esc(x.t)}</b>${l.length > 1 ? ` <span class="mono upv">${esc(x.v)}</span>` : ''}${upLines(x)}</div>`).join('')}${l.length > 3 ? `<div>그 밖에 ${l.length - 3}개 버전이 더 있어요.</div>` : ''}</div>`;
+}
+function upBar() {   // 새 버전 띠, 또는 이미 바뀐 뒤 홈에서 한 번
+  if (EMB) return '';
+  if (NEWVER) { const l = upAbove(APP_VERSION, NEWVER); return `<div class="good newbar" id="verbar"><span style="flex:1">새 버전 <b class="mono">${esc(NEWVER)}</b>이 있어요</span>${l.length ? '<button class="bt sm" data-a="upgo">모두 보기</button>' : ''}<button class="bt bp sm" data-a="reload">새로 고침</button>${upOf(NEWVER) ? upShort(l) : UP.err || UP.list ? '<div class="upn">바뀐 내용은 새로 고침한 뒤 [설정]의 업데이트 기록에서 볼 수 있어요.</div>' : ''}</div>`; }
+  if (TAB !== 'home' || !upOf(APP_VERSION)) return ''; const seen = upSeen(), l = seen ? upAbove(seen, APP_VERSION) : [upOf(APP_VERSION)];
+  return l.length ? `<div class="good newbar" id="upbar"><span style="flex:1"><b class="mono">${esc(APP_VERSION)}</b> 버전으로 바뀌었어요</span><button class="bt sm" data-a="upgo">모두 보기</button><button class="bt bp sm" data-a="upok">확인</button>${upShort(l)}</div>` : '';
+}
+const upCard = () => { const x = upOf(APP_VERSION); return `<div class="cd" id="upcard"><div class="top"><b>업데이트 기록</b></div><div class="row"><span>지금 버전</span><span><span class="mono">${APP_VERSION}</span>${x ? ` · ${Ship.md(x.d)} 올림` : ''}</span></div>${x ? `<div>${esc(x.t)}</div>` : ''}<div class="lb">버전마다 무엇이 바뀌었는지 날짜별로 볼 수 있어요.</div><div class="btns"><button class="bt bp" data-a="upgo">업데이트 기록 보기</button></div></div>`; };
+function upOpen() {
+  if (upOf(APP_VERSION)) upSaw(APP_VERSION); xlDrop(); svDrop(); LV = null; cur = { up: true }; UP.q = ''; UP.open = null;
+  $('sh').innerHTML = `<div class="xmh"><div class="top"><h2 id="shT" style="margin:0;font-size:19px;flex:1;min-width:0">업데이트 기록</h2><button class="bt sm" data-a="close">닫기</button></div></div><input id="upq" type="search" placeholder="찾기 (예: 카톡, 운반비)" aria-label="업데이트 기록에서 찾기"><div id="uplist"></div>`;
+  $('sheet').classList.add('on'); $('sh').scrollTop = 0; upDraw(); if (!UP.list) upLoad();
+}
+function upDraw() {
+  const e = $('uplist'); if (!e) return;
+  if (!UP.list) { e.innerHTML = UP.err ? `<div class="warn">기록을 못 불러왔어요 · ${esc(UP.err)} <button class="bt sm" data-a="upre">다시</button></div>` : '<div class="lb">불러오는 중…</div>'; return; }
+  if (!UP.open) UP.open = new Set([UP.list[0].d]);
+  const k = UP.q.trim().toLowerCase().split(/\s+/).filter(Boolean), hit = UP.list.filter(x => { const t = [x.v, x.t, ...x.l].join(' ').toLowerCase(); return k.every(w => t.includes(w)); }), days = [...new Set(hit.map(x => x.d))];
+  const say = x => x.v === APP_VERSION ? ' <span class="chip ok">지금 버전</span>' : verCmp(x.v, APP_VERSION) > 0 ? ' <span class="chip am">새로 고침하면 바뀜</span>' : '';
+  e.innerHTML = `<div class="lb" role="status">${k.length ? (hit.length ? `찾은 것 ${hit.length}개` : '찾는 내용이 없어요.') : `지금까지 ${UP.list.length}번 올렸어요. 날짜를 누르면 펼쳐져요.`}</div>${upOf(APP_VERSION) || k.length ? '' : `<div class="warn">지금 쓰는 ${APP_VERSION} 버전은 바뀐 내용이 안 적혀 있어요.</div>`}
+  ${days.map(d => { const l = hit.filter(x => x.d === d); return `<details class="xmg upd" data-d="${d}" ${k.length || UP.open.has(d) ? 'open' : ''}><summary><b>${+d.slice(0, 4) === +kstToday().slice(0, 4) ? '' : d.slice(0, 4) + '년 '}${Ship.md(d)}</b> <span class="lb">${l.length}개</span></summary>${l.map(x => `<div class="upr"><div class="top"><span class="mono upv">${esc(x.v)}</span>${say(x)}</div><div class="upt">${esc(x.t)}</div>${upLines(x)}</div>`).join('')}</details>`; }).join('')}`;
+}
+document.addEventListener('toggle', e => { const d = e.target.classList && e.target.classList.contains('upd') && e.target.dataset.d; if (!d || UP.q.trim() || !e.target.isConnected) return; if (e.target.open) UP.open.add(d); else UP.open.delete(d); }, true);
+document.addEventListener('input', e => { if (e.target && e.target.id === 'upq') { UP.q = e.target.value; upDraw(); } });
+function upClick(a) {
+  if (a === 'upgo') upOpen(); else if (a === 'upre') { UP.err = ''; upDraw(); upLoad(); } else if (a === 'upok') { upSaw(APP_VERSION); render(); }
 }
 const standalone = () => { try { return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true; } catch (e) { return false; } };
 window.addEventListener('beforeinstallprompt', e => { if (BOARD) return; e.preventDefault(); INSTALL_EVT = e; render(); });
@@ -1691,12 +1737,12 @@ function renderSettingsTab() {
   ${autoCard()}
   ${bzSet()}
   ${installCard()}
+  ${upCard()}
   <div class="cd"><b>장부 안전 규칙</b><div class="lb">새 파일 생성 없음 · 기존 장부 줄 추가만 · 임시 사본 확인 후 반영 · 장부 구조 변경 시 자동 반영 중지(항상 켜짐) · 드라이브 백업 사본은 노트북이 30분마다</div></div>
   ${learnCard()}
   ${namesCard()}
   ${xmCard()}
-  ${booksCard()}
-  <div class="lb" style="text-align:center">버전 <span class="mono">${APP_VERSION}</span></div>`;
+  ${booksCard()}`;
 }
 // ---- 정식명(3-1): 보기·찾기·별칭 추가. 별칭 지우기·정식명 고치기는 화면에 없음(PC에서) ----
 let NM_P = null;
@@ -2107,7 +2153,7 @@ function render() {
   if (TAB === 'book') bxFix(); const cal = LAY ? miniCal() : '';
   const fxn = askOn() ? (wdCalc(), fixN()) : 0, nh = TABS.map(([k, l]) => `<button data-a="tab" data-v="${k}" class="${TAB === k ? 'on' : ''}" ${TAB === k ? 'aria-current="page"' : ''}>${icon(k)}${l}${k === 'pending' ? `<span class="nb mono${fxn ? ' fx' : ''}" id="pbadge"${fxn ? ` aria-label="${P.length + waitN()}건, 고쳐야 할 것 ${fxn}건"` : ''}>${P.length + waitN()}</span>` : k === 'settings' && xmFresh().length ? `<span class="nb mono" aria-label="새 엑셀 ${xmFresh().length}개">${xmFresh().length}</span>` : ''}</button>`).join('') + (LAY ? `${cal}<div class="st">${pill()}</div>` : ''); $('tabs')._cal = cal; if ($('tabs')._h !== nh) { $('tabs')._h = nh; $('tabs').innerHTML = nh; }   // 바뀐 때만 다시 그림: 달력을 키보드로 넘기다 초점이 안 사라지게
   let h = msg ? `<div class="warn" role="status">${esc(msg)}</div>` : '';
-  if (NEWVER) h += `<div class="good newbar" id="verbar"><span style="flex:1">새 버전 <b class="mono">${esc(NEWVER)}</b>이 있어요</span><button class="bt bp sm" data-a="reload">새로 고침</button></div>`;
+  h += upBar();
   const nn = newJobs().length;
   if (nn && TAB === 'pending') { markSeen(); setTimeout(() => toast(`업무비서에서 새로 승인된 출고 ${nn}건이 들어왔어요.`), 0); }
   else if (nn) h += newBar(nn);
@@ -6117,6 +6163,7 @@ document.addEventListener('click', async e => {
   if (a === 'fs') { fsClick(); return; } if (a === 'fsz') { fsZoom(+b.dataset.v); return; }
   if (a.startsWith('xl')) { await xlClick(a, b); return; }
   if (/^xm/.test(a)) { await xmClick(a, b); return; }
+  if (/^up(go|ok|re)$/.test(a)) { upClick(a); return; }
   if (/^xf(see|full|get|send|room|re|g|k|w)$/.test(a)) { await xfClick(a, b); return; }
   if (/^xs(room|pick|cancel|yes|no)$/.test(a)) { await xsClick(a, b); return; }
   if (a.startsWith('dv')) { await dvClick(a, b); return; }
@@ -6137,7 +6184,7 @@ document.addEventListener('click', async e => {
   if (a === 'newgo') { FILTER = '전체'; go('pending', () => { PV.chk = 'fresh'; }); return; }
   if (a === 'freshok' || a === 'freshx') { freshOk(b.dataset.v ? b.dataset.v.split(' ') : freshJobs(D.jobs).map(j => String(j.id))); return; }
   if (a === 'freshundo') { freshUndo(); return; }
-  if (a === 'reload') { location.reload(); return; }
+  if (a === 'reload') { if (NEWVER && upOf(NEWVER)) upSaw(NEWVER); location.reload(); return; }
   if (a === 'install') { const ev = INSTALL_EVT; if (!ev) return; INSTALL_EVT = null; try { await ev.prompt(); const r = await ev.userChoice; INSTALL_MSG = r && r.outcome === 'accepted' ? '설치했어요. 홈 화면의 장부정리 아이콘으로 여세요.' : '설치를 취소했어요. Chrome 메뉴 ⋮ → 홈 화면에 추가로도 설치할 수 있어요.'; } catch (err) { INSTALL_MSG = 'Chrome 메뉴 ⋮ → 홈 화면에 추가(또는 앱 설치)를 눌러 주세요'; } render(); return; }
   if (a === 'newx') { markSeen(); render(); return; }
   if (a === 'dapprove') { if (!DEMO) return; S.q = S.q || []; const k = 'EFGHIJKLMN'[(S.qn = (S.qn || 0) + 1) % 10]; S.q.push({ id: 'jq' + S.qn, task_id: 'dq' + S.qn, company: '회사' + k, factory: null, ship_type: null, load_date: '2026-12-21', arrive_date: '2026-12-23', arrive_time: '오전 9시', dest_addr: '경기 예시시 예시로 ' + S.qn, items: [{ product: '제품A 상도', unit: '톤', qty: 3, pallets: 2, label: '있음' }] }); demoSave(); toast('시험: 업무비서에서 1건 승인했어요.'); signal(); return; }
@@ -6370,7 +6417,7 @@ async function boardStart() {
 (async () => {
   if (!BOARD) window.addEventListener('storage', e => { if (e.key === SEEN_KEY || e.key === FRESH_KEY) render(); });
   try { if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {}); } catch (e) {}
-  if (!DEMO || /[?&]demo\b/.test(location.search)) { setTimeout(checkVersion, 3000); setInterval(checkVersion, 10 * 60e3); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkVersion(); }); }
+  if (!DEMO || /[?&]demo\b/.test(location.search)) { setTimeout(checkVersion, 3000); if (!BOARD && !EMB) upLoad(); setInterval(checkVersion, 10 * 60e3); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkVersion(); }); }
   if (!BOARD && !getSeen()) setSeen(new Date().toISOString());
   if (DEMO) { try { S = JSON.parse(localStorage.getItem(KEY)) || SEED(); } catch (e) { S = SEED(); } await (BOARD ? boardStart() : refresh()); return; }
   sb = window.supabase.createClient(CFG.supabaseUrl, CFG.anonKey, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }, global: { fetch: authFetch } });
