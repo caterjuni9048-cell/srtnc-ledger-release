@@ -62,7 +62,7 @@ function freshJobs(list) {
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.55.0';
+const APP_VERSION = '0.56.0';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -181,6 +181,10 @@ const DemoAPI = {
   async makerFiles() { if (window.__demoVcFail) throw window.__demoVcFail; return (window.__demoVc || []).filter(x => !x.hid).map(({ data, ...x }) => x).sort((a, b) => a.at < b.at ? 1 : -1); },   // 거래처 명세(설계 95). 시험용 손잡이: window.__demoVc
   async makerGet(id) { const x = (window.__demoVc || []).find(y => y.id === id); return x ? { name: x.name, sha: x.sha, data: x.data } : null; }, async makerHide(id) { (window.__demoVc || []).find(y => y.id === id).hid = true; return true; },
   async makerPut(x) { const l = window.__demoVc = window.__demoVc || [], o = l.find(y => y.sha === x.sha), at = new Date(Date.now() + l.length).toISOString(); if (o) { const had = !o.hid; Object.assign(o, { at, hid: false, name: x.name }); return { id: o.id, had }; } l.push({ ...x, id: 'v' + (l.length + 1), size: atob(x.data).length, at }); return { id: l.at(-1).id, had: false }; },
+  async rawList() { const o = window.__demoRp; if (!o) return { mode: '끔', rows: [] }; if (o.fail) throw o.fail; return JSON.parse(JSON.stringify({ mode: o.mode, rows: o.rows.map(({ data, ...x }) => x).sort((a, b) => a.month < b.month ? 1 : -1) })); },   // 공장 월말 PDF(설계 97). 시험용 손잡이: window.__demoRp = {mode, rows}
+  async rawGet(id) { const x = window.__demoRp.rows.find(y => y.id === id); return x ? { name: x.name, sha: x.sha, data: x.data } : null; },
+  async rawPut(x) { const o = window.__demoRp, at = new Date().toISOString(), y = o.rows.find(z => z.month === x.month); if (y && ['들어감', '교체중'].includes(y.status)) throw new Error(y.status === '들어감' ? '이미 장부에 적은 달이에요' : '지금 장부에 적는 중이에요'); const row = { id: y ? y.id : 'rp' + x.month, name: x.name, sha: x.sha, data: x.data, size: x.data.length * .75, month: x.month, parsed: x.parsed, want: null, status: '대기', rev: y ? y.rev + 1 : 1, reasons: [], result: null, at, updated_at: at }; if (y) Object.assign(y, row); else o.rows.push(row); return { id: row.id, rev: row.rev, status: row.status }; },
+  async rawPick(id, rev, p) { const x = window.__demoRp.rows.find(y => y.id === id); if (x.rev !== rev) throw new Error('그 사이 바뀌었어요. 새로 고친 뒤 다시 눌러 주세요'); const w = {}; if (p.use) w.use = p.use; if (p.sand) w.sand = true; Object.assign(x, { want: Object.keys(w).length ? w : null, status: p.skip ? '안 적기' : '대기', rev: rev + 1, reasons: [], updated_at: new Date().toISOString() }); return { status: x.status, rev: x.rev }; },
   async days() { if (window.__demoDaysFail) throw new Error('시험: 생산일보 실패'); return { mode: (((S.settings || {}).ledger || {}).day) || '끔', mode2: (((S.settings || {}).ledger || {}).book2 || {}).mode || '끔', rows: (S.days || []).filter(x => x.status !== '취소' || x.kind === '출고').map(x => ({ ...x })) }; },   // 서버 ledger_day_* 와 같은 규칙. 시험용 손잡이: window.__demoDaysFail
   async dayAdd(rows) { if (window.__demoDaysFail) throw new Error('시험: 생산 적기 실패'); S.days = S.days || []; let n = 0; rows.forEach(r => { if (S.days.some(x => x.id === r.id)) return; n++; S.days.push({ ...r, kind: '생산', job_id: null, status: '대기', reasons: [], look: [], result: null, updated_at: new Date().toISOString() }); }); demoSave(); if (window.__demoDayCut) { window.__demoDayCut = false; throw new Error('시험: 답이 끊김'); } return n; },
   async daySet(id, st, o) { const x = (S.days || []).find(y => y.id === id); Object.assign(x, { status: st, reasons: [], look: [], result: null, updated_at: new Date().toISOString() }, o || {}); demoSave(); return st; },
@@ -444,6 +448,8 @@ const CloudAPI = {
   async shotList() { return (await CloudAPI.rpc('ledger_shot_list', {})) || []; },
   async makerFiles() { return CloudAPI.rpc('ledger_maker_file_list', {}); }, async makerGet(id) { return CloudAPI.rpc('ledger_maker_file_get', { p_id: id }); }, async makerHide(id) { return CloudAPI.rpc('ledger_maker_file_hide', { p_id: id }); },   // 거래처 명세(설계 95). 서버 051
   async makerPut(x) { return CloudAPI.rpc('ledger_maker_file_put', { p_name: x.name, p_sha: x.sha, p_data: x.data, p_months: x.months }); },
+  async rawList() { return CloudAPI.rpc('ledger_raw_list', {}); }, async rawGet(id) { return CloudAPI.rpc('ledger_raw_get', { p_id: id }); }, async rawPick(id, rev, p) { return CloudAPI.rpc('ledger_raw_pick', { p_id: id, p_rev: rev, p }); },   // 공장 월말 PDF(설계 97). 서버 052
+  async rawPut(x) { return CloudAPI.rpc('ledger_raw_put', { p_name: x.name, p_sha: x.sha, p_data: x.data, p_month: x.month, p_parsed: x.parsed }); },
   async shotGet(rel, key) { return CloudAPI.rpc('ledger_shot_get', { p_rel: rel, p_key: key || null }); },
   async putMark(id) { return CloudAPI.rpc('ledger_put_mark', { p_job: id }); },
   async days() { return CloudAPI.rpc('ledger_day_list', {}); },
@@ -2562,7 +2568,7 @@ async function openXl(want) {   // want {j 건 | name 파일 이름 | rel 장부
   let b, sheet;
   if (want.rel) { b = me.list.filter(x => x.rel === want.rel); sheet = want.sheet; }
   else if (want.name) b = me.list.filter(x => x.name === want.name);
-  else { const x = putOf(want.j), row = x && x.result && (x.result.rows || {})['월별']; b = me.list.filter(y => y.tag === (in2(want.j) ? 'b0' : 'a0')); sheet = row && row[0]; if (!putOn(want.j) && !x) b = []; }
+  else { const x = putOf(want.j), row = x && x.result && (x.result.rows || {})['월별']; b = me.list.filter(y => y.tag === (in2(want.j) ? 'b0' : 'a0')); sheet = row && row[0]; if (b.length > 1) { const own = b.filter(y => y.sheets.some(s => s.sheet === sheet)); b = own.length ? own : b.sort((p, q) => skWhen(q) - skWhen(p)).slice(0, 1); } if (!putOn(want.j) && !x) b = []; }   // 해마다 새 파일인 장부(부국 월별)는 그 시트가 있는 해의 것
   if (b.length === 1) xlOpen(b[0].rel, sheet);
 }
 async function xlLoad(me) {
@@ -2765,6 +2771,76 @@ const vcHas = e => !!(e.dataTransfer && [...(e.dataTransfer.types || [])].includ
 for (const ev of ['dragenter', 'dragover']) window.addEventListener(ev, e => { if (!vcView() || sheetOpen() || !vcHas(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = VC.up ? 'none' : 'copy'; if (!VC.over && !VC.up) { VC.over = true; VC.drop = true; vcDraw(); } });
 window.addEventListener('dragleave', e => { if (VC.over && !e.relatedTarget) { VC.over = false; vcDraw(); } });
 window.addEventListener('drop', e => { if (!vcHas(e) || !vcView()) return; e.preventDefault(); if (sheetOpen()) return; VC.over = false; VC.drop = true; const l = [...e.dataTransfer.files]; if (l.length) vcPut(l); else { VC.say = [['am', '파일을 못 받았어요. ＋를 눌러 골라 주세요.']]; vcDraw(); } });
+// ---- 공장 월말 PDF(설계 97): [원재료총괄] > 당진 원료. PDF를 브라우저에서 읽어 서버에 올리면 노트북이 생산일보와 견주고, 맞으면 원료총괄표에 사용량을 적음. 업체 이름은 서버 설정 ledger.raw.short 에만 ----
+const RP = { list: null, mode: '끔', at: 0, err: '', no: false, ym: '', drop: false, over: false, up: '', say: [], busy: false, note: '', tab: false, p: null }, RP_TONE = { '들어감': 'g', '이미 있음': 'g', '사본만': 'b', '대기': 'b', '교체중': 'b', '안 적기': 'n', '확인 필요': 'a', '실패': 'r' }, RP_SAY = { '들어감': '장부에 적음', '이미 있음': '장부와 같음', '사본만': '사본에만 적음', '대기': '견주는 중', '교체중': '적는 중', '안 적기': '안 적음', '실패': '못 함' };
+const rpOn = () => (DEMO || !!uid) && !RP.no && !!window.RawPdf && RP.mode !== '끔', rpView = () => TAB === 'book' && BX.tab === 'raw' && SM.raw === 'i1' && rpOn(), rpWho = () => String((putCfg().raw || {}).short || '공장').slice(0, 20), rpYm = m => String(m).slice(0, 7), rpKg = v => v == null ? '' : bxN(Math.round(v * 10) / 10);
+function rpList() {
+  if (RP.p) return RP.p; RP.at = Date.now();
+  return RP.p = (async () => { try { const r = await API.rawList() || {}; RP.mode = r.mode || '끔'; RP.list = r.rows || []; RP.err = ''; } catch (e) { if (/PGRST202|could not find|does not exist/i.test(`${e && e.code} ${vcErr(e)}`)) RP.no = true; else RP.err = vcErr(e); } RP.p = null; if (RP.list && !RP.list.some(x => rpYm(x.month) === RP.ym)) RP.ym = RP.list[0] ? rpYm(RP.list[0].month) : ''; rpDraw(); })();
+}
+const rpStale = () => !RP.no && Date.now() - RP.at > ((RP.list || []).some(x => ['대기', '교체중'].includes(x.status)) ? 25e3 : 120e3);
+async function rpRead(raw) {   // 글자와 자리를 뽑아 RawPdf 로. 읽은 값은 줄·세로 합계가 맞을 때만 나옴
+  if (String.fromCharCode(...raw.slice(0, 5)) !== '%PDF-') throw new Error('PDF 파일이 아니에요'); const lib = await pdfjs(); let doc; try { doc = await lib.getDocument({ data: raw.slice(), isEvalSupported: false }).promise; } catch (e) { throw new Error(/password/i.test(vcErr(e)) ? '암호가 걸린 PDF예요' : 'PDF를 열지 못했어요'); }
+  try { const out = []; for (let p = 1; p <= Math.min(doc.numPages, 10); p++) { const t = await (await doc.getPage(p)).getTextContent(); for (const i of t.items) if (i.str && i.str.trim()) out.push({ p, x: i.transform[4], y: i.transform[5], w: i.width, s: i.str }); } return RawPdf.read(out); } finally { doc.destroy(); }
+}
+async function rpPut(files) {
+  const l = [...files].slice(0, 12); if (!l.length || RP.up) return; RP.say = []; RP.over = false; let ok = '';
+  for (const f of l) {
+    RP.up = f.name; rpDraw(); const bad = t => RP.say.push(['am', `${f.name}: ${t}`]);
+    try {
+      if (!/\.pdf$/i.test(f.name)) { bad('PDF 파일이 아니에요'); continue; } if (f.size > VC_MAX) { bad('파일이 너무 커요(5MB까지)'); continue; }
+      const raw = new Uint8Array(await f.arrayBuffer()), { month, notes, ...parsed } = await rpRead(raw);
+      await API.rawPut({ name: f.name.normalize('NFC').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(-200), sha: await sha256(raw), data: b64(raw), month: month + '-01', parsed }); ok = month; RP.say.push(['ok', `${f.name}: ${vcYm(month)} PDF를 올렸어요. 노트북이 생산일보와 견줘요(보통 5분).`], ...notes.map(t => ['am', t]));
+    } catch (e) { bad(vcErr(e)); }
+  }
+  RP.up = ''; if (ok) { RP.ym = ok; RP.drop = RP.say.some(x => x[0] === 'am'); } if (RP.p) await RP.p; await rpList();
+}
+function rpTable(x) {
+  const r = (x.result && x.result.table) || null, c = (x.result && x.result.count) || null, m = x.parsed.mix || {}, l = r || RawPdf.MATS.map(([k, n]) => ({ k, n, pdf: x.parsed.mats[k].use, stock: x.parsed.mats[k].stock, inp: x.parsed.mats[k].in })), d = y => y.calc == null ? '' : Math.abs(y.pdf - y.calc) < .05 ? '0' : (y.pdf > y.calc ? '+' : '−') + rpKg(Math.abs(y.pdf - y.calc)), inBad = y => y.inb != null && Math.abs(y.inp - y.inb) > .5, used = x.result && x.result.use;
+  return `<div class="tblw"><table class="intb rpt"><thead><tr><th>원료</th><th class="n">PDF</th><th class="n">생산으로 계산</th><th class="n">차이</th>${LAY ? '<th class="n">PDF 입고</th><th class="n">장부 입고</th><th class="n">PDF 재고</th>' : ''}</tr></thead><tbody>
+  <tr><td><b>배합 횟수</b></td><td class="n">벽체 ${m.벽체 ?? 0}<br>바닥 ${m.바닥 ?? 0}</td><td class="n">${c ? `벽체 ${c.ours[0]}<br>바닥 ${c.ours[1]}` : '…'}</td><td class="n ${c && c.pdf.join() !== c.ours.join() ? 'vcd' : ''}">${c ? c.pdf.join() === c.ours.join() ? '0' : '다름' : ''}</td>${LAY ? '<td></td><td></td><td></td>' : ''}</tr>
+  ${l.map(y => `<tr data-rp="${esc(y.k)}"><td><b>${esc(y.n)}</b>${!LAY && inBad(y) ? `<small class="vcd">입고 PDF ${rpKg(y.inp)} · 장부 ${rpKg(y.inb)}</small>` : ''}</td><td class="n">${rpKg(y.pdf)}</td><td class="n">${y.calc == null ? '…' : rpKg(y.calc)}</td><td class="n ${y.off ? 'vcd' : ''}">${d(y)}</td>${LAY ? `<td class="n">${y.inp == null ? '안 봄' : rpKg(y.inp)}</td><td class="n ${inBad(y) ? 'vcd' : ''}">${y.inb == null ? '' : rpKg(y.inb)}</td><td class="n">${rpKg(y.stock)}</td>` : ''}</tr>`).join('')}</tbody></table></div>${used && x.status !== '확인 필요' && x.want && x.want.use ? `<div class="lb">고른 대로 ${x.want.use === '계산' ? '계산' : 'PDF'} 값으로 적었어요.</div>` : ''}`;
+}
+function rpActs(x) {   // 이 달에 누를 수 있는 것
+  const r = x.result || {}, t = r.table || [], sand = r.sand && !(x.want && x.want.sand), c = r.count && r.count.pdf.join() !== r.count.ours.join(), off = c || t.some(y => y.off), lack = t.some(y => y.inb != null && Math.abs(y.inp - y.inb) > .5 && !(y.k === '6호사' && r.sand)), b = (v, n, k = '') => `<button class="bt ${k}" data-a="rpgo" data-v="${v}" ${RP.busy ? 'disabled' : ''}>${n}</button>`;
+  if (x.status === '확인 필요' && !r.stuck) return [sand ? b('sand', `PDF의 6호사 입고 ${r.sand}번도 함께 적기`, 'bp') : '', off || lack ? b('PDF', lack && !off ? '그래도 적기' : 'PDF 값으로 적기', sand ? '' : 'bp') : '', off ? b('계산', '계산 값으로 적기') : '', b('again', '다시 견주기'), b('skip', '이 달은 안 적기')].join('');
+  if (['확인 필요', '실패', '안 적기'].includes(x.status)) return b('again', '다시 견주기'); return x.status === '사본만' && RP.mode === '실제' ? b('real', '원본 장부에 적기', 'bp') : '';
+}
+function rpHtml() {
+  const who = esc(rpWho()), l = RP.list || [], x = l.find(y => rpYm(y.month) === RP.ym), st = y => `<span class="vct ${RP_TONE[y.status] || 'b'}">${RP_SAY[y.status] || y.status}</span>`, r = (x && x.result) || {}, say = RP.say.map(([c, t]) => `<div class="${c === 'ok' ? 'good' : 'warn'}">${esc(t)}</div>`).join('');
+  const tab = x && ['g', 'n'].includes(RP_TONE[x.status]) ? RP.tab : null;   // 끝난 달은 접어 둠
+  const head = `<div class="inh"><b>${who} 월말 PDF 비교</b><span class="chips"><button class="bt sm bp" data-a="rpup" aria-expanded="${RP.drop}">PDF 올리기</button></span></div>`;
+  const drop = !RP.drop ? '' : `<div class="vcz ${RP.over ? 'ov' : ''}" id="rpz">${RP.up ? `<b>${esc(RP.up)}</b><div class="lb" role="status">읽고 올리는 중…</div>` : `<button class="vcp" data-a="rppick" aria-label="PDF 고르기">＋</button><b>${isPhone() ? '＋를 눌러 PDF를 고르세요' : '＋를 눌러 고르거나, PDF를 여기로 끌어다 놓으세요'}</b><div class="lb">${who}에서 월말에 온 원자재 재고수불현황 PDF.</div>`}</div>${say ? `<div role="status" class="vcs">${say}</div>` : ''}`;
+  const why = x && !x.reasons.length ? { '대기': '노트북이 생산일보와 견주는 중이에요(보통 5분).', '교체중': '원료총괄표에 적는 중이에요.', '들어감': `원료 시트 10개에 ${+RP.ym.slice(5)}월 사용량을 적었어요${r.sand && x.want && x.want.sand ? `. 6호사 입고 ${r.sand}번도 함께 적었어요` : ''}.`, '사본만': '시험이라 사본에만 적어 봤어요. 원본 장부는 그대로예요.', '안 적기': '이 달은 장부에 안 적기로 했어요.' }[x.status] : '';
+  const body = RP.err ? `<div class="warn">올린 PDF 목록을 못 불러왔어요 · ${esc(RP.err)} <button class="bt sm" data-a="rpre">다시</button></div>` : !l.length ? `<div class="lb">월말에 온 PDF를 올리면 생산일보로 계산한 사용량과 견줘요. 맞으면 원료별 시트에 저절로 적고, 다르면 안 적고 여기서 물어봐요.</div>` : `${l.length > 1 ? `<div class="chips" role="group" aria-label="달 고르기">${l.slice(0, 12).map(y => `<button class="fc ${y === x ? 'on' : ''}" data-a="rpym" data-v="${rpYm(y.month)}" aria-pressed="${y === x}">${vcYm(rpYm(y.month))}</button>`).join('')}</div>` : ''}
+    <div class="vch"><b>${vcYm(RP.ym)}</b>${st(x)}</div>${why ? `<div class="lb">${esc(why)}</div>` : ''}${x.reasons.map(t => `<div class="${RP_TONE[x.status] === 'g' ? 'good' : x.status === '대기' ? 'lb' : 'warn'}">${esc(t)}</div>`).join('')}${(r.notes || []).length ? `<div class="lb rpn">${r.notes.map(t => `<div>· ${esc(t)}</div>`).join('')}</div>` : ''}
+    <div class="btns rpb">${rpActs(x)}<button class="bt" data-a="rpsee">PDF 보기</button>${tab == null ? '' : `<button class="bt" data-a="rptab" aria-expanded="${!!tab}">${tab ? '비교표 접기' : '비교표 보기'}</button>`}</div>${tab === false ? '' : rpTable(x)}`;
+  return `${head}${drop}${body}<div class="lb" role="status" ${RP.note ? '' : 'hidden'}>${esc(RP.note)}</div>`;
+}
+function rpDraw() {
+  const e = $('rpv'); if (!e) return; const on = rpView(); e.hidden = !on; if (!on) return; const h = rpHtml(); if (e._h === h) return; const a = document.activeElement, f = e.contains(a) ? { ...a.dataset } : null; e._h = h; e.innerHTML = h;
+  if (f && f.a) { const x = [...e.querySelectorAll(`[data-a="${f.a}"]`)].find(y => y.dataset.v === f.v) || e.querySelector('[data-a=rpup]'); if (x) x.focus({ preventScroll: true }); }
+}
+async function rpClick(a, b) {
+  const x = (RP.list || []).find(y => rpYm(y.month) === RP.ym), v = b.dataset.v;
+  if (a === 'rpup') { RP.drop = !RP.drop; RP.say = []; RP.note = ''; rpDraw(); return; } if (a === 'rppick') { if (!RP.up) $('rpFile').click(); return; } if (a === 'rpre') { RP.err = ''; await rpList(); return; } if (a === 'rptab') { RP.tab = !RP.tab; rpDraw(); return; } if (a === 'rpym') { RP.ym = v; RP.note = ''; rpDraw(); return; } if (!x) return;
+  if (a === 'rpgo') {
+    if (RP.busy) return; const w = x.want || {}, p = v === 'skip' ? { skip: true } : v === 'again' ? {} : v === 'real' ? w : v === 'sand' ? { ...w, sand: true } : { ...w, use: v }; RP.busy = true; RP.note = ''; rpDraw();
+    try { await API.rawPick(x.id, x.rev, p); RP.note = v === 'skip' ? '이 달은 안 적어요. [다시 견주기]로 되돌릴 수 있어요.' : '노트북에 맡겼어요. 보통 5분 안에 결과가 나와요.'; } catch (e) { RP.note = '못 했어요: ' + vcErr(e); } RP.busy = false; if (RP.p) await RP.p; await rpList(); return;
+  }
+  const say = sheetOpen() ? shSay : t => { RP.note = t; rpDraw(); }; b.disabled = true;
+  try {
+    say('PDF를 받는 중…'); const g = await API.rawGet(x.id); if (!g || !g.data) throw new Error('올린 PDF를 못 찾았어요'); const raw = unb64(g.data); if (window.crypto && crypto.subtle && await sha256(raw) !== x.sha) throw new Error('받는 중에 깨졌어요. 다시 눌러 주세요');
+    if (a === 'rpget') { saveFile(new File([raw], x.name, { type: 'application/pdf' })); say(`받았어요: ${x.name}`); return; }
+    const doc = await (await pdfjs()).getDocument({ data: raw, isEvalSupported: false }).promise; let c; try { c = await pdfShot(doc, 1600, 8e6); } finally { doc.destroy(); }
+    say(''); xlDrop(); svDrop(); LV = null; cur = { rp: true }; $('sh').innerHTML = `<h2 id="shT" style="margin:0;font-size:18px;overflow-wrap:anywhere">${esc(x.name.replace(/\.pdf$/i, ''))}</h2><div class="rpp" tabindex="0" role="group" aria-label="PDF 그림"></div><div class="btns"><button class="bt bp" data-a="rpget">다운로드</button><button class="bt" data-a="close">닫기</button></div><div class="lb" id="shMsg" role="status"></div>`; $('sh').querySelector('.rpp').append(c); $('sh').scrollTop = 0; $('sheet').classList.add('on');
+  } catch (e) { say('못 했어요: ' + vcErr(e)); } finally { b.disabled = false; }
+}
+document.addEventListener('change', e => { const t = e.target; if (t && t.id === 'rpFile') { const l = [...t.files]; t.value = ''; if (l.length) rpPut(l); } });
+for (const ev of ['dragenter', 'dragover']) window.addEventListener(ev, e => { if (!rpView() || sheetOpen() || !vcHas(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = RP.up ? 'none' : 'copy'; if (!RP.over && !RP.up) { RP.over = true; RP.drop = true; rpDraw(); } });
+window.addEventListener('dragleave', e => { if (RP.over && !e.relatedTarget) { RP.over = false; rpDraw(); } });
+window.addEventListener('drop', e => { if (!vcHas(e) || !rpView()) return; e.preventDefault(); if (sheetOpen()) return; RP.over = false; RP.drop = true; const l = [...e.dataTransfer.files]; if (l.length) rpPut(l); else { RP.say = [['am', '파일을 못 받았어요. ＋를 눌러 골라 주세요.']]; rpDraw(); } });
+setInterval(() => { if (!BOARD && !sheetOpen() && document.visibilityState !== 'hidden' && rpView() && rpStale()) rpList(); }, 30e3);
 // ---- 원본 엑셀 묶음(설계 91): 장부가 있는 화면마다 같은 한 줄. 미리보기·열기·다운로드·카톡 보내기. 새 장부 화면도 xfBar 만 붙임 ----
 // xfBar(자리, [{tag, sheet, name}] 또는 그것을 주는 함수, 처음 골라질 tag). sheet = 미리보기에서 처음 보일 시트, name = 아직 안 올라왔을 때 보일 이름
 const XF = { at: {}, sel: {}, msg: {} };
@@ -2933,16 +3009,24 @@ const DV = { day: { out: null, make: null }, end: { out: null, make: null }, by:
 const dvKind = () => BX.tab === 'out' ? 'out' : 'make', dvTag = (k, co) => co + (k === 'out' ? '0' : '2');
 const dvOn = () => TAB === 'book' && !!$('dvbox') && (DEMO || !!uid) && document.visibilityState !== 'hidden';
 const dvBox = () => '<section id="dvbox" class="dv" aria-label="날짜별 보기"></section>';
-function dvState(k, co) {   // {b 서버의 장부, rows 읽은 줄, bad 까닭, wait 읽는 중}
+const dvOld = (k, tag) => k === 'out' ? skAll(tag).slice(1, 2).filter(b => b.has) : [];   // 해마다 새 파일인 장부(부국 월별): 새해 초에는 지난해 것도 함께 봄(설계 95)
+const dvOwn = (st, sheet) => st.b && !st.b.sheets.some(s => s.sheet === sheet) && (st.old || []).find(b => b.sheets.some(s => s.sheet === sheet)) || st.b;   // 그 줄이 든 파일
+function dvState(k, co) {   // {b 서버의 장부, old 지난해 장부, rows 읽은 줄, bad 까닭, wait 읽는 중}
   const tag = dvTag(k, co), { b } = skFind(tag);
   if (!SK.list) return { wait: !SK.err, bad: SK.err };
   if (!b) return { bad: '노트북이 이 장부를 아직 안 올렸어요.' }; if (!b.has) return { b, bad: b.why || '엑셀 파일이 아직 안 올라왔어요.' };
   const m = DV.m[tag], key = k === 'out' ? b.file_at : bxKey(b);
-  return { b, m, rows: m && (k === 'out' ? rxRows('out', b, m.rows) : m.rows), bad: m && m.err, wait: !m || (m.key !== key && !m.err) };
+  let rows = m && (k === 'out' ? rxRows('out', b, m.rows) : m.rows), months = m ? m.months : [], miss = m ? m.miss : [], late = false; const old = dvOld(k, tag);
+  for (const o of old) { const y = DV.m[o.rel]; if (!y || (y.key !== o.file_at && !y.err)) late = true; if (!y) continue; if (y.err) miss = [...miss, `${xlName(o)}(${y.err})`]; else if (rows && y.rows) { rows = [...rows, ...rxRows('out', o, y.rows)]; months = [...months, ...y.months]; miss = [...miss, ...y.miss]; } }
+  if (late && rows && !old.every(o => DV.m[o.rel] && (DV.m[o.rel].rows || DV.m[o.rel].err))) rows = null;   // 지난해 것을 아직 못 읽었으면 없는 것처럼 보이지 않게 기다림
+  return { b, old, m: m && { ...m, months, miss }, rows, bad: m && m.err, wait: !m || (m.key !== key && !m.err) || late };
 }
 async function dvRead(k, co) {   // 새로 읽었거나 실패했으면 true
   const tag = dvTag(k, co), { b } = skFind(tag); if (!b || !b.has) return false;
-  const key = k === 'out' ? b.file_at : bxKey(b), m = DV.m[tag] = DV.m[tag] || { key: '', tried: '', rows: null, months: [], miss: [], err: '', at: '' };
+  return (await Promise.all([dvReadOne(k, tag, tag, b), ...dvOld(k, tag).map(o => dvReadOne(k, tag, o.rel, o))])).some(Boolean);
+}
+async function dvReadOne(k, tag, id, b) {
+  const key = k === 'out' ? b.file_at : bxKey(b), m = DV.m[id] = DV.m[id] || { key: '', tried: '', rows: null, months: [], miss: [], err: '', at: '' };
   if (m.key === key || m.tried === key || m.busy === key) return false; m.busy = key;
   try {
     let got;
@@ -2998,15 +3082,15 @@ function dvCard(k, co, name, day) {
     body = LAY ? `<div class="tblw"><table class="lt dvl"><thead><tr><th class="l">상차일</th><th class="l">도착일</th><th class="l">품목</th><th>수량</th><th class="l">납품 장소</th><th class="l">받는 사람 · 공장</th><th class="l">번호</th><th class="l">비고</th></tr></thead><tbody>${[...g.values()].map(x => x.map((q, i) => `<tr>${i ? '' : `<td class="l" rowspan="${x.length}">${md(q.ship)}</td><td class="l" rowspan="${x.length}">${md(q.arr)}</td>`}<td class="l w">${esc(q.item)}</td><td>${num(q.qty)} ${esc(q.unit)}</td>${i ? '' : `<td class="l w" rowspan="${x.length}">${esc(q.place)}</td><td class="l" rowspan="${x.length}">${esc([q.who, q.from].filter(Boolean).join(' · '))}</td><td class="l" rowspan="${x.length}">${rxCell('out', co, q, 'no', q.no ? `<b>${esc(q.no)}</b>` : '', '번호 적기') || '<b>-</b>'}${rxChip(q)}</td><td class="l w" rowspan="${x.length}">${rxCell('out', co, q, 'note1,note2', esc(x.map(y => y.note).filter(Boolean).join(' · ')), '비고 적기')}</td>`}</tr>`).join('') + (h => h ? `<tr class="rxr"><td colspan="8">${h}</td></tr>` : '')(rxHere('out', co, x[0]))).join('')}</tbody></table></div>`
       : [...g.values()].map(x => `<div class="dvr"><div><b>${md(x[0].ship)} 상차</b><b>${md(x[0].arr)} 도착</b></div>${x.map(q => `<div><span>${esc(q.item)}</span><span>${num(q.qty)} ${esc(q.unit)}</span></div>`).join('')}<small>${esc([x[0].place, x[0].who, x[0].from].filter(Boolean).join(' · '))}</small><div class="rxn2">${rxCell('out', co, x[0], 'no', x[0].no ? `<b>${esc(x[0].no)}</b>` : '', '번호 적기') || '<b>-</b>'}${edOn() ? rxCell('out', co, x[0], 'note1,note2', esc(x.map(y => y.note).filter(Boolean).join(' · ')), '비고 적기') : esc(x.map(y => y.note).filter(Boolean).join(' · '))}${rxChip(x[0])}</div>${rxHere('out', co, x[0])}</div>`).join('');
   }
-  const meta = `${Ship.md(day)} ${k === 'make' ? `${l.length}줄` : `${DV.by === 'ship' ? '출고' : '도착'} ${dvCount(k, l)}건 · 장부 ${l.length}줄`} · ${tm(st.b.file_at)} 저장`;
+  const meta = `${Ship.md(day)} ${k === 'make' ? `${l.length}줄` : `${DV.by === 'ship' ? '출고' : '도착'} ${dvCount(k, l)}건 · 장부 ${l.length}줄`} · ${tm((l.length ? dvOwn(st, l[0].sheet) : st.b).file_at)} 저장`;
   const miss = st.m.miss.length ? `<div class="warn">못 읽은 시트: ${st.m.miss.map(esc).join(', ')}</div>` : '';
   const undated = k === 'out' && DV.by === 'ship' ? st.rows.filter(q => !q.ship && q.arr.slice(0, 7) === day.slice(0, 7)).length : 0;
   return `<div class="cd dvc">${head(meta)}${st.wait ? '<div class="lb" role="status">새로 저장한 장부를 읽는 중…</div>' : ''}${miss}${chips ? `<div class="dvs">${chips}</div>` : ''}${body || `<div class="lb">이 날은 장부에 적힌 ${k === 'make' ? '생산이' : '출고가'} 없어요.</div>`}${undated ? `<div class="lb">이달 장부에 출고일이 빈 줄 ${undated}개는 [도착일]로 보면 나와요.</div>` : ''}${np ? `<div class="dvw"><b class="am">장부 반영 전 ${np}${k === 'make' ? '줄' : '건'}</b><span class="lb">앱에는 있고 원본 장부에는 아직 없어요. 위 합계에 안 더했어요.</span>${pend}</div>` : pend}</div>`;
 }
 function dvSheet(k, co, day) {   // 미리보기에 쓸 {b, s 시트}
   const st = dvState(k, co), b = st.b; if (!b) return { b: null, s: null };
-  if (!st.rows) return { b, s: null }; const hit = dvOf(k, st.rows, day)[0], name = hit ? hit.sheet : ((st.m.months.find(x => x[1] <= day.slice(0, 7)) || st.m.months[0] || [''])[0]);
-  return { b, s: b.sheets.find(x => x.sheet === name) || b.sheets.find(x => x.sheet.replace(/\s/g, '') === name) || null };
+  if (!st.rows) return { b, s: null }; const hit = dvOf(k, st.rows, day)[0], name = hit ? hit.sheet : ((st.m.months.find(x => x[1] <= day.slice(0, 7)) || st.m.months[0] || [''])[0]), own = dvOwn(st, name);
+  return { b: own, s: own.sheets.find(x => x.sheet === name) || own.sheets.find(x => x.sheet.replace(/\s/g, '') === name) || null };
 }
 function dvPrev(k, co, name, day) {
   const { b, s } = dvSheet(k, co, day), title = `${name} 출고내역`;
@@ -3039,7 +3123,7 @@ async function dvClick(a, b) {
   if (a === 'dvday') { DV.day[k] = v; DV.msg = {}; dvDraw(); }
   else if (a === 'dvmove') { const e = addDay(DV.end[k] || kstToday(), +v); DV.end[k] = e >= kstToday() ? null : e; dvDraw(); }
   else if (a === 'dvby') { DV.by = v; DV.msg = {}; dvDraw(); }
-  else if (a === 'dvre') { const m = DV.m[dvTag(k, v)]; if (m) { m.tried = m.err = ''; m.key = ''; m.rows = null; } const x = BX.bk[dvTag(k, v)]; if (x) x.bad = x.err = ''; SK.at = 0; SK.err = ''; dvDraw(); }
+  else if (a === 'dvre') { for (const id of [dvTag(k, v), ...dvOld(k, dvTag(k, v)).map(o => o.rel)]) { const m = DV.m[id]; if (m) { m.tried = m.err = ''; m.key = ''; m.rows = null; } } const x = BX.bk[dvTag(k, v)]; if (x) x.bad = x.err = ''; SK.at = 0; SK.err = ''; dvDraw(); }
   else {
     const co = a === 'dvcp' ? b.closest('[data-c]').dataset.c : v, day = DV.day[k] || dvLast(k), { b: book, s } = dvSheet(k, co, day); if (!book) return;
     if (a === 'dvbig') await openXl({ rel: book.rel, sheet: s ? s.sheet : undefined });
@@ -3073,7 +3157,7 @@ function smDraw() {   // 바뀐 것이 있을 때만 다시 그림: 보던 자�
 }
 async function smClick(a, b) {
   const v = b.dataset.v, co = (b.closest('[data-c]') || { dataset: {} }).dataset.c;
-  if (a === 'smco') { SM[BX.tab === 'raw' ? 'raw' : 'co'] = v; SM.msg = {}; smDraw(); return; }
+  if (a === 'smco') { SM[BX.tab === 'raw' ? 'raw' : 'co'] = v; SM.msg = {}; smDraw(); rpDraw(); return; }
   if (a === 'smz') { SM.zoom[co] = Math.max(0, Math.min(JL_ZOOM.length - 1, smZoom(co) + +v)); smDraw(); return; }
   const { b: book, s } = smAt(co); if (!book) return;
   if (a === 'smcp' && s) await copySheet(b, book, s, SK.list, t => { SM.msg[co] = t; const e = $('smmsg_' + co); if (e) { e.textContent = t; e.hidden = !t; } });
@@ -3099,7 +3183,7 @@ function rxMove() {   // 다시 그리기 전: 연 줄이 밀렸으면 따라가
 function rxFind(id = RX.id) {   // → {k, w, b 장부, q 줄, g 한 건의 줄들}
   const x = rxRow(id); return x && id === RX.id && RX.sig && rxSig(x.k, x.q) !== RX.sig ? null : x; }
 function rxRow(id) {
-  const [k, w, sheet, r] = String(id).split('|'); if (k === 'out') { const st = dvState('out', w), q = (st.rows || []).find(x => x.sheet === sheet && x.r === +r); return q && { k, w, b: st.b, q, g: st.rows.filter(x => x === q || (x.sheet === sheet && x.one === q.r)) }; }
+  const [k, w, sheet, r] = String(id).split('|'); if (k === 'out') { const st = dvState('out', w), q = (st.rows || []).find(x => x.sheet === sheet && x.r === +r); return q && { k, w, b: dvOwn(st, sheet), q, g: st.rows.filter(x => x === q || (x.sheet === sheet && x.one === q.r)) }; }
   const x = k === 'fr' && fvBooks().find(y => y.id === w), q = x && x.f && Object.values(x.f.sheets).flatMap(s => s.rows).find(y => y.sheet === sheet && y.r === +r); return q ? { k, w, b: x.b, q, g: [q] } : null;
 }
 const RX_MAIN = { out: ['no', 'note1', 'note2'], fr: ['car', 'tons', 'fare', 'no', 'memo'] }, RX_MORE = { out: ['place', 'site', 'who', 'phone', 'from'], fr: [] };
@@ -3482,7 +3566,7 @@ const bxSeg = () => bxCos().length < 2 ? '' : `<div class="dys" role="group" ari
 const bxRe = '<button class="bt sm" data-a="bxre">다시</button>';
 function bxDraw() {   // 화면을 다시 그릴 때와 장부를 새로 읽었을 때
   const box = $('bkb'); if (!box) return; const f = box.contains(document.activeElement) ? document.activeElement : null, fd = f && { ...f.dataset }, old = box.querySelector('.scr'), y = old ? old.scrollTop : null;
-  if (BX.tab === 'out') { if (!$('dvbox') || !box.contains($('dvbox'))) box.innerHTML = dvBox(); dvDraw(); } else if (BX.tab === 'fr') { if (!$('frv') || !box.contains($('frv'))) box.innerHTML = fvBox(); fvDraw(); } else if (BX.tab === 'jn') { if (!$('jlv') || !box.contains($('jlv'))) box.innerHTML = jlBox(); jlDraw(); } else if (['sum', 'raw'].includes(BX.tab)) { if (!$('smv')) box.innerHTML = `<section id="smv" class="dv" aria-label="${BX.tab === 'raw' ? '원재료 총괄' : '재고 총괄표'}"></section>`; smDraw(); } else box.innerHTML = bxDayHtml();
+  if (BX.tab === 'out') { if (!$('dvbox') || !box.contains($('dvbox'))) box.innerHTML = dvBox(); dvDraw(); } else if (BX.tab === 'fr') { if (!$('frv') || !box.contains($('frv'))) box.innerHTML = fvBox(); fvDraw(); } else if (BX.tab === 'jn') { if (!$('jlv') || !box.contains($('jlv'))) box.innerHTML = jlBox(); jlDraw(); } else if (['sum', 'raw'].includes(BX.tab)) { if (!$('smv')) box.innerHTML = `${BX.tab === 'raw' ? '<section class="cd in0" id="rpv" aria-label="월말 PDF 비교" hidden></section>' : ''}<section id="smv" class="dv" aria-label="${BX.tab === 'raw' ? '원재료 총괄' : '재고 총괄표'}"></section>`; smDraw(); if (BX.tab === 'raw') { rpDraw(); if (rpStale()) rpList(); } } else box.innerHTML = bxDayHtml();
   const now = box.querySelector('.scr'); if (now && y != null) now.scrollTop = y;
   if (fd && fd.a) { const e = [...box.querySelectorAll(`[data-a="${fd.a}"]`)].find(x => x.dataset.v === fd.v); if (e) e.focus({ preventScroll: true }); }
   if (f && f.id === 'in_bxq') { const e = $('in_bxq'), n = f.selectionStart; if (e) { e.focus({ preventScroll: true }); try { e.setSelectionRange(n, n); } catch (x) {} } }
@@ -4465,6 +4549,7 @@ document.addEventListener('click', async e => {
   if (/^(hd|mc)/.test(a)) { dashClick(a, b); return; }
   if (/^hs/.test(a)) { hsClick(a, b); return; }
   if (/^vc/.test(a)) { await vcClick(a, b); return; }
+  if (/^rp/.test(a)) { await rpClick(a, b); return; }
   if (a === 'chkgo') { FILTER = '전체'; go('pending', () => { if (PV_CHK[b.dataset.v]) PV.chk = b.dataset.v; }); return; }
   if (/^tw/.test(a)) { await twClick(a, b); return; }
   if (/^cg/.test(a)) { await chgClick(a, b); return; }

@@ -218,6 +218,8 @@ body.pc #toast{left:calc(50% + 104px);bottom:24px}
 .vcc{border:1px solid var(--line);border-radius:12px;padding:12px 13px;display:flex;flex-direction:column;gap:8px}.vch{display:flex;align-items:center;justify-content:space-between;gap:8px}.vch b{font-size:16px}.vcv{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px}.vcg{display:flex;justify-content:space-between;gap:10px;font-size:15px}
 .vcz{border:2px dashed #60A5FA;border-radius:16px;padding:20px 14px;display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;background:rgba(37,99,235,.07)}.vcz.ov{background:rgba(37,99,235,.28);border-style:solid}.vcp{width:72px;height:72px;border-radius:50%;border:0;background:var(--blue);color:#fff;font-size:38px;line-height:1;cursor:pointer}.vcs{display:flex;flex-direction:column;gap:6px}
 .vcx td{white-space:nowrap}.vcz b,.vcw{word-break:keep-all}.vcx{background:#fff;color:#000;overflow:auto;max-height:60vh;border-radius:8px;padding:8px}.sheet .sh:has(.vcx){max-width:1100px}
+/* ---- 공장 월말 PDF(설계 97) ---- */
+#rpv[hidden]{display:none}#rpv .inh{margin:0}#rpv .inh .bt,#rpv .warn .bt,.rpb .bt{width:auto}.rpb{display:flex;flex-wrap:wrap;gap:8px}.rpn{display:flex;flex-direction:column;gap:4px}.rpt small{display:block;font-size:12.5px;font-weight:400}.rpt td,.rpt th{padding-left:6px;padding-right:6px}.rpt td:first-child{white-space:normal}.vct.n{background:#27272A;color:#D4D4D8}.rpp{background:#fff;border-radius:8px;overflow:auto;max-height:68vh}.rpp canvas{display:block;width:100%;height:auto}.sheet .sh:has(.rpp){max-width:900px}body:not(.pc) .rpb .bt{flex:1 1 auto}
 /* ---- [장부] 탭(설계 72) ---- */
 #bkb{display:flex;flex-direction:column;gap:12px;min-width:0}.bxs,.bxl,.bxo{gap:10px;min-width:0}.bxst{display:flex;flex-wrap:wrap;gap:2px 10px;align-items:baseline;font-size:15px}.bxe{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.bxe .bt,.bxm{width:auto;align-self:flex-start}
 .bxl input{width:100%;min-height:46px;border:1px solid #52525B;border-radius:12px;background:#18181B;color:var(--t);padding:0 14px;font-size:16px}.bxl input:focus-visible,.pi:focus-visible{outline:3px solid var(--am);outline-offset:-1px}
@@ -265,6 +267,7 @@ body:not(.pc) #jlv .dvt{display:grid;grid-template-columns:42px repeat(3,minmax(
 <div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="shT"><div class="sh" id="sh"></div></div>
 <div id="toast" role="status" aria-live="polite"></div>
 <input type="file" id="vcFile" aria-label="거래처 월별 엑셀" accept=".xls,.xlsx" multiple tabindex="-1" hidden>
+<input type="file" id="rpFile" aria-label="월말 원자재 PDF" accept=".pdf,application/pdf" multiple tabindex="-1" hidden>
 <input type="file" id="fmFile" aria-label="출고증 양식 파일" tabindex="-1" hidden>
 <div id="jobbar" hidden></div>
 <nav id="tabs" aria-label="메뉴"></nav>
@@ -278,7 +281,7 @@ body:not(.pc) #jlv .dvt{display:grid;grid-template-columns:42px repeat(3,minmax(
 <script src="stockleft.js"></script>
 <script src="daybook.js"></script>
 <script src="xlsread.js"></script>
-<script src="makercmp.js"></script>
+<script src="makercmp.js"></script><script src="rawpdf.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
