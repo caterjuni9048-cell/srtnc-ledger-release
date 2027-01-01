@@ -77,7 +77,7 @@ function freshUndo() { const u = FRK.undo; FRK.undo = null; hideToast(); if (!u)
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.74.0';
+const APP_VERSION = '0.74.1';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -2696,8 +2696,8 @@ async function npClick(a, b) {
 const npRe = () => { const e = $('npedits'); if (e) e.innerHTML = npEdits(); };
 const npTitle = i => npName(String(i.title || i.sheet || '').replace(/^[^-]{0,12}(공장|\))\s*-\s*/, '').replace(/^(당진|공주)\s*-\s*/, '').replace(/_[^_]*$/, '')) || npName(i.sheet);   // 시트 제목에서 제품 이름만
 function dayCard() {
-  if (D.daysBad) return '<div class="cd" id="daycard"><b>오늘 생산</b><div class="lb">생산일보 상태를 못 읽었어요. 잠시 뒤 다시 열어 주세요.</div>' + mxBox() + dvBox() + '</div>';
-  return `<div class="cd" id="daycard" role="group" aria-label="생산 적기">${dayForm()}<div id="nprows">${npRows()}</div>${mxBox()}${dvBox()}<div id="daylist">${dayList()}</div></div>`;
+  if (D.daysBad) return '<div class="cd" id="daycard"><b>오늘 생산</b><div class="lb">생산일보 상태를 못 읽었어요. 잠시 뒤 다시 열어 주세요.</div>' + mxGoBar() + dvBox() + mxBox() + '</div>';
+  return `<div class="cd" id="daycard" role="group" aria-label="생산 적기">${dayForm()}<div id="nprows">${npRows()}</div>${mxGoBar()}${dvBox()}${mxBox()}<div id="daylist">${dayList()}</div></div>`;
 }
 const dayHome = () => { const n = dayShort().length, k = dayStuck().length, at = 'data-a="ingo" data-v="make"'; return !n && !k ? '' : `<div id="homeday">${k ? tdl(at, `생산일보에 적기 전에 확인할 줄 ${k}건`) : ''}${n ? tdl(at, `생산이 안 적혀서 기다리는 출고 ${n}건${dayShort().some(dayLate) ? ' · 이틀 넘음' : ''}`, dayShort().some(dayLate)) : ''}</div>`; };
 const dayOfJob = j => { const x = D.daysBad ? null : D.days.find(y => y.job_id === j.id); return x && dyMode(x) !== '끔' ? `<div class="lb dyj">생산일보: ${x.status === '들어감' ? '적음' : x.status === '대기' && !dayReady(x) ? '상차일 저녁 6시 뒤에 적음' : esc(stWord(x.status))}</div>` : ''; };
@@ -3663,7 +3663,7 @@ async function skListGo() {
   SK.busy = true; SK.at = Date.now();
   const mt = xmLoad(); try { const l = await API.shotList() || []; await mt; SK.list = l; SK.err = ''; } catch (e) { SK.err = /PGRST202|could not find/i.test(`${e && e.code} ${e && e.message}`) ? '서버에 엑셀 보기가 아직 안 들어갔어요' : (e && e.message) || String(e); } SK.busy = false; xfDraw(); xmDraw();
 }
-// ---- 생산을 적으면 그 엑셀 줄로(설계 99): 적는 칸 바로 아래에 실제 엑셀의 그 시트·그 줄. 읽기만 함 ----
+// ---- 생산을 적으면 그 엑셀 줄로(설계 99): 날짜별 생산 아래(설계 117)에 실제 엑셀의 그 시트·그 줄. 읽기만 함 ----
 // on: draft 적는 중 · row 방금 적었거나 누른 줄 · auto 저절로. t: {id} 서버의 줄 | {co, sheet, r} 장부의 줄. news 저절로 들어갔는데 아직 안 본 줄, mine 이 화면에서 적은 줄, touch 마지막으로 손댄 때
 const MX = { on: 'auto', t: null, more: false, seen: null, news: new Set(), mine: new Set(), view: {}, touch: 0, ix: new WeakMap() };
 const MX_ROWS = [[3, 2], [2, 2]], MX_HOLD = 300e3, MX_IN = ['들어감', '사본만'], mxCo = x => dyIn2(x) ? 'b' : 'a', mxCoName = co => (bxCos().find(c => c[0] === co) || ['', ''])[1];
@@ -3773,7 +3773,12 @@ function mxHtml() {
   return `<div class="mxh"><b>엑셀 미리보기</b>${o.chip ? `<span class="chip ${o.chip[1]}">${esc(o.chip[0])}</span>` : ''}${at ? `<span class="mxp">${esc(at)}</span>` : ''}</div>${chips}${o.title ? `<div class="mxt">${esc(o.title)}</div>` : ''}${o.copy ? `<div class="mxcopy">${o.html}</div>` : o.html}
   ${o.co && o.sheet ? `<div class="mxb"><span class="lb">${o.copy || !o.file ? '' : `${tm(o.file.file_at)}에 저장한 원본`}</span>${o.copy || o.late && !o.r || !o.file ? '' : `<button class="bt sm" data-a="mxmore" aria-expanded="${MX.more}">${MX.more ? '줄이기' : '앞뒤 줄 더 보기'}</button>`}<button class="bt sm" data-a="mxall">${o.copy ? '원본 ' : ''}시트 전체 보기</button></div>` : ''}`;
 }
-const mxBox = () => '<section id="mxv" aria-label="엑셀 미리보기"></section>';
+const mxBox = () => '<section id="mxv" aria-label="엑셀 미리보기"></section>';   // 엑셀은 늘 아래(설계 117): 날짜와 그날 생산 다음, 적은 것 앞
+const mxGoBar = () => '<button class="mxj" id="mxj" data-a="mxdown" hidden></button>';   // 적는 칸 아래 한 줄: 지금 미리보기가 어느 줄인지, 누르면 아래로
+function mxBar(e) {   // 미리보기 머리글을 그대로 옮김(따로 셈하지 않음)
+  const j = $('mxj'); if (!j) return; const t = e.querySelector('.mxt'), c = e.querySelector('.mxh .chip'), p = e.querySelector('.mxp'), n = MX.news.size;
+  j.hidden = !t; j.innerHTML = t ? `<b>${esc(t.textContent)}</b>${c ? c.outerHTML : ''}${p ? `<span class="mxp">${esc(p.textContent)}</span>` : ''}${n ? `<span class="nb">새로 ${n}</span>` : ''}<span class="mxd">엑셀 보기 ↓</span>` : '';
+}
 function mxWatch() {   // 화면을 켜 둔 사이 새로 들어간 줄
   if (D.daysBad || !D.days) return; const now = new Map(D.days.map(x => [x.id, x.status])), was = MX.seen; MX.seen = now; if (!was) return;
   const got = mxRecent().filter(x => MX_IN.includes(x.status) && !MX_IN.includes(was.get(x.id)) && !MX.mine.has(x.id)); if (!got.length) return;
@@ -3781,7 +3786,7 @@ function mxWatch() {   // 화면을 켜 둔 사이 새로 들어간 줄
 }
 function mxDraw() {   // 같으면 안 건드림. 적는 칸은 이 칸 밖이라 그대로
   const e = $('mxv'); if (!e) return; if (NM.st === 'none' && (DEMO || uid)) loadNames().then(mxDraw); mxWatch(); let h; try { h = mxHtml(); } catch (x) { h = `<div class="mxh"><b>엑셀 미리보기</b></div><div class="warn">미리보기를 못 만들었어요 · ${esc((x && x.message) || x)}</div>`; }
-  if (e._h === h) return; const a = document.activeElement, f = e.contains(a) ? { ...a.dataset } : null, left = [...e.querySelectorAll('.mxl')].map(y => y.scrollLeft); e._h = h; e.innerHTML = h;
+  if (e._h === h) return; const a = document.activeElement, f = e.contains(a) ? { ...a.dataset } : null, left = [...e.querySelectorAll('.mxl')].map(y => y.scrollLeft); e._h = h; e.innerHTML = h; mxBar(e);
   [...e.querySelectorAll('.mxl')].forEach((y, i) => { if (left[i]) y.scrollLeft = left[i]; }); if (f && f.a) { const l = [...e.querySelectorAll(`[data-a="${f.a}"]`)], y = l.find(z => z.dataset.v === f.v) || l[0]; if (y) y.focus({ preventScroll: true }); } xfDraw();
 }
 function mxGo(t, move) {   // 그 줄로
@@ -3790,7 +3795,8 @@ function mxGo(t, move) {   // 그 줄로
 }
 async function mxClick(a, b) {
   const v = b.dataset.v; MX.touch = Date.now();
-  if (a === 'mxgo') mxGo({ id: v }, !b.closest('#mxv')); else if (a === 'mxrow') { const [co, r, ...s] = v.split('|'); mxGo({ co, r: +r, sheet: s.join('|') }, true); }
+  if (a === 'mxdown') { const e = $('mxv'); if (e) try { e.scrollIntoView({ block: 'start', behavior: 'smooth' }); } catch (x) {} }
+  else if (a === 'mxgo') mxGo({ id: v }, !b.closest('#mxv')); else if (a === 'mxrow') { const [co, r, ...s] = v.split('|'); mxGo({ co, r: +r, sheet: s.join('|') }, true); }
   else if (a === 'mxmore') { MX.more = !MX.more; mxDraw(); }
   else if (a === 'mxre') { MX.view = {}; SK.at = 0; SK.err = ''; ['a2', 'b2'].forEach(t => { const m = BX.bk[t], d = DV.m[t]; if (m) m.bad = m.err = ''; if (d) d.tried = d.err = ''; }); mxDraw(); dvLoad(); }
   else if (a === 'mxall') { const o = mxBody(), { b: k } = skFind(o.co + '2'), m = BX.bk[o.co + '2'], q = m && m.book && o.sheet && m.book.names.includes(o.sheet) ? bxRows(m, o.sheet) : null; if (k) await openXl({ rel: k.rel, sheet: o.sheet, at: q && q.sum ? (o.r || (q.rows.at(-1) || {}).r || 0) / q.sum : 0 }); }
