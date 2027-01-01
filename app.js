@@ -77,7 +77,7 @@ function freshUndo() { const u = FRK.undo; FRK.undo = null; hideToast(); if (!u)
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.65.0';
+const APP_VERSION = '0.65.1';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -281,7 +281,7 @@ const DemoAPI = {
   async slipsOfJobs(ids) { return (S.slips || []).filter(x => ids.includes(x.job_id)).map(x => ({ ...x })); },
   async saveJob(job, patch, items) {
     const j = S.jobs.find(x => x.id === job.id);
-    Object.assign(j, patch); if (items) j.items = items;
+    Object.assign(j, patch); if (items) j.items = items.map(({ as_typed, ...i }) => as_typed ? { ...i, user_edited: [SlipMake.AS_TYPED] } : i);
     demoSave();
   },
   async savePrint(id, key, e) { if (window.__demoPrintFail) throw new Error('시험: 저장 실패'); const j = S.jobs.find(x => x.id === id), p = { ...(j.slip_print || {}) }; if (e) p[key] = JSON.parse(JSON.stringify(e)); else delete p[key]; j.slip_print = p; demoSave(); },
@@ -556,7 +556,7 @@ const CloudAPI = {
       const gone = (job.items || []).filter(i => !keep.includes(i.id)).map(i => i.id);
       if (gone.length) { const r = await sb.from('ship_items').delete().in('id', gone); if (r.error) throw r.error; }
       for (const [n, it] of items.entries()) {
-        const row = { job_id: job.id, line_no: n + 1, product: it.product, use_type: it.use_type || null, unit: it.unit, qty: it.qty, pallets: it.pallets, lid_color: it.lid_color || null, label: it.label || null, user_edited: ['product', 'qty', 'unit', 'pallets', 'lid_color', 'label'] };
+        const row = { job_id: job.id, line_no: n + 1, product: it.product, use_type: it.use_type || null, unit: it.unit, qty: it.qty, pallets: it.pallets, lid_color: it.lid_color || null, label: it.label || null, user_edited: ['product', 'qty', 'unit', 'pallets', 'lid_color', 'label', ...(it.as_typed ? [SlipMake.AS_TYPED] : [])] };
         const r = it.id ? await sb.from('ship_items').update(row).eq('id', it.id) : await sb.from('ship_items').insert(row).select('id').single();
         if (r.error) throw r.error;
         if (!it.id && r.data) it.id = r.data.id;   // 뒤 품목에서 실패해 다시 저장해도 두 번 안 들어가게
@@ -4663,7 +4663,7 @@ async function makeSlip(j, it, okNo, picks, wet, onPrint) {   // wet: 말통만 
   const name = (edit ? SlipMake.printFileName(lay.maker, it ? own ? own.name : f.product : (SlipMake.jobRow(lay, j.items[0].product) || {}).short || f.product, j, edit, P.rows[0]) : it ? SlipMake.fileName(lay.maker, own ? own.name : f.product, it, j, extra, own ? [] : lay.alias) : SlipMake.refineFileName(lay, j)) + SlipMake.revTail(R.rev), F = (b, ext, type) => new File([b], `${name}.${ext}`, { type });
   const ton = it && !wet ? SlipMake.noteTon(j) : null;
   const on = (wet || !it ? j.items : [it, ...extra]).filter(x => x.unit !== '톤'), re = on.filter(x => SlipMake.printName(x) !== String(x.product || '').trim());
-  return { product: own ? own.name : f.product, keys: (wet || !it ? j.items : [it, ...extra]).map(keyIn(j)), names: edit ? [] : (it ? re.map(x => `${String(x.product).trim()} → ${SlipMake.printName(x)}`) : j.items.filter(x => !ownUsed(j, x) && !Object.prototype.hasOwnProperty.call(lay.names, String(x.product || '').trim())).map(x => `${String(x.product).trim()} → ${SlipMake.jobRow(lay, x.product).name}`)), warn: [...(on.length && NM.st !== 'ok' ? ['정식명 목록을 못 읽어서 품명을 건에 적힌 그대로 찍었어요. 닫고 다시 열면 또 읽어요'] : []), ...vals._warn, ...sameNo(j, vals._no), ...(left.length ? [`이 장에 안 넣은 품목: ${left.map(qtyName).join(', ')} — 다른 장에 넣었는지 확인해 주세요`] : [])], info: vals._no && !wet && tonsOf(j).length > 1 ? `차가 ${tonsOf(j).length}대라 출고번호를 나눠 찍어요: ${tonsOf(j).map(x => SlipMake.shipNo(j, x)).join(' · ')} (이 장은 ${vals._no})` : '', ask: !edit && ton && ton !== Number(it.qty) ? ton : null, print: P, name, rev: R.rev, con: R.con, chg: R.diff, was: R.last, png: F(png, 'png', 'image/png'), pdf: F(pdf, 'pdf', 'application/pdf'), xlsx: F(xlsx, 'xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') };
+  return { product: own ? own.name : f.product, keys: (wet || !it ? j.items : [it, ...extra]).map(keyIn(j)), names: edit ? [] : (it ? re.map(x => `${String(x.product).trim()} → ${SlipMake.printName(x)}`) : j.items.filter(x => !ownUsed(j, x) && !SlipMake.asTyped(x) && !Object.prototype.hasOwnProperty.call(lay.names, String(x.product || '').trim())).map(x => `${String(x.product).trim()} → ${SlipMake.jobRow(lay, x.product).name}`)), warn: [...(on.length && NM.st !== 'ok' ? ['정식명 목록을 못 읽어서 품명을 건에 적힌 그대로 찍었어요. 닫고 다시 열면 또 읽어요'] : []), ...vals._warn, ...sameNo(j, vals._no), ...(left.length ? [`이 장에 안 넣은 품목: ${left.map(qtyName).join(', ')} — 다른 장에 넣었는지 확인해 주세요`] : [])], info: vals._no && !wet && tonsOf(j).length > 1 ? `차가 ${tonsOf(j).length}대라 출고번호를 나눠 찍어요: ${tonsOf(j).map(x => SlipMake.shipNo(j, x)).join(' · ')} (이 장은 ${vals._no})` : '', ask: !edit && ton && ton !== Number(it.qty) ? ton : null, print: P, name, rev: R.rev, con: R.con, chg: R.diff, was: R.last, png: F(png, 'png', 'image/png'), pdf: F(pdf, 'pdf', 'application/pdf'), xlsx: F(xlsx, 'xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') };
 }
 const nosOf = j => jobForm(j) ? [] : [...new Set(tonsOf(j).length ? tonsOf(j).map(x => SlipMake.shipNo(j, x)) : [SlipMake.shipNo(j)])].filter(Boolean);
 const sameNo = (j, no) => no && D.jobs.some(x => x.id !== j.id && nosOf(x).includes(no)) ? [`출고번호 ${no}은(는) 다른 건에도 있어요. 확인해 주세요`] : [];
@@ -4938,16 +4938,32 @@ function fillMethods() {   // 정식명·양식 목록이 창을 연 뒤에 오�
   if (!cur || !cur.edit || !sheetOpen()) return; const was = dirty();
   $('sh').querySelectorAll('.it').forEach(r => {
     const m = r.querySelector('[data-f=method]'), p = r.querySelector('[data-f=product]'), s = !was && !m.value ? splitMethod(p.value) : [m.value, p.value];
-    m.innerHTML = methodOpts(s[0]); m.value = s[0]; p.value = s[1];
+    m.innerHTML = methodOpts(s[0]); m.value = s[0]; p.value = s[1]; typedFill(r);
   });
   if (!was) cur.snap = formNow();
 }
+// ---- 출고증에 찍는 이름(설계 105): 제품명을 손으로 고치면 적은 글자 그대로. 양식 이름이 따로 있을 때만 고르는 칸이 보임 ----
+/** 손대지 않았으면 양식이 찍을 이름. ''=적은 것과 같거나 모름, null=양식 안에 적혀 있어 아직 모름 */
+function formName(p, unit) {
+  if (!p || !window.SlipMake || FM.st !== 'ok') return ''; const it = { product: p, unit };
+  const row = unit === '톤' && jobForms().map(f => SlipMake.nameRow(f.names, p)).find(Boolean); if (row) return row.name === p ? '' : row.name;
+  if (unit !== '톤') { const n = SlipMake.printName(it); return n === p ? '' : n; }
+  const f = realForm(it); if (!f) return ''; const d = FM.full[f.ver]; if (!d) return null;
+  const x = JSON.parse(d.layout).fields.find(y => y.key === 'name' && y.half === 0), n = x && x.sample || ''; return n === p ? '' : n;
+}
+const typedOpts = (p, n, v) => `<option value="1" ${v ? 'selected' : ''}>적은 그대로: ${esc(p)}</option><option value="" ${v ? '' : 'selected'}>양식 이름${n ? ': ' + esc(n) : '(양식에 적힌 정식 이름)'}</option>`;
+function typedFill(r, touched) {   // touched: 제품·공법을 방금 손으로 바꿈
+  const g = k => r.querySelector(`[data-f=${k}]`), s = g('as_typed'), p = joinMethod(g('method').value, g('product').value.trim()).trim();
+  if (touched) { const o = cur && cur.edit && g('id').value && (cur.edit.items || []).find(x => String(x.id) === g('id').value); s.value = o && String(o.product || '').trim() === p ? (SlipMake.asTyped(o) ? '1' : '') : p ? '1' : ''; }
+  const v = s.value, n = formName(p, g('unit').value); s.innerHTML = typedOpts(p, n, v === '1'); s.value = v; s.closest('label').hidden = n === '';
+}
 function itemRow(x, i) {   // 이름표(data-f)는 적던 내용 되살리기(putDraft)가 그대로 씀
   const C = (n, h, c = '') => `<label class="itc ${c}"><span>${n}</span>${h}</label>`, S = (f, list, v) => `<select data-f="${f}">${OPT(list, v)}</select>`, [me, pr] = x.method === undefined ? splitMethod(x.product) : [x.method, x.product || ''];
+  const ty = (x.as_typed ?? (SlipMake.asTyped(x) ? '1' : '')) === '1', full = joinMethod(me, pr.trim()), fn = formName(full, x.unit || '톤');
   return `<div class="it" data-i="${i}">${C('공법', `<select data-f="method">${methodOpts(me)}</select>`, 'itm')}${C('제품', `<input data-f="product" value="${esc(pr)}">`, 'itp')}${C('수량', `<input data-f="qty" inputmode="decimal" value="${esc(x.qty ?? '')}">`)}
   ${C('단위', S('unit', ['톤', '포', '말', '세트'], x.unit || '톤'))}${C('PLT', `<input data-f="pallets" inputmode="decimal" value="${esc(x.pallets ?? '')}">`)}
   ${C('용도', S('use_type', ['', '벽체', '바닥', '없음'], x.use_type))}${C('뚜껑색', S('lid_color', ['', '백색', '황색', '청색', '녹색', '회색', '적색'], x.lid_color))}
-  ${C('라벨', S('label', ['', '있음', '무지'], x.label))}<button class="bt br itx" data-a="idel" data-i="${i}">이 품목 빼기</button>
+  ${C('라벨', S('label', ['', '있음', '무지'], x.label))}<label class="itc itn" ${fn === '' ? 'hidden' : ''}><span>출고증에 찍는 이름</span><select data-f="as_typed">${typedOpts(full, fn, ty)}</select></label><button class="bt br itx" data-a="idel" data-i="${i}">이 품목 빼기</button>
   <input type="hidden" data-f="id" value="${esc(x.id || '')}"></div>`;
 }
 function openEdit(j) {
@@ -5020,7 +5036,7 @@ function readEdit() {
   const patch = {};
   $('sh').querySelectorAll('[data-k]').forEach(e => { patch[e.dataset.k] = e.value.trim() || null; });
   const items0 = [...$('sh').querySelectorAll('.it')].map(r => { const o = {}; r.querySelectorAll('[data-f]').forEach(e => o[e.dataset.f] = e.value.trim()); o.row = r; o.two = otherMethod(o.method, o.product); o.product = joinMethod(o.method, o.product); return o; })
-    .filter(o => o.product || o.qty || o.method), rows = items0.map(o => o.row), items = items0.map(o => ({ id: o.id || undefined, product: o.product, qty: Number(o.qty), unit: o.unit, pallets: o.pallets === '' ? null : Number(o.pallets), use_type: o.use_type || null, lid_color: o.lid_color || null, label: o.label || null }));
+    .filter(o => o.product || o.qty || o.method), rows = items0.map(o => o.row), items = items0.map(o => ({ id: o.id || undefined, product: o.product, qty: Number(o.qty), unit: o.unit, pallets: o.pallets === '' ? null : Number(o.pallets), use_type: o.use_type || null, lid_color: o.lid_color || null, label: o.label || null, as_typed: o.as_typed === '1' }));
   const bad = items.find(i => !i.product || !(i.qty > 0) || (i.pallets != null && !(i.pallets >= 0)));
   return { patch: { ...patch, ...timeOf(patch) }, items, bad, rows, two: items0.find(o => o.two) };
 }
@@ -5416,7 +5432,7 @@ document.addEventListener('input', e => { if (e.target && e.target.id === 'nq' &
 let downOut = false;   // 창 안에서 글을 끌어 고르다 바깥에서 뗀 것은 바깥 누름이 아님
 $('sheet').addEventListener('pointerdown', e => { downOut = e.target.id === 'sheet'; });
 $('sheet').addEventListener('click', e => { if (e.target.id === 'sheet' && downOut) outside(); downOut = false; });
-$('sh').addEventListener('input', e => { if (cur && cur.print) printType(e.target); if (writing()) { askOff(); keepDraft(); ownCount(); } });
+$('sh').addEventListener('input', e => { if (cur && cur.print) printType(e.target); const r = cur && cur.edit && e.target.closest('.it'), k = r && e.target.dataset.f; if (k === 'product' || k === 'method' || k === 'unit') typedFill(r, k !== 'unit'); if (writing()) { askOff(); keepDraft(); ownCount(); } });
 $('sh').addEventListener('change', () => { if (writing()) keepDraft(); });
 
 // ---- 윈도우 출고 대시보드(설계 80)가 읽는 것. 쓰기 없음. 화면은 board.js ----

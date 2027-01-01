@@ -113,7 +113,8 @@
   /** 종이에 찍는 이름(설계 28): 준이 정식명에 연결해 둔 말통 이름만 바꿈(건의 글자는 그대로). 표는 앱이 정식명 목록에서 넣어 줌 */
   let PRINT = new Map();
   const setPrintNames = m => { PRINT = new Map(m); };
-  const printName = it => { const p = str(it.product).trim(); return it.unit === '톤' ? p : PRINT.get(p) || p; };
+  const AS_TYPED = 'as_typed', asTyped = it => (it.user_edited || []).includes(AS_TYPED);   // 준이 수정 창에서 고친 품명: 적은 글자 그대로 찍음(설계 105)
+  const printName = it => { const p = str(it.product).trim(); return it.unit === '톤' || asTyped(it) ? p : PRINT.get(p) || p; };
   function extraRow(it) {
     const p = str(it.product).trim(), k = Object.prototype.hasOwnProperty.call(PACK, it.unit) && PACK[it.unit], n = Number(it.qty);
     if (!p) throw new SlipStop('이름 없는 품목이 있습니다');
@@ -188,7 +189,7 @@
 
   // ---- 출고증만 고쳐 쓰기(설계 104): 품목 줄을 준이 적은 대로 찍음. 건의 품목(=업무·장부)은 안 바꿈 ----
   /** 고쳐 쓸 때 본 품목. 그 뒤 건의 품목이 바뀌면 고쳐 쓴 것을 안 씀 */
-  const printBase = items => JSON.stringify(items.map(x => [flat(x.product), Number(x.qty) || 0, str(x.unit), flat(x.lid_color)]));
+  const printBase = items => JSON.stringify(items.map(x => [flat(x.product), Number(x.qty) || 0, str(x.unit), flat(x.lid_color), ...(asTyped(x) ? [1] : [])]));   // 찍는 이름을 다시 고른 것도 바뀐 것으로 봄
   /** { rows } = 지금 쓸 것, { stale: true } = 품목이 바뀌어 안 쓰는 것, null = 없음 */
   function printEdit(job, key, items) {
     const e = job.slip_print && typeof job.slip_print === 'object' && Object.prototype.hasOwnProperty.call(job.slip_print, key) ? job.slip_print[key] : null;
@@ -217,8 +218,8 @@
     const first = k => str((lay.fields.find(y => y.key === k && y.half === 0) || {}).sample);
     const more = refine ? [] : invoiceOnly(job).items;
     return items.concat(more).map(x => {
-      if (refine) return ton(x, jobRow(lay, x.product) || { name: flat(x.product), spec: '', unit: '', kg: 25 });
-      if (x.unit === '톤') return ton(x, own && x === items[0] ? own : { name: first('name') || flat(x.product), spec: first('spec'), kg: 25 });
+      if (refine) { const n = jobRow(lay, x.product); return ton(x, n ? { ...n, name: asTyped(x) && !n.own ? flat(x.product) : n.name } : { name: flat(x.product), spec: '', unit: '', kg: 25 }); }
+      if (x.unit === '톤') return ton(x, own && x === items[0] ? own : { name: !asTyped(x) && first('name') || flat(x.product), spec: first('spec'), kg: 25 });
       try { const r = extraRow(x); return { name: r.name, spec: r.spec, kg: r.kg, rem: r.rem, per: 20 }; } catch (e) { return { name: printName(x), spec: '', kg: '', rem: `${Number(x.qty) || ''}${str(x.unit)}`, per: 0 }; }
     });
   }
@@ -229,7 +230,8 @@
     if (miss.length) throw new SlipStop('빈 칸: ' + miss.join(', '));
     const ed = opt.edit || null, r0 = ed && ed[0], wet = item.unit !== '톤', w = wet && !ed ? extraRow(item) : null;   // 톤 제품 없이 말통만 나가는 건(설계 21): 첫 줄부터 말통
     const own = !wet && opt.own || null;   // 직접 적은 제품: 빌린 양식에 품명·규격·포 무게를 바꿔 찍음
-    if ((wet || own || ed) && !(lay.grid && lay.fields.some(x => x.key === 'name'))) { const e = new SlipStop(`${ed ? '고쳐 쓰는' : own ? '직접 적은 제품의' : '말통만 나가는'} 출고증은 새 양식 파일이 있어야 해요. 받은 양식 파일을 한 번 넣어 주세요`); e.code = 'newform'; throw e; }
+    const typed = !ed && !wet && !own && asTyped(item);
+    if ((wet || own || ed || typed) && !(lay.grid && lay.fields.some(x => x.key === 'name'))) { const e = new SlipStop(`${ed ? '고쳐 쓰는' : own ? '직접 적은 제품의' : typed ? '제품명을 적은 그대로 찍는' : '말통만 나가는'} 출고증은 새 양식 파일이 있어야 해요. 받은 양식 파일을 한 번 넣어 주세요`); e.code = 'newform'; throw e; }
     if (!ed && !wet && !(Number(item.qty) > 0)) throw new SlipStop('수량이 없습니다');
     const kg = ed ? Number(r0.kg) : wet ? w.kg : Math.round(Number(item.qty) * 1000), per = own ? own.kg : 25, bags = wet || ed ? 0 : bagCount(kg, per);
     const f = lay.fields.find(x => x.key === 'addr' && x.half === 0), sep = lay.fields.some(x => x.key === 'note');
@@ -249,7 +251,7 @@
     return {
       date: T(longDate(job.arrive_date)), site: siteText(str(job.site_name).trim(), lay.fields.find(x => x.key === 'site')), addr: T(addr), note: T(depot ? '' : NOTE), sdate: T(shortDate(job.arrive_date)),
       time: T(job.ship_type === '당착' ? '당일' : timeText(job.arrive_time)), receiver: T(whoText(job.receiver)), phone: T(str(job.phone)),
-      name: ed ? fit(flat(r0.name)) : wet || own ? fit((w || own).name) : first('name'), spec: ed ? fit(flat(r0.spec)) : wet ? T(w.spec) : own ? fit(own.spec) : first('spec'),
+      name: ed ? fit(flat(r0.name)) : wet || own ? fit((w || own).name) : typed ? fit(str(item.product).trim()) : first('name'), spec: ed ? fit(flat(r0.spec)) : wet ? T(w.spec) : own ? fit(own.spec) : first('spec'),
       qty: { v: kg, t: comma(kg) }, bags: ed ? { v: flat(r0.rem), t: flat(r0.rem), lit: true, shrink: true } : wet ? { v: w.rem, t: w.rem, tail: w.rem.replace(/^\d+/, ''), per: 20, shrink: true } : inv || own ? { v: bags + tail, t: bags + tail, tail, ...(own ? { per } : {}), shrink: true } : { v: bags, t: bags + '포' }, total: { v: sum, t: comma(sum) + ' kg' }, _rows: more,
       _no: shipNo(job, item), _sheet: sheetName(job.site_name, 1, job.dest_addr), _warn: warn,
     };
@@ -345,7 +347,7 @@
       if (it.unit !== '톤' || !(Number(it.qty) > 0)) throw new SlipStop('앱에서는 톤 제품만 만들 수 있습니다');
       const kg = Math.round(Number(it.qty) * 1000), bags = bagCount(kg, n.kg);
       sum += kg;
-      Object.assign(out, { ['name' + i]: T(n.name), ['spec' + i]: T(n.spec), ['unit' + i]: T(n.unit), ['kg' + i]: { v: kg, t: comma(kg) }, ['per' + i]: { v: n.kg, t: str(n.kg) }, ['bags' + i]: { v: bags, t: comma(bags) }, ['pack' + i]: T(n.pack) });
+      Object.assign(out, { ['name' + i]: { ...T(asTyped(it) && !n.own ? str(it.product).trim() : n.name), ...(asTyped(it) || n.own ? { free: true } : {}) }, ['spec' + i]: T(n.spec), ['unit' + i]: T(n.unit), ['kg' + i]: { v: kg, t: comma(kg) }, ['per' + i]: { v: n.kg, t: str(n.kg) }, ['bags' + i]: { v: bags, t: comma(bags) }, ['pack' + i]: T(n.pack) });
     }
     const site = siteLine(job.site_name); if (!site) { const e = new SlipStop('현장명을 적어 주세요'); e.code = 'no'; throw e; }
     const f = lay.fields.find(x => x.key === 'addr'), addr = breakAddr(cleanAddr(job.dest_addr, job.site_name), f.w, f.pt), d = ymd(job.arrive_date), who = str(job.receiver).trim();
@@ -405,7 +407,7 @@
   function paperContent(job, items, keyOf, whole, ownOf = () => '', key = null) {   // whole: 현장명이 곧 번호인 양식(출고번호 칸을 따로 안 씀)
     const ed = key ? printEdit(job, key, items) : null;   // items 는 늘 실제 품목(서버가 장부에 넣어도 되는지 이것으로 봄). 고쳐 찍은 글은 print 에 따로
     return { ...(ed && !ed.stale ? { print: ed.rows.map(printLine) } : {}), site: flat(job.site_name), addr: flat(job.dest_addr), date: str(job.arrive_date), time: flat(timeText(job.arrive_time)), dang: job.ship_type === '당착', who: flat(job.receiver), tel: flat(job.phone), inv: flat(job.invoice_note), no: whole ? '' : shipNo(job, items[0]),
-      items: items.map(x => ({ k: str(keyOf(x)), name: flat(printName(x)), qty: Number(x.qty) || 0, unit: str(x.unit), lid: flat(x.lid_color), ...(ownOf(x) ? { own: ownOf(x) } : {}) })) };
+      items: items.map(x => ({ k: str(keyOf(x)), name: flat(printName(x)), qty: Number(x.qty) || 0, unit: str(x.unit), lid: flat(x.lid_color), ...(ownOf(x) ? { own: ownOf(x) } : {}), ...(x.unit === '톤' && asTyped(x) ? { lit: 1 } : {}) })) };
   }
   const PAPER = [['site', '현장명'], ['addr', '주소'], ['date', '도착'], ['time', '시간'], ['who', '인수자'], ['tel', '전화'], ['inv', '송장 표기'], ['no', '출고번호']];
   /** 달라진 것 목록(없으면 빈 목록). a=내보낸 것, b=지금 */
@@ -420,6 +422,7 @@
       if (i < 0) { out.push(`${x.name} ${q(x)} 빠짐`); continue; }
       const y = B.splice(i, 1)[0];
       if (x.name !== y.name) out.push(`품목 ${x.name} → ${y.name}`);
+      else if (!x.lit !== !y.lit) out.push(`${y.name} 찍는 이름 바뀜(${y.lit ? '적은 그대로' : '양식 이름'})`);
       if (q(x) !== q(y)) out.push(`${y.name} ${q(x)} → ${q(y)}`);
       if (x.own && y.own && x.own !== y.own) out.push(`${y.name} 직접 적은 값 ${x.own} → ${y.own}`);
     }
@@ -604,11 +607,23 @@
     x = setCell(x, addr.cell, text);   // 아래 벌의 '위 칸을 보는 수식'은 그대로 두고 값만
     return restyle(x, addr.cell, addr.cell, sty, addr.sz);
   }
+  /** 품목 줄 수식이 찾아보는 표(자재명)의 첫 열 이름들(XML 글 그대로). 못 읽으면 빈 목록 → 모두 글자로 씀 */
+  function lookNames(get, dec, x) {
+    const txt = s => (s.match(/<t(?:\s[^>]*)?>[^<]*/g) || []).map(y => y.replace(/^<t[^>]*>/, '')).join(''), m = /VLOOKUP\([^,]+,\s*'?([^'!,]+)'?!\$?([A-Z]+)\$?(\d+):\$?[A-Z]+\$?(\d+)/.exec(x), wb = m && [...dec(get('xl/workbook.xml')).matchAll(/<sheet\b[^>]*>/g)].map(y => y[0]).find(y => y.includes(` name="${m[1]}"`));
+    const id = wb && /\sr:id="([^"]+)"/.exec(wb), rf = get('xl/_rels/workbook.xml.rels'), rel = id && rf && (dec(rf).match(/<Relationship\b[^>]*>/g) || []).find(y => y.includes(` Id="${id[1]}"`)), to = rel && /\sTarget="([^"]+)"/.exec(rel), sh = to && get(to[1].startsWith('/') ? to[1].slice(1) : 'xl/' + to[1]);
+    if (!sh) return new Set();
+    const ss = get('xl/sharedStrings.xml'), L = ss ? (dec(ss).match(/<si>[\s\S]*?<\/si>/g) || []).map(txt) : [], out = new Set();
+    for (const c of dec(sh).matchAll(/<c r="([A-Z]+)(\d+)"([^>]*?)>([\s\S]*?)<\/c>/g)) if (c[1] === m[2] && +c[2] >= +m[3] && +c[2] <= +m[4]) { const v = /<v>([^<]*)<\/v>/.exec(c[4]); out.add(/t="s"/.test(c[3]) ? v && L[+v[1]] : /t="inlineStr"/.test(c[3]) ? txt(c[4]) : v && v[1]); }
+    return out;
+  }
   async function makeXlsx(tpl, lay, vals, mark) {
     const files = await unzip(tpl), get = n => files.find(f => f.name === n), dec = f => new TextDecoder().decode(f.data), put = (f, s) => { f.data = new TextEncoder().encode(s); };
     const sh = get(lay.part || 'xl/worksheets/sheet1.xml'), wb = get('xl/workbook.xml');
     let x = dec(sh);
     if (lay.kind === 'refine') {
+      const known = lookNames(get, dec, x);
+      vals = { ...vals };   // 양식의 자재명 표에 없는 이름(적은 그대로·직접 적은 제품·이름표에만 더한 이름): 표에서 찾아오는 수식이 #N/A가 되므로 글자로 씀(설계 105)
+      for (let i = 0; i < lay.rows; i++) { const n = vals['name' + i]; if (n && n.v !== '' && !n.lit && (n.free || !known.has(esc(n.v)))) for (const k of ['name', 'spec', 'unit', 'per', 'pack']) if (vals[k + i]) vals[k + i] = { ...vals[k + i], lit: true }; }
       for (const [ref, key, src] of lay.cells) x = setCell(x, ref, vals[key].v, vals[key].lit && !src ? '' : src && (vals[key].v === '' ? '' : src));   // 오른쪽 품목 줄은 쓰는 줄만 수식(안 쓰는 줄에 0이 안 찍히게)
       if (lay.cells.some(([, k]) => vals[k].lit)) {   // 고쳐 쓴 글: 칸에 맞춰 줄이고, 비고가 글이면 두 칸을 합침
         const st = get('xl/styles.xml'), sty = { xml: dec(st) };
@@ -626,11 +641,11 @@
         const fx = v.lit && f.half === 0 ? '' : v.tail && f.half === 0 ? `L${cellAt(f.cell)[1]}/${v.per || 25}&"${v.tail.replace(/"/g, '""')}"` : v.v === '' && f.half && f.formula ? `${lay.fields.find(y => y.key === f.key && !y.half).cell}&""` : undefined;   // 빈 칸을 보는 아래 벌 수식이 0으로 보이지 않게
         x = setCell(x, f.cell, v.v, fx);
       }
-      const joins = [0, 1].map(h => addrPair(lay, h)).filter(([, n]) => n);
-      if (joins.length || vals.bags.tail || vals.bags.lit || vals.site.two || vals._no || (vals._rows || []).length) {
+      const joins = [0, 1].map(h => addrPair(lay, h)).filter(([, n]) => n), small = lay.fields.some(f => vals[f.key].shrink);
+      if (joins.length || small || vals.site.two || vals._no || (vals._rows || []).length) {
         const st = get('xl/styles.xml'), sty = { xml: dec(st) };
         if (vals.site.two) for (const f of lay.fields) if (f.key === 'site') x = restyle(x, f.cell, f.cell, sty, vals.site.two);
-        if (vals.bags.tail || vals.bags.lit) for (const f of lay.fields) if (vals[f.key].shrink) x = restyle(x, f.cell, f.cell, sty);
+        if (small) for (const f of lay.fields) if (vals[f.key].shrink) x = restyle(x, f.cell, f.cell, sty);
         if (vals._no) for (const f of noFields(lay)) {
           const [c, n] = cellAt(f.cell), up = noFields(lay)[0].cell;
           if (!x.includes(`<mergeCell ref="${c}${n}:Q${n + 2}"/>`)) throw new SlipStop('양식의 출고번호 칸이 예상과 다릅니다');
@@ -686,6 +701,6 @@
     }
   }
 
-  const api = { noteItems, invoiceOnly, sameName, SlipStop, hasSido, fillSido, cleanAddr, stripSite, addrSpot, thinAddr, pastAddrs, ROAD, LOT, ymd, regionName, sheetName, breakAddr, longDate, shortDate, values, refineValues, refineFileName, splitTime, timeText, whoText, siteNoOk, tabName, nextNo, fileName, guessShort, setPrintNames, setSameNames, nameRow, setOwnItems, ownItem, ownKey, ownBad, jobRow, printName, shipNo, paperContent, diffPaper, printBase, printEdit, printLine, printBad, printMax, printRows, printFileName, revTail, extraRow, invoiceTon, noteTon, rowGrid, place, unzip, zip, setCell, makeXlsx, makePdf, drawPreview, NOTE };
+  const api = { noteItems, invoiceOnly, sameName, SlipStop, hasSido, fillSido, cleanAddr, stripSite, addrSpot, thinAddr, pastAddrs, ROAD, LOT, ymd, regionName, sheetName, breakAddr, longDate, shortDate, values, refineValues, refineFileName, splitTime, timeText, whoText, siteNoOk, tabName, nextNo, fileName, guessShort, setPrintNames, AS_TYPED, asTyped, setSameNames, nameRow, setOwnItems, ownItem, ownKey, ownBad, jobRow, printName, shipNo, paperContent, diffPaper, printBase, printEdit, printLine, printBad, printMax, printRows, printFileName, revTail, extraRow, invoiceTon, noteTon, rowGrid, place, unzip, zip, setCell, makeXlsx, makePdf, drawPreview, NOTE };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.SlipMake = api;
 })(typeof window !== 'undefined' ? window : globalThis);
