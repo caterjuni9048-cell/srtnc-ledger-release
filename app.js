@@ -77,7 +77,7 @@ function freshUndo() { const u = FRK.undo; FRK.undo = null; hideToast(); if (!u)
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.79.0';
+const APP_VERSION = '0.79.1';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -2141,7 +2141,8 @@ const CK_ACT = { svtalk: '이대로 보내기', svkakao: '이대로 보내기', 
 const CK_COL = { site: 'site_name', addr: 'dest_addr', name: 'site_name', who: 'receiver', tel: 'phone', inv: 'invoice_note' };
 const CK_PASS = new Map(), CK_SRC = new Map();   // 건 → '이대로'를 누른 때의 내용 / 건 → 읽어 온 발주 글 { st: 읽는 중|ok|err, msgs }
 const ckOn = () => (((DEMO ? S.settings : SETTINGS) || {}).slip_check || {}).mode !== '끔' && !!window.SlipCheck;
-const ckOff = j => !ckOn() || (arrived(j) && j.arrive_date >= kstToday());   // 오늘 이미 도착한 건은 안 물음
+const sentSame = j => !D.outsErr && slipSt(j) === '보냄' && !outStates(j).some(x => x.diff.length);   // 다 보냈고 그 뒤 바뀐 것 없음
+const ckOff = j => !ckOn() || (arrived(j) && (j.arrive_date >= kstToday() || sentSame(j)));   // 오늘 이미 도착한 건과, 날짜가 지났고 이미 보낸 건은 안 물음(설계 106)
 const ownSite = j => !!jobForm(j) && !!String(j.site_name || '').trim();   // 가로형: 현장명은 준이 정해 붙이는 이름이라 원문·지난 건·AI 와 안 견줌(설계 74)
 const ckSee = j => { const s = CK_SRC.get(String(j.id)); return SlipCheck.checkSlip(ownSite(j) ? { ...j, own_site: true } : j, [...new Map(PAST.concat(D.jobs).map(x => [String(x.id), x])).values()], kstToday(), s && s.st === 'ok' ? s.msgs : null); };
 const CK_AI = new Map(), ckAiOn = () => (((DEMO ? S.settings : SETTINGS) || {}).slip_check || {}).ai === '켬';   // 건 → 노트북 AI의 답 { st, cells, note, by, at, stop }
@@ -5164,7 +5165,7 @@ async function openSlipView(j, key, from, okNo, picks, form) {   // key '*' = �
     await Promise.all([loadOuts([j.id]), NM.st === 'ok' ? null : loadNames(), ckLoad(j), EMB ? null : loadFiles([j.id])]); if (!SV || SV.n !== n) return; SV.seen = true;   // 다른 기기에서 보낸 것까지 보고 차례를 정함
     const r = await makeSlip(j, it, okNo, picks, key === '~' ? { form } : null, P => { if (SV && SV.n === n) SV.print = P; }); if (!SV || SV.n !== n) return;
     Object.assign(SV, r, { url: URL.createObjectURL(r.png) });
-    const rv = r.rev > 1 ? `<div class="${r.chg.length ? 'warn' : 'lb'}" id="svrev">변경본이에요(파일 이름 끝 ${esc(SlipMake.revTail(r.rev))}).${r.chg.length ? ` ${outWord(r.was)} 출고증(${tm(r.was.created_at)})에서 바뀌었어요.${chgList(r.chg)}받는 분께 앞의 출고증 대신 이것을 쓰라고 알려 주세요.` : ''}</div>`
+    const rv = r.rev > 1 && (r.chg.length || D.outsErr || !paperSent(j, key, r.rev)) ? `<div class="${r.chg.length ? 'warn' : 'lb'}" id="svrev">변경본이에요(파일 이름 끝 ${esc(SlipMake.revTail(r.rev))}).${r.chg.length ? ` ${outWord(r.was)} 출고증(${tm(r.was.created_at)})에서 바뀌었어요.${chgList(r.chg)}받는 분께 앞의 출고증 대신 이것을 쓰라고 알려 주세요.` : ''}</div>`
       : D.outsErr ? '<div class="warn" id="svrev">전에 보낸 기록을 못 읽어서 변경본인지 확인하지 못했어요. 파일 이름에 _변경이 안 붙었을 수 있어요.</div>' : '';
     drawSlipView(it, `${rv}${r.info ? `<div class="lb" id="svinfo">${esc(r.info)}</div>` : ''}${r.names.length ? `<div class="lb" id="svname">품명은 연결해 둔 정식명으로 찍어요: ${r.names.map(esc).join(' · ')}</div>` : ''}${ownLine(j, it)}${ckBox(j, true)}${r.warn.filter(x => !thinOf(j).length || !/^주소에 시·도 없음/.test(x)).map(x => `<div class="warn">${esc(x)}</div>`).join('')}
     ${r.ask ? `<div class="warn" id="svask">참조에 송장 ${r.ask}톤이 적혀 있어요. 지금 출고증에는 실제 수량(${esc(it.qty)}톤)만 있어요.<button class="bt sm" data-a="svinv" data-v="${r.ask}톤" style="margin-top:8px">비고에 송장 ${r.ask}톤 기준도 함께 적기</button></div>` : ''}
