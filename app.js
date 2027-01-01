@@ -77,7 +77,7 @@ function freshUndo() { const u = FRK.undo; FRK.undo = null; hideToast(); if (!u)
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.71.1';
+const APP_VERSION = '0.73.0';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -4945,7 +4945,7 @@ function drawPrint(rows) {
   const v = SV, P = v && v.print; if (!P) return; const j = v.j, xs = rows || (P.on || P.rows).map(r => ({ ...r }));
   cur = { slipview: j, print: true };
   const F = (i, k, label, val, more) => `<div style="min-width:0;width:100%"><label for="pr_${k}${i}">${label}</label><input style="width:100%;box-sizing:border-box" id="pr_${k}${i}" data-s="print.${k}.${i}" value="${esc(val)}" autocomplete="off" ${more}></div>`;
-  drawSlipView(/^[*~]$/.test(v.key) ? null : j.items.find((x, i) => itemKey(j, x, i) === v.key), `<div class="warn" id="prhelp">여기서 고친 글은 <b>출고증에만</b> 찍혀요. 업무와 장부에는 실제 수량(${esc(P.real)})이 그대로 남아요. 실제 수량도 바꾸려면 아래 [내용 수정]에서 고쳐 주세요.</div>
+  drawSlipView(/^[*~]$/.test(v.key) ? null : j.items.find((x, i) => itemKey(j, x, i) === v.key), `<div class="warn" id="prhelp">여기서 고친 글은 <b>출고증에만</b> 찍혀요. 업무와 장부에는 실제 수량(${esc(P.real)})이 그대로 남고, 제품명이나 수량이 다르면 장부 비고에 '송장표기'로 적어요. 실제 수량도 바꾸려면 아래 [내용 수정]에서 고쳐 주세요.</div>
   ${xs.map((r, i) => `<section class="cd fm fst prrow" data-per="${esc(r.per || 0)}" aria-label="${i + 1}번째 줄"><div style="display:flex;justify-content:space-between;align-items:center;width:100%;min-height:44px"><b>${i + 1}번째 줄</b>${xs.length > 1 ? `<button class="bt sm" data-a="prdel" data-v="${i}" style="width:auto">이 줄 빼기</button>` : ''}</div>
     ${F(i, 'name', '제품명', r.name, 'maxlength="40"')}
     <div style="display:grid;grid-template-columns:${P.refine ? '1fr 1fr' : '1fr'};gap:8px;width:100%">${F(i, 'spec', '규격', r.spec, 'maxlength="30"')}${P.refine ? F(i, 'unit', '단위', r.unit || '', 'maxlength="20" placeholder="예: 25 KG,포"') : ''}</div>
@@ -4967,8 +4967,8 @@ function printType(e) {
 async function printSave(b, reset) {
   const v = SV, P = v && v.print; if (!P) return; const rows = reset ? null : printRead(), bad = rows && SlipMake.printBad(rows, P.max);
   if (bad) { shSay(`${rows.length > 1 ? `${bad[0] + 1}번째 줄: ` : ''}${bad[2]}`); const e = $(`pr_${bad[1]}${bad[0]}`); if (e) e.focus(); return; }
-  const me = cur; b.disabled = true; shSay('저장 중…');
-  try { await API.savePrint(v.j.id, P.key, rows ? { base: P.base, rows: rows.map(r => ({ ...r, kg: Number(r.kg) })) } : null); }
+  const me = cur, say = rows && SlipMake.printSay(rows, P.rows); b.disabled = true; shSay('저장 중…');
+  try { await API.savePrint(v.j.id, P.key, rows ? { base: P.base, rows: rows.map(r => ({ ...r, kg: Number(r.kg) })), ...(say ? { say } : {}) } : null); }
   catch (e) { b.disabled = false; if (cur === me) shSay('저장하지 못했어요: ' + ((e && e.message) || e) + ' · 적은 내용은 그대로 있어요. 다시 눌러 주세요.'); return; }
   await refresh(); if (cur !== me || SV !== v) return;
   const j = D.jobs.find(x => String(x.id) === String(v.j.id)); if (!j) { closeSheet(); return; }

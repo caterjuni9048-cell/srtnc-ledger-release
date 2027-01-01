@@ -195,6 +195,11 @@
     const e = job.slip_print && typeof job.slip_print === 'object' && Object.prototype.hasOwnProperty.call(job.slip_print, key) ? job.slip_print[key] : null;
     return !e || !Array.isArray(e.rows) || !e.rows.length ? null : e.base === printBase(items) ? { rows: e.rows } : { stale: true, rows: e.rows };
   }
+  /** 장부 비고에 적을 출고증 표기(설계 115): 고치기 전 줄과 제품명·수량·줄 수가 다를 때만 [{n, q}] */
+  function printSay(rows, was) {
+    if (rows.length === was.length && rows.every((r, i) => flat(r.name) === flat(was[i].name) && Number(r.kg) === Number(was[i].kg))) return null;
+    return rows.map(r => { const m = /^(\d[\d.,]*)\s*(말|통|세트|SET)/i.exec(flat(r.rem)), kg = Number(r.kg); return { n: flat(r.name), q: m ? m[1] + m[2] : kg >= 1000 && kg % 10 === 0 ? kg / 1000 + '톤' : comma(kg) + 'kg' }; });
+  }
   const printLine = r => [r.name, r.spec, `${comma(r.kg)}kg`, r.rem].map(flat).filter(Boolean).join(' · ');
   /** 적은 줄 검사: 틀린 것 [몇째 줄, 칸, 까닭]. 없으면 null */
   function printBad(rows, max) {
@@ -701,6 +706,6 @@
     }
   }
 
-  const api = { noteItems, invoiceOnly, sameName, SlipStop, hasSido, fillSido, cleanAddr, stripSite, addrSpot, thinAddr, pastAddrs, ROAD, LOT, ymd, regionName, sheetName, breakAddr, longDate, shortDate, values, refineValues, refineFileName, splitTime, timeText, whoText, siteNoOk, tabName, nextNo, fileName, guessShort, setPrintNames, AS_TYPED, asTyped, setSameNames, nameRow, setOwnItems, ownItem, ownKey, ownBad, jobRow, printName, shipNo, paperContent, diffPaper, printBase, printEdit, printLine, printBad, printMax, printRows, printFileName, revTail, extraRow, invoiceTon, noteTon, rowGrid, place, unzip, zip, setCell, makeXlsx, makePdf, drawPreview, NOTE };
+  const api = { noteItems, invoiceOnly, sameName, SlipStop, hasSido, fillSido, cleanAddr, stripSite, addrSpot, thinAddr, pastAddrs, ROAD, LOT, ymd, regionName, sheetName, breakAddr, longDate, shortDate, values, refineValues, refineFileName, splitTime, timeText, whoText, siteNoOk, tabName, nextNo, fileName, guessShort, setPrintNames, AS_TYPED, asTyped, setSameNames, nameRow, setOwnItems, ownItem, ownKey, ownBad, jobRow, printName, shipNo, paperContent, diffPaper, printBase, printEdit, printLine, printSay, printBad, printMax, printRows, printFileName, revTail, extraRow, invoiceTon, noteTon, rowGrid, place, unzip, zip, setCell, makeXlsx, makePdf, drawPreview, NOTE };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.SlipMake = api;
 })(typeof window !== 'undefined' ? window : globalThis);
