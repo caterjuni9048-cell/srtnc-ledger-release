@@ -77,7 +77,7 @@ function freshUndo() { const u = FRK.undo; FRK.undo = null; hideToast(); if (!u)
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.65.1';
+const APP_VERSION = '0.66.0';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -2123,14 +2123,24 @@ const slipGate = j => { const c = chgOf(j); if (c && c.hold && !(j.load_date && 
 function gateBox(j, st, what = '장부에 넣을') {
   if (st === '업무 바뀜') return '<div class="gate"><div class="lb">업무비서에서 이 건이 바뀌었어요. 위에서 바뀐 내용을 정하면 다시 넣을 수 있어요.</div></div>';
   const t = { '안 보냄': `출고증을 만들어 보내면 ${what} 수 있어요.`, '받아 둠': `출고증을 보낸 기록이 없어요. 보내면 ${what} 수 있어요.`, 바뀜: `보낸 출고증과 지금 내용이 달라요. 고친 출고증을 다시 보내면 ${what} 수 있어요.` }[st];
-  return `<div class="gate"><div class="lb">${t}</div>${OUT_ASK === String(j.id) ? `<div class="warn">지금 내용(${esc(fixItems(j))} · 도착 ${j.arrive_date ? Ship.md(j.arrive_date) : '미정'})으로 출고증을 보내셨나요?</div><div class="btns">${putBtn(j, 'outoff', '네, 보냈어요', 'bp')}${putBtn(j, 'outno', '아니요')}</div>` : putBtn(j, 'outask', '앱 밖에서 이미 보냈어요', 'sm')}</div>`;
+  return `<div class="gate"><div class="lb">${t}</div>${OUT_ASK === String(j.id) ? `<div class="warn">지금 내용(${esc(fixItems(j))} · 도착 ${j.arrive_date ? Ship.md(j.arrive_date) : '미정'})으로 출고증을 보내셨나요?</div><div class="btns">${putBtn(j, 'outoff', '발송 완료', 'bp')}${putBtn(j, 'outno', '취소')}</div>` : putBtn(j, 'outask', '출고증 발송 완료 처리', 'sm')}</div>`;
 }
+/** 출고증 창의 [발송 완료 처리](설계 106): 이미 다른 방법으로 보낸 건을 기록만 남김. 출고일이 지난 건은 맨 위, 아니면 맨 아래. 장부에 이미 넣은 건도 됨 */
+const offKeys = j => mixed(j) ? tonsOf(j).map(keyIn(j)) : paperKeys(j);   // 말통이 톤 제품과 한 장에 적히면 그 장만
+const offPast = j => !!j.load_date && j.load_date < kstToday();
+function offBox(j, ask) {
+  const st = D.outsErr || !(j.items || []).length || needHard(j).length ? '' : slipGate(j); if (!st || st === '업무 바뀜') return '';
+  const n = offKeys(j).length, all = n > 1 ? ` 출고증 ${n}장을 모두` : '', past = offPast(j), at = `data-j="${esc(j.id)}"`;
+  if (ask) return `<div class="warn" id="svoff"><b>지금 내용으로 발송 완료 처리할까요?</b><div>${esc(fixItems(j))} · 도착 ${j.arrive_date ? Ship.md(j.arrive_date) : '미정'}</div><div>${all ? `이 건의${all} 보낸 것으로 기록해요. ` : ''}기록만 남기고 카톡·팩스는 보내지 않아요.</div><div class="btns"><button class="bt bp" data-a="svoffok" ${at}>발송 완료</button><button class="bt" data-a="svoffno" ${at}>취소</button></div></div>`;
+  return `<div class="${past ? 'warn' : 'cd'}" id="svoff" style="display:flex;flex-direction:column;gap:8px"><div>${past ? `<b>출고일(${Ship.md(j.load_date)})이 지난 건이에요.</b> ` : ''}${st === '바뀜' ? '고친 내용으로 이미 보냈으면' : '출고증을 다른 방법으로 이미 보냈으면'} 기록만 남길 수 있어요.</div><button class="bt ${past ? 'bp' : ''}" data-a="svoffask" ${at}>발송 완료 처리</button></div>`;
+}
+const paperSent = (j, key, rev) => { const r = outsOf(j).filter(y => y.item_key === key && y.rev === rev), f = r.filter(y => /^팩스/.test(y.how)).at(-1); return r.some(y => !/^팩스/.test(y.how) && SENT.test(y.how)) || !!f && SENT.test(f.how); };
 async function outOff(j) {   // 앱 밖에서 보낸 것도 종이마다 한 줄. 그 뒤 내용이 바뀌면 전처럼 알려 줌
   if (FM.st !== 'ok') { toast('출고증 양식 목록을 아직 못 읽었어요. 잠시 뒤 다시 눌러 주세요.'); return; }
   await loadOuts([j.id]); if (D.outsErr) { toast('보낸 기록을 못 읽었어요. 다시 눌러 주세요.'); return; }
   const its = j.items || [];
-  await act(async () => { for (const key of paperKeys(j)) { const r = outRev(j, key, paperNow(j, key, its.map(keyIn(j)))); await API.outAdd({ job_id: j.id, item_key: key, rev: r.rev, how: OUT_OFF, file_name: '앱 밖에서 보냄', content: r.con }); } });
-  OUT_ASK = ''; await loadOuts([j.id]); render(); if (!msg) toast('출고증을 보낸 것으로 적었어요. 이제 장부에 넣을 수 있어요.');
+  await act(async () => { for (const key of offKeys(j)) { const r = outRev(j, key, paperNow(j, key, its.map(keyIn(j)))); if (paperSent(j, key, r.rev)) continue; await API.outAdd({ job_id: j.id, item_key: key, rev: r.rev, how: OUT_OFF, file_name: '앱 밖에서 보냄', content: r.con }); } });
+  OUT_ASK = ''; await loadOuts([j.id]); render(); if (!msg) toast('출고증을 발송 완료로 기록했어요.');
 }
 function putBox(j) {
   const x = putOf(j), s = x && x.status; if (!(j.items || []).length || (!putOn(j) && !['들어감', '이미 있음'].includes(s) && !fixBox(j.id))) return '';
@@ -4674,7 +4684,7 @@ async function openSlipView(j, key, from, okNo, picks, form) {   // key '*' = �
   const whole = key === '*' || key === '~', it = whole ? null : (j.items || []).find((x, i) => itemKey(j, x, i) === key); if (!whole && !it) return;
   svDrop(); const n = ++SV_N; cur = { slipview: j }; SV = { n, j, key, from, okNo, picks, form }; drawSlipView(it, '<div class="lb" id="svwait">만드는 중… 처음 한 번은 글꼴을 받느라 조금 걸려요.</div>');
   try {
-    await Promise.all([loadOuts([j.id]), NM.st === 'ok' ? null : loadNames(), ckLoad(j)]); if (!SV || SV.n !== n) return;   // 다른 기기에서 보낸 것까지 보고 차례를 정함
+    await Promise.all([loadOuts([j.id]), NM.st === 'ok' ? null : loadNames(), ckLoad(j)]); if (!SV || SV.n !== n) return; SV.seen = true;   // 다른 기기에서 보낸 것까지 보고 차례를 정함
     const r = await makeSlip(j, it, okNo, picks, key === '~' ? { form } : null, P => { if (SV && SV.n === n) SV.print = P; }); if (!SV || SV.n !== n) return;
     Object.assign(SV, r, { url: URL.createObjectURL(r.png) });
     const rv = r.rev > 1 ? `<div class="${r.chg.length ? 'warn' : 'lb'}" id="svrev">변경본이에요(파일 이름 끝 ${esc(SlipMake.revTail(r.rev))}).${r.chg.length ? ` ${outWord(r.was)} 출고증(${tm(r.was.created_at)})에서 바뀌었어요.${chgList(r.chg)}받는 분께 앞의 출고증 대신 이것을 쓰라고 알려 주세요.` : ''}</div>`
@@ -4819,7 +4829,7 @@ function phoneKakao(v) {
 /** 이 출고증을 내보낸 기록. 보낸 뒤에도 다시 보낼 수 있다는 것을 알림 */
 function sentLine(v) {
   const xs = outsOf(v.j).filter(x => x.item_key === v.key && SENT.test(x.how)); if (!xs.length) return ''; const l = xs.slice(-4).reverse(), same = canon(xs.at(-1).content) === canon(v.con);
-  return `<div class="lb" id="svhist"><b>보낸 기록</b> ${l.map(x => `${esc(x.how)} ${tm(x.created_at)}`).join(' · ')}${xs.length > 4 ? ` 외 ${xs.length - 4}건` : ''}<br>${same ? '다시 보낼 수 있어요. 틀린 곳은 아래 [내용 수정]으로 고친 뒤 보내세요.' : '보낸 뒤 내용이 바뀌었어요. 지금 내용으로 다시 보내세요.'}</div>`;
+  return `<div class="lb" id="svhist"><b>보낸 기록</b> ${l.map(x => `${esc(x.how === OUT_OFF ? '발송 완료 처리' : x.how)} ${tm(x.created_at)}`).join(' · ')}${xs.length > 4 ? ` 외 ${xs.length - 4}건` : ''}<br>${same ? '다시 보낼 수 있어요. 틀린 곳은 아래 [내용 수정]으로 고친 뒤 보내세요.' : '보낸 뒤 내용이 바뀌었어요. 지금 내용으로 다시 보내세요.'}</div>`;
 }
 function drawSend() {
   const e = $('svsend'), v = SV; if (!e || !v || !v.pdf) return; const k = svKind(v);
@@ -4828,10 +4838,10 @@ function drawSend() {
   drawTalk();
 }
 function drawSlipView(it, body) {
-  const j = SV.j;
+  const j = SV.j, off = cur && (cur.print || cur.site || cur.own) || !SV.seen ? '' : offBox(j);   // 적는 중이거나 기록을 읽기 전에는 안 보임
   $('sh').innerHTML = `<h2 id="shT" style="margin:0;font-size:19px">출고증 미리보기</h2>
   <div class="lb">${esc(j.company || '')} · ${esc(j.site_name || '')} · ${esc(it ? `${it.product} ${it.qty}${it.unit}` : jobItems(j))}</div>
-  ${body}
+  ${off && offPast(j) ? off : ''}${body}${off && !offPast(j) ? off : ''}
   <div class="btns">${EMB && SV.from !== 'slips' ? '' : '<button class="bt" data-a="svback">뒤로</button>'}<button class="bt" data-a="edit" data-j="${esc(j.id)}">내용 수정</button></div>
   <div class="lb" id="shMsg" role="status"></div>`;
   $('sheet').classList.add('on');
@@ -5347,6 +5357,13 @@ document.addEventListener('click', async e => {
     await saveSheet(async () => { await API.freshSettings(); await API.saveSettings(readSettings()); }); return; }
   if (a === 'slips') { const j = job(b.dataset.j); if (j) { if (!needStop(j)) openSlips(j); } else await lost(); return; }
   if (a === 'sview' || a === 'ownask') { const j = job(b.dataset.j); if (j) { if (!needStop(j)) await openSlipView(j, b.dataset.i, cur && cur.slips ? 'slips' : 'card'); } else await lost(); return; }
+  if (['svoffask', 'svoffno', 'svoffok'].includes(a)) {
+    const j = job(b.dataset.j), v = SV, e = $('svoff'); if (!j) { await lost(); return; } if (!e || needStop(j)) return;
+    if (a !== 'svoffok') { e.outerHTML = offBox(j, a === 'svoffask'); const f = document.querySelector(a === 'svoffask' ? '[data-a=svoffok]' : '[data-a=svoffask]'); if (f) f.focus(); return; }
+    b.disabled = true; await outOff(j); if (SV !== v || !v) return;
+    if (slipGate(j)) { const x = $('svoff'); if (x) x.outerHTML = offBox(j); shSay('기록하지 못했어요. 다시 눌러 주세요.'); return; }
+    await openSlipView(j, v.key, v.from, v.okNo, v.picks, v.form); if (SV) shSay('출고증을 발송 완료로 기록했어요.'); return;
+  }
   if (a === 'svback') { const j = SV && job(SV.j.id), back = SV && SV.from === 'slips'; svDrop(); if (j && back) openSlips(j); else closeSheet(); return; }   // 연 곳으로 돌아감
   if (a === 'fmpick') { if (!FM.busy) $('fmFile').click(); return; }
   if (a === 'fmre') { await needForms(); toast(FM.st === 'ok' ? '양식 목록을 다시 확인했어요.' : '아직 못 불러왔어요. 잠시 뒤 다시 눌러 주세요.'); return; }
