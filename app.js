@@ -25,7 +25,7 @@ const WIDE = window.matchMedia ? window.matchMedia('(min-width:1000px)') : null;
 let LAY = !!BOARD, JV = false, TODO_ALL = false, FLOWO = null, HF = 'all';   // LAY 컴퓨터용 · JV 모바일에서 건 하나를 보는 중 · FLOWO '장부 반영'을 펼쳤는지 · HF 기록 거르기
 const wide = () => LAY, jobView = () => !LAY && TAB === 'pending' && !!PV && PV.open != null;
 if (WIDE && WIDE.addEventListener) WIDE.addEventListener('change', () => { if (!sheetOpen() && (DEMO || uid)) render(); });
-const ICON = { home: 'M3 11l9-8 9 8v10h-6v-6H9v6H3z', pending: 'M4 5h16v15H4zM4 10h16M8 3v4M16 3v4', book: 'M4 4h16v16H4zM4 9h16M4 14.5h16M10 9v11', history: 'M12 3a9 9 0 100 18 9 9 0 000-18zM12 7v5l3 2', settings: 'M4 7h10M18 7h2M4 17h2M10 17h10M14 4v6M8 14v6',
+const ICON = { none: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4M9.5 12.7l5 5M14.5 12.7l-5 5', home: 'M3 11l9-8 9 8v10h-6v-6H9v6H3z', pending: 'M4 5h16v15H4zM4 10h16M8 3v4M16 3v4', book: 'M4 4h16v16H4zM4 9h16M4 14.5h16M10 9v11', history: 'M12 3a9 9 0 100 18 9 9 0 000-18zM12 7v5l3 2', settings: 'M4 7h10M18 7h2M4 17h2M10 17h10M14 4v6M8 14v6',
   biseo: 'M4 5h16v11H9l-5 4z', get: 'M12 4v11M7 11l5 5 5-5M4 20h16', xl: 'M4 4h16v16H4zM4 10h16M4 15h16M10 4v16' };
 const icon = k => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[k]}"/></svg>`;
 let FILTER = '전체', SERVER = DEMO ? 'demo' : 'wait', TREE = false, toastTimer = null;
@@ -77,7 +77,7 @@ function freshUndo() { const u = FRK.undo; FRK.undo = null; hideToast(); if (!u)
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.69.0';
+const APP_VERSION = '0.69.1';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -705,11 +705,18 @@ function pvList(facs) {
   let h = `<div class="pvt" id="pvlt"><span>${Ship.md(PV.day)}${PV.day === t ? ' 오늘' : ''} ${word} · ${l.length + o.length}건</span>${facTabs(facs)}</div>`;
   const more = l.length ? '' : edNext(vis, fr);
   if (o.length) { const of = k => o.filter(x => x.k === k), sh = of('o');   // 출고·생산·입고로 나눠 보임(설계 99)
-    return h + (l.length || sh.length ? wdSec(PV.by === 'load_date' ? '출고' : '도착하는 출고', l.length + sh.length, rows(l) + sh.map(x => wdCard(x)).join('')) : '') + ['m', 'i'].filter(k => of(k).length).map(k => wdSec(WD_K[k][0], of(k).length, of(k).map(x => wdCard(x)).join(''))).join('') + more; }
+    return h + (!l.length && o.every(x => x.k === 'i') ? pvNone(vis, o.length, cntOf) : '') + (l.length || sh.length ? wdSec(PV.by === 'load_date' ? '출고' : '도착하는 출고', l.length + sh.length, rows(l) + sh.map(x => wdCard(x)).join('')) : '') + ['m', 'i'].filter(k => of(k).length).map(k => wdSec(WD_K[k][0], of(k).length, of(k).map(x => wdCard(x)).join(''))).join('') + more; }
   if (l.length) return h + rows(l);
-  const n = pvDays(vis).filter(d => d < PV.day).pop();
-  h += `<div class="cd" id="pvnone"><div>${PV.day === t ? '오늘' : '이날'} ${word} 건이 없어요.</div>${more ? '<div class="lb">다음 일을 미리 보여 드려요.</div>' : n ? `<button class="bt" data-a="pvday" data-v="${n}">앞 ${word} ${Ship.md(n)} ${cntOf(n)}건 보기</button>` : ''}${vis.length ? '' : '<div class="lb">업무비서에서 승인한 출고 업무가 있으면 [새 건 가져오기]를 눌러 주세요.</div>'}</div>`;
+  h += pvNone(vis, 0, cntOf);
   return h + (LAY ? '' : edTodo(vis)) + more + (LAY ? '' : edLast(vis));
+}
+// 생산도 출고도 없는 날(설계 112): 크게. 못 읽은 것은 없다고 하지 않음. inN = 그날 입고 수
+function pvNone(vis, inN, cntOf) {
+  const load = PV.by === 'load_date', d = `${PV.day === kstToday() ? '오늘' : Ship.md(PV.day)}${FILTER === '전체' ? '' : ' ' + esc(FILTER)}`, box = (t, s, c = '') => `<div class="noday${c}" id="pvnone">${c ? '' : `<span class="ni">${icon('none')}</span>`}<div><b>${t}</b>${s}</div></div>`;
+  if (SERVER === 'err') return box(`${d} 업무 확인 불가`, '<p>서버에서 못 읽어서 없는 날인지 알 수 없어요.</p>', ' q');
+  if (SERVER === 'wait') return box('업무를 읽는 중…', '', ' q');
+  const mk = askOn() && !D.daysBad && !D.waitBad, ds = pvDays(vis), nx = ds.find(x => x > PV.day), pr = ds.filter(x => x < PV.day).pop(), w = askOn() && load ? '업무' : pvWord(), und = vis.filter(j => !pvDate(j)).length;
+  return box(`${d} <span>${mk ? '생산·' : ''}${load ? '출고' : '도착'} 없음</span>`, `${mk ? '' : '<p>생산이 있는지는 확인 불가: 지금 못 읽었어요.</p>'}${inN ? `<p>입고는 ${inN}건 있어요. 아래에서 볼 수 있어요.</p>` : ''}${nx ? `<p>다음 ${w}${w === '도착' ? '은' : '는'} ${Ship.md(nx)} ${cntOf(nx)}건이에요.</p>` : pr ? `<button class="bt" data-a="pvday" data-v="${pr}">앞 ${w} ${Ship.md(pr)} ${cntOf(pr)}건 보기</button>` : ''}${und ? `<button class="bt" data-a="pvchk" data-v="none">날짜를 못 정한 출고 ${und}건 보기</button>` : ''}${vis.length ? '' : '<p>업무비서에서 승인한 출고 업무가 있으면 [새 건 가져오기]를 눌러 주세요.</p>'}`);
 }
 function pvAct(a, b) {
   const v = b.dataset.v;
