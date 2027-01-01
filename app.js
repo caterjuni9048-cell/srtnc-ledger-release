@@ -77,7 +77,7 @@ function freshUndo() { const u = FRK.undo; FRK.undo = null; hideToast(); if (!u)
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.63.1';
+const APP_VERSION = '0.64.0';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -284,6 +284,8 @@ const DemoAPI = {
     Object.assign(j, patch); if (items) j.items = items;
     demoSave();
   },
+  async savePlt(id, rows) { if (window.__demoPltFail) throw new Error('시험: 저장 실패'); const j = S.jobs.find(x => x.id === id);
+    for (const r of rows) { const x = j && j.items.find(y => y.id === r.id && y.qty === r.qty && y.unit === r.unit && (y.pallets ?? null) === r.was); if (!x) throw Object.assign(new Error(r.name), { stale: true }); x.pallets = r.pallets; r.done = true; } demoSave(); },
   async removeJob(id) {   // 서버 ship_job_remove 와 같은 규칙
     const j = S.jobs.find(x => x.id === id); if (!j) throw new Error('건이 없습니다'); j.removed = new Date().toISOString();
     (S.slips || []).filter(x => x.job_id === id).forEach(x => { if (x.status === '저장중') x.cancel_requested = true; else if (!['만들어짐', '취소'].includes(x.status)) x.status = '취소'; }); demoSave();
@@ -561,6 +563,9 @@ const CloudAPI = {
     await CloudAPI.rpc('ship_assign_batch', { p_job: job.id });
     if ((D.slips || []).some(x => x.job_id === job.id)) await CloudAPI.rpc('ship_job_resnap', { p_job: job.id });   // 기다리는 출고증은 고친 내용으로(SQL 011)
   },
+  async savePlt(id, rows) {   // PLT 칸만. '준이 고침' 표시는 안 건드림(업무비서에서 수량이 바뀌면 전처럼 따라가게). 그 사이 수량이나 PLT가 바뀐 품목은 안 적음
+    for (const r of rows) { const { data, error } = await sb.from('ship_items').update({ pallets: r.pallets }).eq('id', r.id).eq('job_id', id).eq('qty', r.qty).eq('unit', r.unit)[r.was === null ? 'is' : 'eq']('pallets', r.was).select('id'); if (error) throw error; if (!(data || []).length) throw Object.assign(new Error(r.name), { stale: true }); r.done = true; }
+  },
   async removeJob(id) { await CloudAPI.rpc('ship_job_remove', { p_job: id }); },   // 지우지 않고 숨김(SQL 011). 업무비서 업무는 그대로
   async restoreJob(id) { await CloudAPI.rpc('ship_job_restore', { p_job: id }); },
   async importTasks() { return CloudAPI.rpc('ship_import_tasks', {}); },
@@ -778,7 +783,38 @@ function needWhy(j) {   // 아직 확인 안 한 까닭. 앞은 서버가 본 �
   if (ms.length || pk.length) o.push({ code: 'miss', text: `빈 칸이 있어요: ${[...pk, ...ms].join(', ')}` });
   if (chgOf(j)) o.push({ code: 'chg', text: '업무비서에서 바뀌었어요. 어느 내용을 쓸지 골라 주세요' });
   if (aiOf(j)) o.push({ code: 'ai', text: `노트북 AI가 발주 원문과 다르게 봤어요: ${aiNames(j)}` });
+  const pl = pltAsk(j); if (pl.length) o.push({ code: 'plt', text: `PLT 수를 넣어 주세요: ${pl.map(x => `${x.product} ${x.qty}${x.unit}`).join(', ')}` });
   return o;
+}
+// ---- PLT 수(설계 103): 액상은 3말부터 물음(품목마다). 노랑이고 출고증은 안 막음. 숫자를 적어야 사라짐(0 = 안 쓰거나 같이 실음) ----
+const PLT_MAL = 3, pltNeed = x => x.unit === '말' && Number(x.qty) >= PLT_MAL && x.pallets == null;
+const pltAsk = j => arrived(j) || !(j.items || []).some(pltNeed) || jobDone(j) ? [] : j.items.filter(pltNeed);
+function pltTag(j, x) {   // 카드의 PLT 글 = 고치는 단추
+  const n = x.pallets, wet = ['말', '세트'].includes(x.unit), need = pltNeed(x) && !arrived(j), none = wet && !need && (n == null || (Number(n) === 0 && Number(x.qty) < PLT_MAL));
+  return `<button class="plb${need ? ' need' : none ? ' none' : ''}" data-a="plt" data-j="${esc(j.id)}" data-i="${esc(x.id || '')}" aria-label="${esc(x.product)} PLT 수 ${n == null || none ? '적기' : `${n}, 고치기`}">${none ? 'PLT 적기' : `${n ?? '?'} PLT`}</button>`;
+}
+function openPlt(j, at) {
+  const l = (j.items || []).map(x => ({ ...x })); cur = { plt: { ...j, items: l } };   // 창을 연 때의 값. 저장할 때 견줌
+  $('sh').innerHTML = `<h2 id="shT" style="margin:0;font-size:19px">PLT 수 고치기</h2><div class="lb">${esc(jobName(j))}</div>
+  ${l.map((x, i) => `<label class="plr" for="plt_${i}"><span><b>${esc(x.product)} ${x.qty}${esc(x.unit)}</b>${pltNeed(x) ? '<span class="why">액상 3말부터는 PLT 수를 넣어요</span>' : ''}</span><input id="plt_${i}" data-k="plt_${i}" inputmode="decimal" autocomplete="off" value="${esc(x.pallets ?? '')}"><em>PLT</em></label>`).join('')}
+  <div class="lb">PLT를 안 쓰거나 다른 품목과 같이 실으면 0을 적으세요. 출고증과 엑셀에는 안 적혀요. 업무비서에서 수량이 바뀌면 다시 물어요.</div>
+  <div class="sbar"><div class="lb" id="shMsg" role="status"></div><div class="btns"><button class="bt" data-a="close">닫기</button><button class="bt bp" data-a="pltsave">저장</button></div></div>`;
+  $('sheet').classList.add('on'); cur.snap = formNow();
+  const k = Math.max(0, at ? l.findIndex(x => String(x.id) === at) : l.findIndex(pltNeed)), e = $('plt_' + k); if (e) { e.focus(); e.select(); }
+}
+async function pltSave(b) {
+  const j = cur && cur.plt; if (!j) return; const rows = [];
+  for (const [i, x] of j.items.entries()) {
+    const t = $('plt_' + i).value.trim().replace(',', '.'), n = t === '' ? null : Number(t);
+    if (n !== null && !(/^\d+(\.\d+)?$/.test(t) && n <= 999)) { shSay(`${x.product} ${x.qty}${x.unit}: 0부터 999까지 숫자만 적어 주세요.`); $('plt_' + i).focus(); return; }
+    if (n !== (x.pallets == null ? null : Number(x.pallets))) rows.push({ id: x.id, qty: x.qty, unit: x.unit, was: x.pallets ?? null, name: `${x.product} ${x.qty}${x.unit}`, pallets: n });
+  }
+  if (!rows.length) { closeSheet(); return; }
+  const me = cur; let bad = null; b.disabled = true;
+  if (await saveSheet(async () => { try { await API.savePlt(j.id, rows); } catch (e) { bad = e; throw e; } }, () => rows.forEach(r => { if (r.done) j.items.find(x => x.id === r.id).pallets = r.pallets; }))) { if (!msg) toast('PLT 수를 저장했어요.'); return; }   // 앞 품목만 저장되고 끊기면 다시 눌렀을 때 나머지만 이어서 저장
+  if (!bad || !bad.stale || cur !== me) return;
+  await refresh(); if (cur !== me) return; const n = D.jobs.find(x => String(x.id) === String(j.id)); if (!n) { closeSheet(); toast('이 건이 목록에서 빠졌어요.'); return; }
+  openPlt(n); shSay(`그 사이 ${bad.message} 내용이 바뀌어 새로 불러왔어요. 숫자를 다시 보고 저장해 주세요.`);
 }
 // 빨강 '고쳐야 해요' = 값이 틀렸거나 빠짐(한꺼번에 확인이 안 되는 까닭). 노랑 '확인 필요' = 보기만 하면 됨(설계 102)
 const whyFix = x => x.bulk === false || ['miss', 'chg', 'ai'].includes(x.code), needFix = j => needWhy(j).some(whyFix);
@@ -804,7 +840,7 @@ function whyRows(j) {   // 빨간 까닭마다 { t 무엇이, s 짧은 이름, w
 const whyBox = (l, btns = '', more = [], at = '') => `<div class="fxc"${at} role="group" aria-label="왜 고쳐야 하나요"><div class="fxt"><i aria-hidden="true">!</i>왜 고쳐야 하나요?</div>${l.map(x => `<div class="fxr"><b>${esc(x.t)}</b>${x.q ? `<div class="fxq"><span>원문 글</span>${esc(x.q.length > 160 ? x.q.slice(0, 160) + '…' : x.q)}</div>` : ''}${x.why ? `<div><em>그대로 두면</em>${esc(x.why)}</div>` : ''}${x.how ? `<div><em class="g">고치는 법</em>${esc(x.how)}</div>` : ''}</div>`).join('')}${more.length ? `<div class="da">함께 볼 것: ${more.map(x => esc(x.text)).join(' · ')}</div>` : ''}${btns}</div>`;
 const whyLine = l => `<span class="fxs">${l.map(x => `<span><b>${esc(x.t)}</b>${x.why ? ` <span>그대로 두면 ${esc(x.why)}</span>` : ''}</span>`).join('')}</span>`;   // 그날 목록의 한 줄(단추 안이라 span 만)
 const whySum = (js, ws) => { const m = new Map(), add = s => m.set(s, (m.get(s) || 0) + 1); js.forEach(j => new Set(whyRows(j).map(x => x.s)).forEach(add)); ws.forEach(x => add(x.fix.s)); return [...m].map(([s, n]) => `${s} ${n}`).join(' · '); };
-const needJob = j => needWhy(j).length > 0, needBulk = j => { const w = needWhy(j); return w.length > 0 && !w.some(whyFix); };
+const needJob = j => needWhy(j).length > 0, needBulk = j => { const w = needWhy(j); return w.some(x => x.code !== 'plt') && !w.some(whyFix); };   // PLT만 남은 건은 한꺼번에 확인할 것이 없음
 const needKey = j => `${j.load_date || '9999'}|${j.factory || ''}`, needSort = l => l.slice().sort((a, b) => needKey(a).localeCompare(needKey(b), 'ko'));
 const needJobs = l => { const n = l.filter(needJob); return [...needSort(n.filter(j => !needBulk(j))), ...needSort(n.filter(needBulk))]; };
 // 출고가 아닌 업무: 생산·입고·승인 안 된 자동 등록. 늘 업무일에 놓음(도착일 보기에서도)
@@ -843,7 +879,11 @@ const wdSec = (t, n, h, s = '건') => `<div class="sec">${t} <small>${n}${s}</sm
 const fixN = () => D.jobs.filter(needFix).length + WDL.filter(x => x.need && x.fix).length, needN = () => D.jobs.filter(needJob).length + WDL.filter(x => x.need).length - fixN();   // 둘은 겹치지 않음
 const fixOf = l => l.filter(needFix).length + WDL.filter(x => x.need && x.fix && wdFac(x)).length;
 const chkN = (k, l, f = FILTER) => PV_CHK[k][1](l).length + (k === 'need' ? WDL.filter(x => x.need && wdFac(x, f)).length : 0);
-function needBtns(j, list) {   // 그 건 하나의 단추. 빈 칸·바뀜·AI는 건을 열어 전처럼 풂(모아 보기에서는 [수정]만 더함)
+function needBtns(j, list) {
+  const h = needBtns0(j, list), p = pltAsk(j).length ? `<button class="bt sm${h ? '' : ' bp'}" data-a="plt" data-j="${esc(j.id)}">PLT 넣기</button>` : '';
+  return !p ? h : h ? h.replace(/<\/div>$/, p + '</div>') : `<div class="btns ndb">${p}</div>`;
+}
+function needBtns0(j, list) {   // 그 건 하나의 단추. 빈 칸·바뀜·AI는 건을 열어 전처럼 풂(모아 보기에서는 [수정]만 더함)
   const w = askOpen(j), ed = t => `<button class="bt sm" data-a="edit" data-j="${esc(j.id)}">${t}</button>`;
   return w.length ? `<div class="btns ndb">${ed(edWord(w))}<button class="bt sm" data-a="ndok" data-j="${esc(j.id)}">${okWord(w)}</button></div>` : list || Ship.missing(j).length ? `<div class="btns ndb">${ed('수정')}</div>` : '';
 }
@@ -854,11 +894,11 @@ function needBox(j) {   // 펼친 건 맨 위
     + (ok.length ? `<div class="lb nok">확인함: ${ok.map(x => esc(x.text)).join(' · ')} <button class="bt sm" data-a="ndoff" data-j="${esc(j.id)}">확인 취소</button></div>` : '');
 }
 function needList(rows) {   // 날짜와 상관없이 모두. 고칠 것 → 한꺼번에 확인 → 적거나 정할 것(설계 102)
-  const l = needJobs(pvVis()), a = l.filter(needBulk), b = l.filter(j => !needBulk(j)), it = wdNeed(), ix = it.filter(x => x.fix), iy = it.filter(x => !x.fix), n = a.filter(j => !ND.off.has(String(j.id))).length, bad = b.length + ix.length;
+  const l = needJobs(pvVis()), a = l.filter(needBulk), b = l.filter(needFix), p = l.filter(j => !needBulk(j) && !needFix(j)), it = wdNeed(), ix = it.filter(x => x.fix), iy = it.filter(x => !x.fix), n = a.filter(j => !ND.off.has(String(j.id))).length, bad = b.length + ix.length;
   const ck = j => { const on = !ND.off.has(String(j.id)); return `<div class="nck"><button class="nbx${on ? ' on' : ''}" role="checkbox" aria-checked="${on}" aria-label="${esc(jobName(j))} 한꺼번에 확인에 넣기" data-a="ndck" data-j="${esc(j.id)}"><i>${on ? '✓' : ''}</i></button>${rows([j])}</div>`; };
   return (bad ? `<div class="bar fx" id="fxbar"><b>고쳐야 해요 ${bad}건</b><span class="lb">${esc(whySum(b, ix))}</span></div>${b.map(j => `<div class="nx">${rows([j])}${needFixBox(j, true).replace(' data-need=', ' data-nx=')}</div>`).join('')}${ix.map(x => wdCard(x, true)).join('')}` : '')
     + (a.length ? `<div class="bar" id="ndbar"><b>확인 필요 ${a.length}건</b><span class="lb">보고 맞으면 한꺼번에 확인해요. 엑셀에는 안 적히고 출고증도 안 나가요.</span><button class="bt bp" data-a="ndall" ${n && !ND.busy ? '' : 'disabled'}>${n ? `고른 ${n}건 한꺼번에 확인` : '고른 건이 없어요'}</button></div>${a.map(ck).join('')}` : '')
-    + (iy.length ? wdSec('적거나 정할 것', iy.length, iy.map(x => wdCard(x, true)).join('')) : '');
+    + (p.length + iy.length ? wdSec('적거나 정할 것', p.length + iy.length, p.map(j => `<div class="nx">${rows([j])}${needBtns(j)}</div>`).join('') + iy.map(x => wdCard(x, true)).join('')) : '');
 }
 /** 출고증을 만들거나 보냈다고 적기 전에 꼭 정할 것. 이미 보낸 건은 안 막음 */
 const needHard = j => outsOf(j).length ? [] : askOpen(j).filter(x => ['arr', 'day', 'lost'].includes(x.code));
@@ -879,7 +919,7 @@ async function needClick(a, b) {
   if (a === 'ndck') { const k = String(j.id); if (!ND.off.delete(k)) ND.off.add(k); render(); const e = [...document.querySelectorAll('[data-a=ndck]')].find(x => x.dataset.j === k); if (e) e.focus({ preventScroll: true }); return; }
   if (a === 'ndall') {
     const l = needJobs(pvVis()).filter(x => needBulk(x) && !ND.off.has(String(x.id))); if (!l.length) return; cur = { need: needRows(l, true) };
-    $('sh').innerHTML = `<h2 id="shT" style="margin:0;font-size:19px">${l.length}건을 확인한 것으로 할까요?</h2><div class="ndl">${l.map(x => `<div class="cd"><b>${esc(jobName(x))}</b><div>${esc(jobItems(x))}</div><div class="lb">상차 ${x.load_date ? Ship.md(x.load_date) : '미정'} · 도착 ${x.arrive_date ? Ship.md(x.arrive_date) : '미정'}</div>${needWhy(x).map(y => `<div class="why">${esc(y.text)}</div>`).join('')}</div>`).join('')}</div>
+    $('sh').innerHTML = `<h2 id="shT" style="margin:0;font-size:19px">${l.length}건을 확인한 것으로 할까요?</h2><div class="ndl">${l.map(x => `<div class="cd"><b>${esc(jobName(x))}</b><div>${esc(jobItems(x))}</div><div class="lb">상차 ${x.load_date ? Ship.md(x.load_date) : '미정'} · 도착 ${x.arrive_date ? Ship.md(x.arrive_date) : '미정'}</div>${needWhy(x).filter(y => y.code !== 'plt').map(y => `<div class="why">${esc(y.text)}</div>`).join('')}</div>`).join('')}</div>
     <div class="lb">확인 표시만 사라져요. 엑셀에 적히거나 출고증이 나가지 않아요.</div><div class="btns"><button class="bt" data-a="close">취소</button><button class="bt bp" data-a="ndgo">확인 완료</button></div><div class="lb" id="shMsg" role="status"></div>`;
     $('sheet').classList.add('on'); return; }
   if (a === 'ndgo') { const r = cur && cur.need; if (!r || ND.busy) return; b.disabled = true; closeSheet(); await needSave(r, false); return; }
@@ -1796,7 +1836,7 @@ function drawHead() {   // 위 줄과(모바일에서 건 하나를 볼 때) 아
 const AUTO_COL = { 하차지: 'dest_addr', '동 이름': 'dest_addr', '도착 시간': 'arrive_time', 공장: 'factory', '공장(기본)': 'factory', 현장명: 'site_name', '현장명(같은 주소)': 'site_name', 인수자: 'receiver', '인수자(같은 현장)': 'receiver', 전화: 'phone', 종류: 'ship_type' };   // 준이 고친 칸은 '자동' 표시에서 뺌
 function card(j, fresh) {
   const s = D.stage[j.id] || '신규';
-  const it = (j.items || []).map(x => `<div>${esc(x.product)} ${x.qty}${x.unit}${x.lid_color ? ` <span class="chip">${esc(x.lid_color)}뚜껑</span>` : ''}${x.label === '무지' ? ' (무지)' : ''}<span style="float:right;color:#A1A1AA">${x.pallets ?? '?'}빠렛</span><div class="nmk1">${nmark('제품', x.product)}</div></div>`).join('') || '<div>품목 없음</div>';
+  const it = (j.items || []).map(x => `<div>${esc(x.product)} ${x.qty}${x.unit}${x.lid_color ? ` <span class="chip">${esc(x.lid_color)}뚜껑</span>` : ''}${x.label === '무지' ? ' (무지)' : ''}${pltTag(j, x)}<div class="nmk1">${nmark('제품', x.product)}</div></div>`).join('') || '<div>품목 없음</div>';
   const miss = Ship.missing(j), putb = putBox(j);
   const past = arrived(j), auto = (j.auto_filled || []).filter(k => !(j.user_edited || []).includes(AUTO_COL[k]));
   const guess = past ? [] : auto.filter(k => k.includes('(') && !(askOn() && ['공장(기본)', '현장명(같은 주소)', '인수자(같은 현장)'].includes(k))), sure = auto.filter(k => !k.includes('('));   // 괄호 붙은 것 = 원문이 아니라 규칙·다른 건에서 온 값
@@ -4858,7 +4898,7 @@ function fillMethods() {   // 정식명·양식 목록이 창을 연 뒤에 오�
 function itemRow(x, i) {   // 이름표(data-f)는 적던 내용 되살리기(putDraft)가 그대로 씀
   const C = (n, h, c = '') => `<label class="itc ${c}"><span>${n}</span>${h}</label>`, S = (f, list, v) => `<select data-f="${f}">${OPT(list, v)}</select>`, [me, pr] = x.method === undefined ? splitMethod(x.product) : [x.method, x.product || ''];
   return `<div class="it" data-i="${i}">${C('공법', `<select data-f="method">${methodOpts(me)}</select>`, 'itm')}${C('제품', `<input data-f="product" value="${esc(pr)}">`, 'itp')}${C('수량', `<input data-f="qty" inputmode="decimal" value="${esc(x.qty ?? '')}">`)}
-  ${C('단위', S('unit', ['톤', '포', '말', '세트'], x.unit || '톤'))}${C('빠렛', `<input data-f="pallets" inputmode="decimal" value="${esc(x.pallets ?? '')}">`)}
+  ${C('단위', S('unit', ['톤', '포', '말', '세트'], x.unit || '톤'))}${C('PLT', `<input data-f="pallets" inputmode="decimal" value="${esc(x.pallets ?? '')}">`)}
   ${C('용도', S('use_type', ['', '벽체', '바닥', '없음'], x.use_type))}${C('뚜껑색', S('lid_color', ['', '백색', '황색', '청색', '녹색', '회색', '적색'], x.lid_color))}
   ${C('라벨', S('label', ['', '있음', '무지'], x.label))}<button class="bt br itx" data-a="idel" data-i="${i}">이 품목 빼기</button>
   <input type="hidden" data-f="id" value="${esc(x.id || '')}"></div>`;
@@ -5014,7 +5054,7 @@ function readSettings() {   // 준이 바꾼 칸만 얹음(나머지는 서버 �
 }
 // ---- 적는 창 지키기(설계 26): 수정·설정 창은 바깥 누름·Esc·뒤로 가기로 안 닫히고, 적던 내용은 이 기기에 잠시 보관. 직접 적은 제품(설계 65)과 현장명(설계 74)은 적기 시작한 뒤부터 ----
 const DRAFT = DEMO ? 'ledger_edit_draft_demo' : 'ledger_edit_draft', DRAFT_MS = 24 * 3600e3;
-const writing = () => !!(cur && (cur.edit || cur.settings || ((cur.own || cur.site) && cur.snap !== undefined && formNow() !== cur.snap))) && sheetOpen();
+const writing = () => !!(cur && (cur.edit || cur.settings || ((cur.own || cur.site || cur.plt) && cur.snap !== undefined && formNow() !== cur.snap))) && sheetOpen();
 const formNow = () => JSON.stringify([[...$('sh').querySelectorAll('[data-k],[data-s]')].map(e => [e.dataset.k || e.dataset.s, e.value]), [...$('sh').querySelectorAll('.it')].map(r => [...r.querySelectorAll('[data-f]')].map(e => [e.dataset.f, e.value]))]);
 const dirty = () => writing() && cur.snap !== undefined && formNow() !== cur.snap;
 const draftOf = id => { try { const d = JSON.parse(localStorage.getItem(DRAFT) || 'null'); return d && String(d.id) === String(id) && d.uid === (uid || null) && Date.now() - d.at < DRAFT_MS ? d : null; } catch (e) { return null; } };
@@ -5055,7 +5095,7 @@ function stepBack() {   // 화면의 [뒤로]·[취소]·[← 목록]·[닫기]�
   else if (v === 'xl') xlBack();
   else closeSheet();
 }
-const saving = () => !!$('sh').querySelector('[data-a=esave]:disabled,[data-a=ssave]:disabled,[data-a=ownsave]:disabled');
+const saving = () => !!$('sh').querySelector('[data-a=esave]:disabled,[data-a=ssave]:disabled,[data-a=ownsave]:disabled,[data-a=pltsave]:disabled');
 let FAX_BACK = false;
 if ([FAX_NONE, XL_NONE].includes(location.hash)) { if (location.hash === XL_NONE) XL_MISS = true; else FAX_MISS = true; try { history.replaceState(history.state, '', '#' + TAB); } catch (e) {} }
 window.addEventListener('popstate', () => {
@@ -5139,6 +5179,8 @@ document.addEventListener('click', async e => {
   if (/^tw/.test(a)) { await twClick(a, b); return; }
   if (/^cg/.test(a)) { await chgClick(a, b); return; }
   if (/^nd/.test(a)) { await needClick(a, b); return; }
+  if (a === 'plt') { const j = job(b.dataset.j); if (j) openPlt(j, b.dataset.i); else await lost(); return; }
+  if (a === 'pltsave') { await pltSave(b); return; }
   if (/^bz/.test(a)) { await bzClick(a, b); return; }
   if (a === 'dong') { const j = job(b.dataset.j); if (j) await openDong(j); else await lost(); return; }
   if (a === 'filter') { FILTER = b.dataset.v; PV.open = null; render(); return; }
