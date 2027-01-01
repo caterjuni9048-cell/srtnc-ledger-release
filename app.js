@@ -77,7 +77,7 @@ function freshUndo() { const u = FRK.undo; FRK.undo = null; hideToast(); if (!u)
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.82.0';
+const APP_VERSION = '0.82.1';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION && v !== NEWVER) { NEWVER = v; render(); } } catch (e) {}
@@ -706,7 +706,7 @@ function jobRow(j, fresh, sel) {
   const when = PV.chk ? `${L} → ${A}` : PV.by === 'load_date' ? A : `${L}${j.arrive_time ? ' · ' + esc(j.arrive_time) : ''}`;
   const steps = (stepsOf(j) || []).some(x => x.k === 'slip' && x.st === 'on'), nw = needWhy(j), chips = [nw.length ? nw.some(whyFix) ? ['fix', '고쳐야 해요'] : ['need', '확인 필요'] : null, chgOf(j) ? CHG_CHIP : null, aiOf(j) ? AI_CHIP : null, pvMiss(j) ? ['am', `빈 칸 ${Ship.missing(j).length}`] : null, draftOf(j.id) ? ['am', '저장 안 한 수정'] : null, slipChip(j), putChip(j)].filter(c => c && !(c[1] === '출고증 보냄' && steps)), done = jobDone(j);   // 단계 줄의 출고증 ✓와 같은 말은 한 번만
   if (done) chips.unshift(['dn', '✓ 완료']);
-  return `<button class="pvr ${facTone(j.factory)}${fresh ? ' fresh' : ''}${sel ? ' sel' : ''}${PV.hit === String(j.id) ? ' hit' : ''}${done ? ' done' : ''}" data-a="pvopen" data-j="${esc(j.id)}"${LAY ? ` aria-pressed="${!!sel}"` : ''}><span class="bd"><b>${esc(jobName(j))}</b>${stepRow(j)}<span class="its">${itemLines(j)}</span><span class="lb">${esc(j.factory || '공장 미정')}${j.ship_type ? ' · ' + esc(j.ship_type) : ''} · ${when}</span><span class="cs">${chips.map(([c, t]) => `<span class="chip ${c}">${esc(t)}</span>`).join('')}<span data-bzj="${esc(j.id)}">${(z => z ? `<span class="chip ${z[0]}">${z[1]}</span>` : '')(bzChip(j))}</span></span>${nw.some(whyFix) ? PV.chk === 'need' ? '' : whyLine(whyRows(j)) : ''}${PV.chk === 'need' && nw.some(whyFix) ? '' : nw.filter(x => !whyFix(x)).map(x => whySpan(x.text)).join('')}</span><span class="ar" aria-hidden="true">›</span></button>`;
+  return `<button class="pvr ${facTone(j.factory)}${fresh ? ' fresh' : ''}${sel ? ' sel' : ''}${PV.hit === String(j.id) ? ' hit' : ''}${done ? ' done' : ''}" data-a="pvopen" data-j="${esc(j.id)}"${LAY ? ` aria-pressed="${!!sel}"` : ''}><span class="bd"><span class="jtl">${stepRow(j)}<b>${esc(jobName(j))}</b></span><span>${itemLines(j)}</span><span class="lb">${esc(j.factory || '공장 미정')}${j.ship_type ? ' · ' + esc(j.ship_type) : ''} · ${when}</span><span class="cs">${chips.map(([c, t]) => `<span class="chip ${c}">${esc(t)}</span>`).join('')}<span data-bzj="${esc(j.id)}">${(z => z ? `<span class="chip ${z[0]}">${z[1]}</span>` : '')(bzChip(j))}</span></span>${nw.some(whyFix) ? PV.chk === 'need' ? '' : whyLine(whyRows(j)) : ''}${PV.chk === 'need' && nw.some(whyFix) ? '' : nw.filter(x => !whyFix(x)).map(x => whySpan(x.text)).join('')}</span><span class="ar" aria-hidden="true">›</span></button>`;
 }
 function pvItems() {   // 지금 목록에 보일 건, 보이는 차례대로
   if (PV.chk) { const l = PV_CHK[PV.chk][1](pvVis()), key = j => pvDate(j) || ''; return ['fresh', 'need'].includes(PV.chk) ? l : l.slice().sort((a, b) => key(a).localeCompare(key(b))); }
@@ -1444,7 +1444,10 @@ function stepsOf(j) {   // [{k, nm, nm2, st: on 끝남|wait 봐야 함|go 할 �
 }
 const STEP_SAY = { on: '끝남', wait: '확인 필요', go: '아직', off: '아직', q: '확인 불가' };
 const stepIn = (x, i) => `<i aria-hidden="true">${x.st === 'on' ? '✓' : x.st === 'q' ? '?' : i + 1}</i><em>${x.nm}${x.nm2 ? `<wbr>${x.nm2}` : ''}</em><small>${esc(x.t)}</small>`;
-function stepRow(j) { const l = stepsOf(j); return l ? `<span class="stps" role="img" aria-label="진행 ${l.filter(x => x.st === 'on').length}/6. ${l.map(x => `${x.nm}${x.nm2} ${esc(x.t)}`).join(', ')}">${l.map((x, i) => `<span class="st1 ${x.st}" data-st="${x.k}">${stepIn(x, i)}</span>`).join('')}</span>` : ''; }
+function stepRow(j) {   // 목록 카드: 현장명 줄 오른쪽 끝의 작은 점 6개(준 1/1 21:59). 이름·날짜는 점에 마우스를 올리거나 펼친 건에서
+  const l = stepsOf(j), nm = x => `${x.nm}${x.nm2} ${esc(x.t)}`; if (!l) return '';
+  return `<span class="sgx" role="img" aria-label="진행 ${l.filter(x => x.st === 'on').length}/6. ${l.map(nm).join(', ')}">${l.map(x => `<i class="${x.st}" data-st="${x.k}" title="${nm(x)}">${{ on: '✓', wait: '!', q: '?' }[x.st] || ''}</i>`).join('')}</span>`;
+}
 function stepBox(j) {   // 펼친 건: 누를 수 있는 여섯 칸
   const l = stepsOf(j); if (!l) return ''; const n = l.filter(x => x.st === 'on').length, left = l.filter(x => x.st !== 'on'), no = l.every(x => x.st === 'q' || x.k === 'slip'), url = BISEO_URL + '#p=' + encodeURIComponent(j.task_id);
   return `<div class="stb" id="stepbox"><div class="sth2"><b>진행 단계</b><span class="lb">${no ? '업무비서를 못 읽어서 지금은 알 수 없어요' : n === 6 ? '6단계 모두 끝났어요' : `6단계 중 ${n}단계 끝 · 남은 것 ${left.map(x => x.nm + x.nm2).join(', ')}`}</span></div>
