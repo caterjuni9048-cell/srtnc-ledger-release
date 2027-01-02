@@ -77,7 +77,7 @@ function freshUndo() { const u = FRK.undo; FRK.undo = null; hideToast(); if (!u)
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.91.0';
+const APP_VERSION = '0.92.0';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION) { if (v !== NEWVER) { NEWVER = v; render(); } if (!BOARD && !EMB && !upOf(v)) await upLoad(); } } catch (e) {}
@@ -4198,10 +4198,10 @@ async function dvReadOne(k, tag, id, b) {
   if (m.key === key || m.tried === key || m.busy === key) return false; m.busy = key;
   try {
     let got;
-    if (k === 'out') { const x = await xlBook(b); await new Promise(r => setTimeout(r, 0)); const l = DayBook.ledger(x); got = { rows: l.rows, months: l.months, miss: l.bad }; }
+    if (k === 'out') { const x = await xlBook(b); await new Promise(r => setTimeout(r, 0)); const l = DayBook.ledger(x); got = { rows: l.rows, months: l.months, miss: l.bad, book: x }; }
     else { await bkRead(tag); const x = BX.bk[tag]; if (!x || x.key !== key) throw new Error((x && x.err) || '생산일보를 못 읽었어요'); got = { rows: DayBook.made(x.book, x.s), months: [], miss: [] }; }
-    if (m.busy !== key) return false; Object.assign(m, got, { key, err: '', tried: '', at: b.file_at });
-  } catch (e) { if (m.busy !== key) return false; m.err = (e && e.message) || String(e); m.tried = key; }
+    if (m.busy !== key) return false; Object.assign(m, got, { key, err: '', tried: '', at: b.file_at, rel: b.rel });
+  } catch (e) { if (m.busy !== key) return false; m.rel = b.rel; m.err = (e && e.message) || String(e); m.tried = key; }
   m.busy = ''; return true;
 }
 async function dvLoad(age = SK_AGE) {
@@ -4221,18 +4221,22 @@ function dvStrip(k, day) {
   const btn = d => { const c = sts.map(([name, rows]) => [name, rows ? dvCount(k, dvOf(k, rows, d)) : null]); return `<button class="dvd ${d === day ? 'on' : ''}" data-a="dvday" data-v="${d}" aria-pressed="${d === day}">${Ship.md(d)}<small>${c.some(x => x[1] == null) ? '…' : c.some(x => x[1]) ? c.map(x => `${esc(x[0])} ${x[1]}`).join(' · ') : '없음'}</small></button>`; };
   return `<div class="dvt"><button class="dvn" data-a="dvmove" data-v="-${n}" aria-label="앞 날짜">◀</button>${shown.map(btn).join('')}<button class="dvn" data-a="dvmove" data-v="${n}" aria-label="뒤 날짜">▶</button><input type="date" id="in_dvday" aria-label="날짜 고르기" value="${day}">${k === 'out' ? `<span class="pvs" role="group" aria-label="날짜 기준">${[['ship', '출고일'], ['arr', '도착일']].map(([v, l]) => `<button data-a="dvby" data-v="${v}" class="${DV.by === v ? 'on' : ''}" aria-pressed="${DV.by === v}">${l}</button>`).join('')}</span>` : ''}</div>`;
 }
+function dvPendJobs(co, day, st) {   // 출고: 앱에는 있는데 그 회사 월별 장부에 없는 건
+  const first = (putCfg().companies || [])[0] || '', near = (a, b) => !a || !b || Math.abs(Date.parse(a) - Date.parse(b)) <= 10 * 864e5;
+  return D.jobs.filter(j => (DV.by === 'ship' ? j.load_date : j.arrive_date) === day && (in2(j) ? 'b' : first && String(j.company || '').trim().startsWith(first) ? 'a' : '') === co && (outsOf(j).length || slipsOf(j).some(x => x.status === '만들어짐'))).filter(j => {
+    const nos = nosOf(j).length ? nosOf(j) : SlipMake.siteNoOk(j.site_name) ? [String(j.site_name).trim()] : [], put = putOf(j), has = n => st.rows.some(q => DayBook.noKey(q.no) === DayBook.noKey(n) && near(q.arr, j.arrive_date));   // 번호 = 송장번호, 없으면 '동네-번호' 현장명
+    if (nos.length && nos.every(has)) return false;
+    if (put && put.status === '들어감' && (put.result || {}).no && has(put.result.no)) return false;   // 노트북이 적은 번호로도 찾음: 파일 저장이 '들어감'보다 늘 조금 일러 시각만으로는 안 됨(설계 132)
+    return !(put && put.status === '들어감' && putMode(j) === '실제' && !(Date.parse(put.updated_at) > Date.parse(st.b.file_at)));
+  });
+}
 function dvPend(k, co, day, st) {   // 앱에는 있는데 원본 장부에 아직 없는 것. 합계에 안 더함
   if (k === 'make') {
     if (D.daysBad) return ['<div class="warn">앱에 적은 생산을 못 읽어서 장부 반영 전 것은 안 보여요.</div>', 0];
     const l = D.days.filter(x => x.kind === '생산' && dyIs(x, day) && (dyIn2(x) ? 'b' : 'a') === co && !x.cancel_requested && !['취소', '이미 있음'].includes(x.status) && (x.status !== '들어감' || (Date.parse(x.updated_at) > Date.parse(st.b.file_at) && !mxSeen(x, co))));   // 파일은 '들어감'보다 몇 초 먼저 저장되므로 그 줄이 파일에 있으면 들어간 것
     return [l.map(x => `<div class="dvp"><button class="mxk" data-a="mxgo" data-v="${esc(x.id)}">${esc(x.product)}</button><span>${esc(facName(x.factory))}</span><b>${esc(dyQty(x))}</b><span class="chip">${x.status === '사본만' ? '시험(사본만)' : x.status === '대기' ? '대기' : esc(stWord(x.status))}</span></div>`).join(''), l.length];
   }
-  const first = (putCfg().companies || [])[0] || '', near = (a, b) => !a || !b || Math.abs(Date.parse(a) - Date.parse(b)) <= 10 * 864e5;
-  const l = D.jobs.filter(j => (DV.by === 'ship' ? j.load_date : j.arrive_date) === day && (in2(j) ? 'b' : first && String(j.company || '').trim().startsWith(first) ? 'a' : '') === co && (outsOf(j).length || slipsOf(j).some(x => x.status === '만들어짐'))).filter(j => {
-    const nos = nosOf(j).length ? nosOf(j) : SlipMake.siteNoOk(j.site_name) ? [String(j.site_name).trim()] : [], put = putOf(j);   // 번호 = 송장번호, 없으면 '동네-번호' 현장명
-    if (nos.length && nos.every(n => st.rows.some(q => q.no === n && near(q.arr, j.arrive_date)))) return false;
-    return !(put && put.status === '들어감' && putMode(j) === '실제' && !(Date.parse(put.updated_at) > Date.parse(st.b.file_at)));
-  });
+  const l = dvPendJobs(co, day, st);
   return [l.map(j => `<div class="dvp"><b>${esc(nosOf(j).join(' · ') || j.site_name || '번호 없음')}</b><span>${esc(jobItems(j))}</span><span class="chip">${putOf(j) ? esc(putOf(j).status === '사본만' ? '시험(사본만)' : stWord(putOf(j).status)) : '장부에 안 넣음'}</span>${rxPend(j)}</div>`).join(''), l.length];
 }
 function dvCard(k, co, name, day) {
@@ -4242,37 +4246,127 @@ function dvCard(k, co, name, day) {
   const l = dvOf(k, st.rows, day), [pend, np] = dvPend(k, co, day, st), sum = new Map(), num = v => v == null ? '-' : bxN(v);
   for (const q of l) { const key = q.item + '\u0001' + q.unit; sum.set(key, (sum.get(key) || 0) + (q.qty || 0)); }
   const chips = [...sum].map(([key, v]) => { const [item, unit] = key.split('\u0001'); return `<div><small>${esc(item)}</small><b>${bxN(v)} ${esc(unit)}</b></div>`; }).join('');
-  let body = '';
+  let body = '', said = '';
   if (l.length && k === 'make') body = `<div class="tblw"><table class="lt"><thead><tr><th class="l">제품</th><th class="l">공장</th><th>생산</th><th>그 줄의 재고</th></tr></thead><tbody>${l.map(q => `<tr><td class="l w"><button class="mxk" data-a="mxrow" data-v="${esc(`${co}|${q.r}|${q.sheet}`)}" title="엑셀 미리보기로">${esc(q.item)}</button></td><td class="l">${esc(q.factory)}</td><td><b>${num(q.qty)}</b> ${esc(q.unit)}</td><td>${num(q.stock)}</td></tr>`).join('')}</tbody></table></div>`;
   else if (l.length) {
     const g = new Map(); for (const q of l) { const id = q.no || `${q.sheet}:${q.r}`; (g.get(id) || g.set(id, []).get(id)).push(q); }
-    const md = d => d ? Ship.md(d) : '-';
-    body = LAY ? `<div class="tblw"><table class="lt dvl"><thead><tr><th class="l">상차일</th><th class="l">도착일</th><th class="l">품목</th><th>수량</th><th class="l">납품 장소</th><th class="l">받는 사람 · 공장</th><th class="l">번호</th><th class="l">비고</th></tr></thead><tbody>${[...g.values()].map(x => x.map((q, i) => `<tr>${i ? '' : `<td class="l" rowspan="${x.length}">${md(q.ship)}</td><td class="l" rowspan="${x.length}">${md(q.arr)}</td>`}<td class="l w">${esc(q.item)}</td><td>${num(q.qty)} ${esc(q.unit)}</td>${i ? '' : `<td class="l w" rowspan="${x.length}">${esc(q.place)}</td><td class="l" rowspan="${x.length}">${esc([q.who, q.from].filter(Boolean).join(' · '))}</td><td class="l" rowspan="${x.length}">${rxCell('out', co, q, 'no', q.no ? `<b>${esc(q.no)}</b>` : '', '번호 적기') || '<b>-</b>'}${rxChip(q)}</td><td class="l w" rowspan="${x.length}">${rxCell('out', co, q, 'note1,note2', hotT(x.map(y => y.note).filter(Boolean).join(' · '), 'memo'), '비고 적기')}</td>`}</tr>`).join('') + (h => h ? `<tr class="rxr"><td colspan="8">${h}</td></tr>` : '')(rxHere('out', co, x[0]))).join('')}</tbody></table></div>`
-      : [...g.values()].map(x => `<div class="dvr"><div><b>${md(x[0].ship)} 상차</b><b>${md(x[0].arr)} 도착</b></div>${x.map(q => `<div><span>${esc(q.item)}</span><span>${num(q.qty)} ${esc(q.unit)}</span></div>`).join('')}<small>${esc([x[0].place, x[0].who, x[0].from].filter(Boolean).join(' · '))}</small><div class="rxn2">${rxCell('out', co, x[0], 'no', x[0].no ? `<b>${esc(x[0].no)}</b>` : '', '번호 적기') || '<b>-</b>'}${edOn() ? rxCell('out', co, x[0], 'note1,note2', hotT(x.map(y => y.note).filter(Boolean).join(' · '), 'memo'), '비고 적기') : hotT(x.map(y => y.note).filter(Boolean).join(' · '), 'memo')}${rxChip(x[0])}</div>${rxHere('out', co, x[0])}</div>`).join('');
+    const md = d => d ? Ship.md(d) : '-', mate = dxDay(co, st, l); said = dxSay(mate, [...g.values()]);
+    body = LAY ? `<div class="tblw"><table class="lt dvl"><thead><tr><th class="l">상차일</th><th class="l">도착일</th><th class="l">품목</th><th>수량</th><th class="l">납품 장소</th><th class="l">받는 사람 · 공장</th><th class="l">번호</th><th class="l">비고</th></tr></thead><tbody>${[...g.values()].map(x => x.map((q, i) => `<tr>${i ? '' : `<td class="l" rowspan="${x.length}">${md(q.ship)}</td><td class="l" rowspan="${x.length}">${md(q.arr)}</td>`}<td class="l w">${esc(q.item)}</td><td>${num(q.qty)} ${esc(q.unit)}</td>${i ? '' : `<td class="l w" rowspan="${x.length}">${esc(q.place)}</td><td class="l" rowspan="${x.length}">${esc([q.who, q.from].filter(Boolean).join(' · '))}</td><td class="l" rowspan="${x.length}">${rxCell('out', co, q, 'no', q.no ? `<b>${esc(q.no)}</b>` : '', '번호 적기') || '<b>-</b>'}${rxChip(q)}</td><td class="l w" rowspan="${x.length}">${rxCell('out', co, q, 'note1,note2', hotT(x.map(y => y.note).filter(Boolean).join(' · '), 'memo'), '비고 적기')}</td>`}</tr>`).join('') + (h => h ? `<tr class="dvin"><td colspan="8">${h}</td></tr>` : '')(dxLine(mate, x)) + (h => h ? `<tr class="rxr"><td colspan="8">${h}</td></tr>` : '')(rxHere('out', co, x[0]))).join('')}</tbody></table></div>`
+      : [...g.values()].map(x => `<div class="dvr"><div><b>${md(x[0].ship)} 상차</b><b>${md(x[0].arr)} 도착</b></div>${x.map(q => `<div><span>${esc(q.item)}</span><span>${num(q.qty)} ${esc(q.unit)}</span></div>`).join('')}<small>${esc([x[0].place, x[0].who, x[0].from].filter(Boolean).join(' · '))}</small><div class="rxn2">${rxCell('out', co, x[0], 'no', x[0].no ? `<b>${esc(x[0].no)}</b>` : '', '번호 적기') || '<b>-</b>'}${edOn() ? rxCell('out', co, x[0], 'note1,note2', hotT(x.map(y => y.note).filter(Boolean).join(' · '), 'memo'), '비고 적기') : hotT(x.map(y => y.note).filter(Boolean).join(' · '), 'memo')}${rxChip(x[0])}</div>${dxLine(mate, x)}${rxHere('out', co, x[0])}</div>`).join('');
   }
   const meta = `${Ship.md(day)} ${k === 'make' ? `${l.length}줄` : `${DV.by === 'ship' ? '출고' : '도착'} ${dvCount(k, l)}건 · 장부 ${l.length}줄`} · ${tm((l.length ? dvOwn(st, l[0].sheet) : st.b).file_at)} 저장`;
   const miss = st.m.miss.length ? `<div class="warn">못 읽은 시트: ${st.m.miss.map(esc).join(', ')}</div>` : '';
   const undated = k === 'out' && DV.by === 'ship' ? st.rows.filter(q => !q.ship && q.arr.slice(0, 7) === day.slice(0, 7)).length : 0;
-  return `<div class="cd dvc">${head(meta)}${st.wait ? '<div class="lb" role="status">새로 저장한 장부를 읽는 중…</div>' : ''}${miss}${chips ? `<div class="dvs">${chips}</div>` : ''}${body || `<div class="lb">이 날은 장부에 적힌 ${k === 'make' ? '생산이' : '출고가'} 없어요.</div>`}${undated ? `<div class="lb">이달 장부에 출고일이 빈 줄 ${undated}개는 [도착일]로 보면 나와요.</div>` : ''}${np ? `<div class="dvw"><b class="am">장부 반영 전 ${np}${k === 'make' ? '줄' : '건'}</b><span class="lb">앱에는 있고 원본 장부에는 아직 없어요. 위 합계에 안 더했어요.</span>${pend}</div>` : pend}</div>`;
+  return `<div class="cd dvc">${head(meta)}${st.wait ? '<div class="lb" role="status">새로 저장한 장부를 읽는 중…</div>' : ''}${miss}${chips ? `<div class="dvs">${chips}</div>` : ''}${said}${body || `<div class="lb">이 날은 장부에 적힌 ${k === 'make' ? '생산이' : '출고가'} 없어요.</div>`}${undated ? `<div class="lb">이달 장부에 출고일이 빈 줄 ${undated}개는 [도착일]로 보면 나와요.</div>` : ''}${np ? `<div class="dvw"><b class="am">장부 반영 전 ${np}${k === 'make' ? '줄' : '건'}</b><span class="lb">앱에는 있고 원본 장부에는 아직 없어요. 위 합계에 안 더했어요.</span>${pend}</div>` : pend}</div>`;
 }
 function dvSheet(k, co, day) {   // 미리보기에 쓸 {b, s 시트}
   const st = dvState(k, co), b = st.b; if (!b) return { b: null, s: null };
   if (!st.rows) return { b, s: null }; const hit = dvOf(k, st.rows, day)[0], name = hit ? hit.sheet : ((st.m.months.find(x => x[1] <= day.slice(0, 7)) || st.m.months[0] || [''])[0]), own = dvOwn(st, name);
   return { b: own, s: own.sheets.find(x => x.sheet === name) || own.sheets.find(x => x.sheet.replace(/\s/g, '') === name) || null };
 }
-function dvPrev(k, co, name, day) {
-  const { b, s } = dvSheet(k, co, day), title = `${name} 출고내역`;
-  return `<div class="cd dvc" data-c="${co}"><div class="dvh"><h3>${esc(title)}</h3><span class="lb">${s ? esc(s.sheet) : ''}</span><span class="skb">${fullBtn('dvbig', co, !!b)}${cpBtns('dvcp', b, s)}</span></div>
-  <div class="lb" role="status" id="dvmsg_${co}" ${DV.msg[k + co] ? '' : 'hidden'}>${esc(DV.msg[k + co] || '')}</div>${s && s.key && !s.fresh ? '<div class="lb">장부가 바뀌어 새 그림을 뽑는 중이에요. 앞서 뽑은 그림이에요.</div>' : ''}
-  <button class="dvpic" data-a="dvbig" data-v="${co}" data-pic="${s && s.key ? esc(b.rel + '|' + s.key) : ''}" ${b ? '' : 'disabled'} aria-label="${esc(title)} 전체 보기"><span class="lb">${s && s.key ? '그림을 불러오는 중…' : b ? '그림이 아직 없어요. 누르면 장부가 열려요.' : '장부가 아직 없어요.'}</span><i>누르면 전체 보기</i></button></div>`;
+// ---- 한 출고가 들어갈 엑셀을 모두 보기(설계 132): 회사마다 두 권 + 공주 공장 건은 공장 장부. 파일을 읽어 견주기만 함 ----
+const DX = { m: {}, at: new Map() }, DX_FROM = '2026-12-01';   // m: 장부 자리 → 읽은 것, at: 단추 → 그 장부·시트. 그 앞 달은 마무리된 결산이라 어긋나도 회색으로만
+const dxFac = q => { const f = DayBook.noKey(q.from); return !!f && [facName(PL_FAC), PL_FAC].some(n => f.startsWith(DayBook.noKey(n))); };
+const dxName = tag => tag === 'p' ? plName() : { a0: '출고내역(월별)', a1: '총출고내역', b0: '월별출고내역', b1: '출고내역(업체별)' }[tag];   // 준이 부르는 이름
+const dxYm = (tag, q) => String((tag === 'p' ? q.ship || q.arr : q.arr || q.ship) || '').slice(0, 7);   // 공장 장부는 상차한 달, 나머지는 도착한 달
+function dxPick(tag, q) {   // 그 줄이 적혀야 할 해의 파일(파일 이름에 해가 없으면 폴더의 해). 업체별은 한 파일에 이어 적으므로 앞 해 것도
+  const y = +dxYm(tag, q).slice(0, 4), l = skAll(tag).filter(b => b.has), yr = b => Math.floor(skWhen(b) / 100) || +((/(20\d\d)년/.exec(b.rel) || [])[1] || 0); return l.find(b => yr(b) === y) || (tag === 'b1' && l.find(b => yr(b) < y)) || null;
+}
+const dxKey = b => b.file_at + '|' + b.size;
+async function dxRead(b) {   // 새로 읽었거나 실패했으면 true
+  const key = dxKey(b), m = DX.m[b.rel] = DX.m[b.rel] || { key: '', tried: '', busy: '', book: null, sheets: null, err: '' }; if ([m.key, m.tried, m.busy].includes(key)) return false; m.busy = key;
+  try { const book = await xlBook(b); await new Promise(r => setTimeout(r, 0)); const sheets = DayBook.traces(book, b.tag === 'a1' ? n => n.startsWith('총출고') : b.tag === 'p' ? n => n.startsWith('출고내역') : null); if (m.busy !== key) return false; Object.assign(m, { book, sheets, key, err: '', tried: '' }); }
+  catch (e) { if (m.busy !== key) return false; m.err = (e && e.message) || String(e); m.tried = key; }
+  m.busy = ''; return true;
+}
+function dxPut(q) {   // 그 줄을 넣은 기록
+  const k = DayBook.noKey(q.no), near = p => { const j = D.jobs.find(y => y.id === p.job_id); return !j || !j.arrive_date || !q.arr || Math.abs(Date.parse(j.arrive_date) - Date.parse(q.arr)) <= 10 * 864e5; };
+  return k ? D.puts.find(p => p.status === '들어감' && DayBook.noKey((p.result || {}).no) === k && near(p)) : null;
+}
+function dxMiss(tag, q, b, m) {   // 파일에서 못 찾은 줄의 까닭. null = 그 장부에 원래 안 적는 것
+  if (tag === 'p' && DayBook.wetLine(q)) return null;
+  const p = dxPut(q), pl = tag === 'p' && p ? PL().rows.find(y => y.id === p.job_id) : null, t = Date.parse((pl || p || {}).updated_at);
+  if (pl && !PL_END.includes(pl.status || '대기')) return { s: '아직', why: !pl.status || pl.status === '대기' ? '적을 차례' : stWord(pl.status), b };
+  return { s: m.key !== dxKey(b) || (Date.parse(b.file_at) < t - 120e3 && Date.now() - t < 3600e3) ? '기다림' : '없음', b };   // 넣은 지 한 시간 안이고 파일이 그보다 옛것
+}
+/** 그날 줄들 → {tags, at: Map(줄 → {이름표: {s, t 줄, b 파일, why}})}. s: 있음·다름·없음·아직·기다림·읽는 중·못 읽음·파일 없음 */
+function dxDay(co, st, l) {
+  const at = new Map(), own = co + '0', rows = l.filter(q => q.qty != null), tags = [own, co + '1', ...(rows.some(dxFac) ? ['p'] : [])], days = new Set(rows.map(q => q.arr)); for (const q of rows) at.set(q, { [own]: { s: '있음', t: q, b: dvOwn(st, q.sheet) } });
+  const all = (st.rows || []).filter(q => q.qty != null && days.has(q.arr)).map(q => ({ ...q, src: q, was: q.last && q.last.key ? q.last.key.no : '' }));   // 같은 날 도착한 줄을 함께 짝지어 한 줄을 두 번 쓰지 않음
+  for (const tag of tags.slice(1)) {
+    const by = new Map(); for (const q of all) { if (tag === 'p' && !dxFac(q)) continue; const b = dxPick(tag, q); (by.get(b) || by.set(b, []).get(b)).push(q); }
+    for (const [b, qs] of by) {
+      const m = b && DX.m[b.rel], got = m && m.sheets && m.tried !== dxKey(b) ? DayBook.mates(qs, m.sheets) : null;
+      for (const q of qs) { const o = at.get(q.src), x = !o ? null : !b ? { s: '파일 없음' } : !got ? { s: m && m.err ? '못 읽음' : '읽는 중', b } : got.get(q).s === '없음' ? dxMiss(tag, q, b, m) : { ...got.get(q), b }; if (x) o[tag] = x; }
+    }
+  }
+  return { tags, at };
+}
+const DX_RANK = ['없음', '다름', '아직', '못 읽음', '기다림', '읽는 중', '파일 없음', '있음'], dxOld = q => (q.ship || q.arr || '') < DX_FROM;
+function dxOne(mate, x, tag) {   // 한 건(여러 줄) → {s, r 행, why} 또는 null(그 장부와 관계없음)
+  const l = x.map(q => [q, (mate.at.get(q) || {})[tag]]).filter(y => y[1]); if (!l.length) return null; const [q, w] = l.slice().sort((a, b) => DX_RANK.indexOf(a[1].s) - DX_RANK.indexOf(b[1].s))[0], rs = l.filter(y => y[1].t).map(y => y[1].t.r).sort((a, b) => a - b);
+  return { s: w.s, item: l.length > 1 && ['없음', '다름'].includes(w.s) ? q.item : '', why: w.why || '', r: rs.length > 1 ? `${rs[0]}~${rs.at(-1)}` : rs[0] };
+}
+function dxLine(mate, x) {   // 건 아래 한 줄: 들어간 엑셀
+  if (!mate || !x.some(q => mate.at.has(q))) return '';
+  const chip = tag => { const o = dxOne(mate, x, tag); if (!o) return ''; const ok = o.s === '있음', bad = ['없음', '다름', '못 읽음', '아직'].includes(o.s) && !dxOld(x[0]), say = ok ? `${o.r}행` : { 없음: '에 없어요', 다름: `다르게 적힘(${o.why})`, 아직: o.why, 기다림: '새 파일 기다리는 중', '읽는 중': '읽는 중…', '파일 없음': '그 해 파일 없음' }[o.s] || o.s;
+    return `<button class="chip ${ok ? 'ok' : bad ? 'am' : ''}" data-a="dvgo" data-v="${tag}">${ok ? '✓ ' : ''}${esc(dxName(tag))}${o.s === '없음' ? '' : ' '}${esc(say)}${o.item ? ` · ${esc(o.item)}` : ''}</button>`; };
+  return `<div class="dvln"><span class="lb">들어간 엑셀</span>${mate.tags.map(chip).join('')}</div>`;
+}
+function dxSay(mate, groups) {   // 카드 위 한 줄: 모두 들어갔는지
+  const list = groups.filter(x => x.some(q => mate.at.has(q))), T = mate.tags; if (!list.length) return ''; const n = tag => list.map(x => dxOne(mate, x, tag)).filter(Boolean), cnt = (tag, ...s) => n(tag).filter(o => s.includes(o.s)).length, any = (...s) => T.some(tag => cnt(tag, ...s));
+  const bad = T.flatMap(tag => [['없음', '없는'], ['다름', '다르게 적힌'], ['못 읽음', ''], ['아직', '아직 안 적은']].map(([s, w]) => [cnt(tag, s), w]).filter(y => y[0]).map(([c, w]) => w ? `${dxName(tag)}에 ${w} 건 ${c}` : `${dxName(tag)}을 못 읽어 ${c}건은 확인 못 했어요`));
+  if (bad.length) return `<div class="${list.every(x => dxOld(x[0])) ? 'lb' : 'warn'} dvall">${bad.map(esc).join(' · ')}</div>`;
+  if (any('읽는 중')) return '<div class="lb dvall" role="status">다른 엑셀에도 들어갔는지 읽는 중…</div>'; if (any('기다림', '파일 없음')) return '';
+  const p = T.includes('p') ? n('p').length : 0; return `<div class="dvall ok">✓ ${list.length}건 ${list.length > 1 ? '모두 ' : ''}${p === list.length ? '세' : '두'} 엑셀에 들어갔어요${p && p < list.length ? ` · ${esc(dxName('p'))}에는 ${p}건` : ''}</div>`;
+}
+function dxCards(day) {   // 미리보기 할 장부들 → [{tag, co, title, parts: [{b, sheet, hit: [행]}]}]
+  const out = [], plant = { tag: 'p', co: 'p', title: plName(), parts: [] }; let on = false;
+  const last = (tag, co, q) => {   // 그날 줄이 없을 때 보일 시트
+    if (tag.endsWith('0')) { const { b, s } = dvSheet('out', co, day); return b ? [{ b, sheet: s ? s.sheet : '', hit: [] }] : []; }
+    const b = dxPick(tag, q) || skAll(tag)[0], m = b && DX.m[b.rel], names = m && m.sheets ? [...m.sheets.keys()] : []; return b ? [{ b, sheet: tag === 'b1' ? '' : names.find(n => DayBook.monthOf(n) === dxYm(tag, q)) || names[0] || '', hit: [] }] : [];   // 업체별은 어느 업체 시트인지 정할 수 없음
+  };
+  const hits = (to, mate, tag) => { for (const o of mate.at.values()) { const x = o[tag]; if (!x || !x.t) continue; const p = to.parts.find(y => y.b === x.b && y.sheet === x.t.sheet); if (p) p.hit.push(x.t.r); else to.parts.push({ b: x.b, sheet: x.t.sheet, hit: [x.t.r] }); } };
+  let first = null;
+  for (const [co, name] of bxCos()) {
+    const st = dvState('out', co), ok = !!st.rows && !st.bad, l = ok ? dvOf('out', st.rows, day) : [], mate = dxDay(co, st, l), gone = ok ? dvPendJobs(co, day, st).find(j => j.factory === PL_FAC) : null, q0 = l[0] || { ship: day, arr: day };
+    for (const tag of [co + '0', co + '1']) { const c = { tag, co, title: `${name} ${dxName(tag)}`, parts: [] }; hits(c, mate, tag); if (!c.parts.length) c.parts = last(tag, co, q0); out.push(c); }
+    if (mate.tags.includes('p') || (gone && plOn())) { on = true; first = first || l.find(dxFac) || { ship: gone.load_date, arr: gone.arrive_date }; hits(plant, mate, 'p'); }
+  }
+  if (on) { if (!plant.parts.length) plant.parts = last('p', 'p', first); out.push(plant); } return out;
+}
+function dxTable(p) {   // 실제 엑셀 줄: 머리글 + 그날 줄과 앞뒤. 못 만들면 ''
+  const own = Object.values(DV.m).find(m => m.book && m.rel === p.b.rel), m = own || DX.m[p.b.rel], book = m && m.book, t = book && p.sheet && book.names.includes(p.sheet) ? own ? DayBook.traceSheet(book, p.sheet) : m.sheets.get(p.sheet) : null; if (!t || !t.rows.length) return '';
+  const all = t.rows.map(x => x.r), hit = new Set(p.hit), last = all.at(-1), show = new Set([t.head]); for (const r of hit.size ? hit : [last]) { const i = all.indexOf(r), [a, z] = hit.size ? [2, 1] : [4, 0]; for (const y of all.slice(Math.max(0, i - a), i + z + 1)) show.add(y); if (r === last) show.add(r + 1); }
+  p.at = hit.size ? Math.min(...hit) / (last + 3) : 1; const box = document.createElement('template'); box.innerHTML = XlRead.table(book, p.sheet, { rows: [...show].sort((a, b) => a - b), on: [...hit] }).html; const tb = box.content.querySelector('table'); let w = 40, was = t.head;
+  for (const e of tb.querySelectorAll('tr')) { const r = +e.dataset.r, h = document.createElement('th'); h.textContent = r; e.prepend(h); if (parseFloat(e.style.height) > 34) e.style.height = '34pt'; if (r > was + 1) e.classList.add('mxg'); was = r; }
+  const g = tb.querySelector('colgroup'), c0 = document.createElement('col'); c0.style.width = '40px'; for (const c of g.children) { const n = Math.round(parseInt(c.style.width, 10) * (LAY ? .9 : .8)); c.style.width = n + 'px'; c.width = n; w += n; } g.prepend(c0); tb.style.width = w + 'px';
+  return `<div class="mxl dvxl" tabindex="0" aria-label="${esc(p.sheet)} 시트의 실제 엑셀 줄">${box.innerHTML}</div>`;
+}
+function dxPrev(c) {
+  const part = (p, i) => {
+    const s = p.b.sheets.find(x => x.sheet === p.sheet) || p.b.sheets.find(x => x.sheet.replace(/\s/g, '') === p.sheet) || null, id = c.tag + '|' + i, m = c.tag.endsWith('0') ? null : DX.m[p.b.rel] || {}; let t = ''; try { t = dxTable(p); } catch (e) {} DX.at.set(id, { b: p.b, s, at: p.at });
+    const wait = m ? !m.sheets && !m.err : !Object.values(DV.m).some(x => x.rel === p.b.rel && (x.book || x.err)), rs = [...new Set(p.hit)].sort((a, b) => a - b), none = rs.length || wait || (m && m.err) ? '' : `<div class="lb">${c.tag === 'p' ? '이 날 나간 건이 이 엑셀에는 아직 없어요.' : '이 날 들어간 줄이 없어요.'}${t ? ' 아래는 마지막 줄들이에요.' : ''}</div>`;
+    const pic = `<button class="dvpic" data-a="dvbig" data-v="${esc(id)}" data-pic="${s && s.key ? esc(p.b.rel + '|' + s.key) : ''}" aria-label="${esc(c.title)} 전체 보기"><span class="lb">${s && s.key ? '그림을 불러오는 중…' : '그림이 아직 없어요. 누르면 장부가 열려요.'}</span><i>누르면 전체 보기</i></button>`;
+    return `<div class="dvpt" data-c="${esc(id)}"><div class="dvh"><span class="lb">${p.sheet ? `${esc(p.sheet)} 시트${rs.length ? ` <b>${rs.join('·')}행</b>` : ''} · ` : ''}파일 ${esc(xlName(p.b))} · ${tm(p.b.file_at)} 저장</span><span class="skb">${fullBtn('dvbig', id)}${cpBtns('dvcp', p.b, s)}</span></div>
+    <div class="lb" role="status" id="dvmsg_${esc(id)}" ${DV.msg[id] ? '' : 'hidden'}>${esc(DV.msg[id] || '')}</div>${m && m.err ? `<div class="warn" role="alert">이 엑셀을 못 읽었어요 · ${esc(m.err)}</div><button class="bt sm" data-a="dvre" data-v="${esc(c.tag)}">다시</button>` : ''}${none}${t || (wait ? '<div class="lb" role="status">엑셀을 읽는 중…</div>' : p.sheet ? pic : '')}</div>`;
+  };
+  return `<div class="cd dvc dvx" id="dvx_${c.tag}"><div class="dvh"><h3>${esc(c.title)}</h3></div>${c.parts.length ? c.parts.map(part).join('') : '<div class="lb">노트북이 이 엑셀을 아직 안 올렸어요.</div>'}</div>`;
+}
+async function dxLoad(day) {   // 그날 필요한 파일만 읽음. 새로 읽은 것이 있으면 true
+  const need = new Set(dxCards(day).filter(c => !c.tag.endsWith('0')).flatMap(c => c.parts.map(p => p.b)));
+  for (const [co] of bxCos()) { const st = dvState('out', co); if (st.rows && !st.bad) for (const q of dvOf('out', st.rows, day)) { need.add(dxPick(co + '1', q)); if (dxFac(q)) need.add(dxPick('p', q)); } }
+  return (await Promise.all([...need].filter(b => b && b.has).map(dxRead))).some(Boolean);
 }
 function dvDraw() {   // 화면을 다시 그릴 때와 장부를 새로 읽었을 때
   const box = $('dvbox'); if (!box || rxHold(box)) return; const k = dvKind(), cos = bxCos(), ready = cos.every(([co]) => { const st = dvState(k, co); return st.bad || st.rows; });
   const f = box.contains(document.activeElement) ? { ...document.activeElement.dataset, id: document.activeElement.id, at: rxAt() } : null;
   const day = DV.day[k] || (ready ? dvLast(k) : kstToday()), errs = SK.err ? `<div class="${SK.list ? 'lb' : 'warn'}">${SK.list ? '새로 저장했는지 확인하지 못했어요' : '장부 목록을 못 불러왔어요'} · ${esc(SK.err)}</div>` : '';
-  box.innerHTML = `${errs}${dvStrip(k, day)}${k === 'out' ? goBar('dvxl', cos.map(([co, n]) => [n, dvSheet(k, co, day).s]).filter(y => y[1]).map(([n, y]) => `${n} › ${y.sheet} 시트`)) : ''}<div class="dvg">${cos.map(([co, n]) => dvCard(k, co, n, day)).join('')}</div>${k === 'out' ? `<div class="dvg" id="dvxl">${cos.map(([co, n]) => dvPrev(k, co, n, day)).join('')}</div>` : ''}`;
+  const cards = k === 'out' ? dxCards(day) : [], slid = new Map([...box.querySelectorAll('.dvxl')].map(e => [e.closest('[data-c]').dataset.c, e.scrollLeft]));
+  box.innerHTML = `${errs}${dvStrip(k, day)}${k === 'out' ? goBar('dvxl', cards.map(c => c.title)) : ''}<div class="dvg">${cos.map(([co, n]) => dvCard(k, co, n, day)).join('')}</div>${k === 'out' ? `<div class="dvg" id="dvxl">${cos.map(([co]) => `<div class="dvcol">${cards.filter(c => c.co === co).map(dxPrev).join('')}</div>`).join('')}</div>${cards.filter(c => c.co === 'p').map(dxPrev).join('')}` : ''}`;
   if (f) { const e = f.id ? $(f.id) : [...box.querySelectorAll(`[data-a="${f.a}"]`)].find(x => x.dataset.v === f.v); if (e) { e.focus({ preventScroll: true }); rxAt(e, f.at); } }
-  rxAfter(); drawCal(); mxDraw(); xfDraw(); dvPics(); if (dvOn() && !ready) dvLoad(); else if (dvOn() && cos.some(([co]) => dvState(k, co).wait)) dvLoad();
+  for (const e of box.querySelectorAll('.dvxl')) e.scrollLeft = slid.get(e.closest('[data-c]').dataset.c) || 0;
+  rxAfter(); drawCal(); mxDraw(); xfDraw(); dvPics(); if (k === 'out' && ready && dvOn()) dxLoad(day).then(y => { if (y && $('dvbox') && dvKind() === 'out') dvDraw(); }); if (dvOn() && !ready) dvLoad(); else if (dvOn() && cos.some(([co]) => dvState(k, co).wait)) dvLoad();
 }
 const PIC_AT = '#dvbox .dvpic, #frv .dvpic, #smv .smpic, #clpic .smpic, #tlpic .smpic';
 async function dvPics() {   // 미리보기 그림: 지문이 같으면 들고 있던 것을 다시 붙임
@@ -4291,11 +4385,13 @@ async function dvClick(a, b) {
   if (a === 'dvday') { DV.day[k] = v; DV.msg = {}; dvDraw(); }
   else if (a === 'dvmove') { const e = addDay(DV.end[k] || kstToday(), +v); DV.end[k] = e >= kstToday() ? null : e; dvDraw(); }
   else if (a === 'dvby') { DV.by = v; DV.msg = {}; dvDraw(); }
+  else if (a === 'dvgo') { const e = $('dvx_' + v); if (e) try { e.scrollIntoView({ block: 'start', behavior: 'smooth' }); } catch (x) {} }
+  else if (a === 'dvre' && !bxCos().some(y => y[0] === v)) { for (const y of skAll(v)) if (DX.m[y.rel]) DX.m[y.rel].tried = DX.m[y.rel].err = ''; SK.at = 0; dvDraw(); }
   else if (a === 'dvre') { for (const id of [dvTag(k, v), ...dvOld(k, dvTag(k, v)).map(o => o.rel)]) { const m = DV.m[id]; if (m) { m.tried = m.err = ''; m.key = ''; m.rows = null; } } const x = BX.bk[dvTag(k, v)]; if (x) x.bad = x.err = ''; SK.at = 0; SK.err = ''; dvDraw(); }
   else {
-    const co = a === 'dvcp' ? b.closest('[data-c]').dataset.c : v, day = DV.day[k] || dvLast(k), { b: book, s } = dvSheet(k, co, day); if (!book) return;
-    if (a === 'dvbig') fsFrom(b), await openXl({ full: true, rel: book.rel, sheet: s ? s.sheet : undefined });
-    else if (s) await copySheet(b, book, s, SK.list, t => { DV.msg[k + co] = t; const e = $('dvmsg_' + co); if (e) { e.textContent = t; e.hidden = !t; } });
+    const id = a === 'dvcp' ? b.closest('[data-c]').dataset.c : v, { b: book, s, at } = DX.at.get(id) || {}; if (!book) return;
+    if (a === 'dvbig') fsFrom(b), await openXl({ full: true, rel: book.rel, sheet: s ? s.sheet : undefined, at });
+    else if (s) await copySheet(b, book, s, SK.list, t => { DV.msg[id] = t; const e = $('dvmsg_' + id); if (e) { e.textContent = t; e.hidden = !t; } });
   }
 }
 document.addEventListener('change', e => { const t = e.target; if (!t || t.id !== 'in_dvday' || !/^\d{4}-\d\d-\d\d$/.test(t.value)) return; const k = dvKind(); DV.day[k] = t.value; DV.end[k] = t.value >= kstToday() ? null : t.value; dvDraw(); });

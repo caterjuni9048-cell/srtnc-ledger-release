@@ -177,6 +177,49 @@
   }
   /** 늘 적히는 공장·물류회사 이름(서버 설정과 장부에서 읽은 것) */
   function usual(names) { for (const n of names || []) if (typeof n === 'string' && n.trim()) SELF.add(n.trim()); }
-  const api = { hot, usual, FR_ASK, freightSpots, ED_KIND, edGet, edKey, edited, edFare, monthOf, journalDays, sheetRows, ledger, made, FR_KEYS, FR_WHAT, freight, freightDiff };
+  // ---- 한 출고가 다른 장부에도 있는지(설계 132): 총출고·업체별·공장 장부의 줄을 파일에서 읽어 견줌. 읽기만 함 ----
+  const LIQ = /프라이머|코트|코팅|방청|강화제|라벨|지대|말통/, noKey = v => String(v ?? '').normalize('NFKC').replace(/\s/g, '').replace(/[‐-―−ー~]/g, '-').toUpperCase(), itKey = v => noKey(v).replace(/몰탈/g, '모르타르').replace(/제(?=\(|<|$)/g, '재');
+  /** 그 시트의 출고 줄 → {head, years: [적힌 해], rows: [{sheet, r, item, qty, unit, no, m, d, arr, year}]}. 출고내역 모양이 아니면 null */
+  function traceSheet(b, sheet) {
+    const S = b.cells(sheet); if (!S) return null; const cells = S.cells, val = (c, r) => { const x = cells.get(c + r); return x ? x.v : ''; };
+    let head = 0; for (let r = 1; r < 20; r++) if (sq(val('A', r)) === '월' && sq(val('B', r)) === '일') { head = r; break; } if (!head) return null;
+    const H = {}; for (let i = 1; i <= 60; i++) { const n = sq(val(col(i), head)); if (n && !H[n]) H[n] = col(i); } if (!H['품목'] || !H['수량'] || !H['납품장소']) return null;
+    const no = H['송장번호'] || H['비고'], arr = H['하차일'] || H['도착일'], box = {}; let max = 0; for (const k of cells.keys()) { const r = +k.replace(/^[A-Z]+/, ''); if (r > max) max = r; }
+    for (const g of S.merges || []) if (g.a.r > head && g.b.r - g.a.r < 100) for (let c = g.a.c; c <= g.b.c; c++) for (let r = g.a.r; r <= g.b.r; r++) box[col(c) + r] = [col(g.a.c), g.a.r];
+    const up = (c, r) => !c ? '' : box[c + r] ? val(...box[c + r]) : val(c, r), rows = [], years = []; let year = 0, p = null;
+    for (let r = head + 1; r <= max; r++) {
+      const y = /^(20\d\d)년$/.exec(sq(val('A', r)) || sq(val(H['품목'], r))); if (y) { year = +y[1]; years.push(year); p = null; continue; }
+      const item = words(val(H['품목'], r)), qty = val(H['수량'], r); if (!item || typeof qty !== 'number') continue;
+      const q = { sheet, r, item, qty, unit: words(val(H['단위'] || 'D', r)), no: words(up(no, r)), m: +up('A', r) || 0, d: +up('B', r) || 0, arr: iso(b, up(arr, r)), year };
+      if (p && r - p.r <= 2 && !val('A', r) && (!q.no || q.no === p.no)) for (const k of ['no', 'm', 'd', 'arr']) if (!q[k]) q[k] = p[k];
+      rows.push(q); p = q;
+    }
+    return { head, years, rows };
+  }
+  /** 장부 한 권에서 견줄 시트들. only = 시트 이름 고르는 함수 */
+  function traces(b, only) {
+    const sheets = new Map(); for (const n of b.names) if (!only || only(sq(n))) { const t = traceSheet(b, n); if (t) sheets.set(n, t); }
+    if (!sheets.size) throw new Error('출고내역 시트를 못 읽었어요'); return sheets;
+  }
+  /** 월별 줄들의 짝 → Map(줄 → {s: '있음'|'다름'|'없음', t 짝 줄, why}). 한 줄은 한 번만 짝이 됨. q.was = 앱에서 번호를 고친 줄의 옛 번호 */
+  function mates(rows, sheets) {
+    const out = new Map(), used = new Set(), all = [...sheets.values()].flatMap(s => s.rows.map(t => ({ t, k: noKey(t.no), i: itKey(t.item), ys: s.years }))), md = s => s ? `${+s.slice(5, 7)}/${+s.slice(8, 10)}` : '';
+    const yearOf = q => +(q.arr || q.ship).slice(0, 4), yr = (x, q) => x.t.arr ? +x.t.arr.slice(0, 4) === yearOf(q) : !x.t.year || x.t.year === yearOf(q) || (!x.ys.includes(yearOf(q)) && x.t.year < yearOf(q));
+    const day = (x, q) => x.t.arr && x.t.arr === q.arr || `${x.t.m}/${x.t.d}` === md(q.arr) || !!q.m && x.t.m === q.m && x.t.d === q.d, nos = q => [q.no, q.was].filter(Boolean).map(noKey), same = (x, q) => x.t.qty === q.qty && day(x, q) && yr(x, q);
+    for (const tight of [true, false]) for (const q of rows) {
+      if (out.has(q)) continue; const ns = nos(q), i = itKey(q.item);
+      const l = all.filter(x => !used.has(x) && (ns.length ? ns.includes(x.k) : !x.k && tight) && (!tight || x.i === i) && same(x, q)); if (!l.length) continue;
+      const x = l.sort((a, b) => b.t.year - a.t.year || a.t.r - b.t.r)[0]; used.add(x); out.set(q, { s: '있음', t: x.t });
+    }
+    for (const q of rows) {
+      if (out.has(q)) continue; const ns = nos(q), i = itKey(q.item), at = Date.parse(q.arr), when = x => x.t.arr || `${yearOf(q)}-${String(x.t.m).padStart(2, '0')}-${String(x.t.d).padStart(2, '0')}`, far = x => Math.abs(Date.parse(when(x)) - at) / 864e5;
+      const l = all.filter(x => !used.has(x) && ns.includes(x.k) && yr(x, q) && far(x) <= 15 && x.i === i).sort((a, b) => far(a) - far(b) || (a.t.qty !== q.qty) - (b.t.qty !== q.qty)), x = l[0]; if (!x) { out.set(q, { s: '없음' }); continue; }
+      used.add(x); const why = []; if (!day(x, q)) why.push(`도착 ${x.t.m}/${x.t.d}`); if (x.t.qty !== q.qty) why.push(`${x.t.qty.toLocaleString('ko-KR')} ${x.t.unit}`.trim()); out.set(q, { s: '다름', t: x.t, why: why.join(' · ') });
+    }
+    return out;
+  }
+  /** 공장 장부에 원래 안 적는 것(액상·부자재)으로 보이는지 */
+  const wetLine = q => /말|세트|set|통|ea|장/i.test(q.unit || '') || LIQ.test(sq(q.item));
+  const api = { traces, traceSheet, mates, wetLine, noKey, hot, usual, FR_ASK, freightSpots, ED_KIND, edGet, edKey, edited, edFare, monthOf, journalDays, sheetRows, ledger, made, FR_KEYS, FR_WHAT, freight, freightDiff };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.DayBook = api;
 })(this);
