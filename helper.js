@@ -58,6 +58,12 @@
   }
   /** [[이름, 단위, 수량]] → ['제품 24톤', …] 같은 이름끼리 더함 */
   function total(list) { const m = new Map(); for (const [n, u, q] of list) { if (q == null || !isFinite(q)) continue; const k = keyOf(n) + '|' + u, x = m.get(k) || [n, u, 0]; x[2] = +(x[2] + Number(q)).toFixed(6); m.set(k, x); } return [...m.values()]; }
-  const api = { mask, strange, isGo, isStop, money, askFix, did, quick, match, pack, total, keyOf };
+  /** 고를 단추를 말로 고른 것: '두 번째 비고에', 'T열', 단추 글 그대로. 아니면 -1 */
+  function picked(t, l) {
+    t = sq(t); if (t.length > 24 || /말고|아니라|빼고|둘다|모두|전부/.test(t)) return -1; const one = f => { const m = l.map((x, i) => f(sq(x)) ? i : -1).filter(i => i >= 0); return m.length === 1 ? m[0] : -1; }, e = one(x => x === t); if (e >= 0) return e;
+    const c = /(?:^|[^A-Za-z])([A-Za-z]{1,2})열/.exec(t); if (c) return one(x => new RegExp('(^|[^A-Z])' + c[1].toUpperCase() + '열').test(x));
+    const n = /(첫|두|세|네|[1-4])번째|^([1-4])번(?:이요|으로|에|요)?$/.exec(t); if (!n) return -1; const i = n[2] ? +n[2] - 1 : { 첫: 0, 두: 1, 세: 2, 네: 3 }[n[1]] ?? +n[1] - 1; return i < l.length ? i : -1;
+  }
+  const api = { picked, mask, strange, isGo, isStop, money, askFix, did, quick, match, pack, total, keyOf };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.Helper = api;
 })(typeof window !== 'undefined' ? window : globalThis);

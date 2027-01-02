@@ -79,7 +79,7 @@ function freshUndo() { const u = FRK.undo; FRK.undo = null; hideToast(); if (!u)
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.94.1';
+const APP_VERSION = '0.94.2';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION) { if (v !== NEWVER) { NEWVER = v; render(); } if (!BOARD && !EMB && !upOf(v)) await upLoad(); } } catch (e) {}
@@ -6909,6 +6909,8 @@ function hpTidy(L) {   // AI가 칸과 값을 섞어 말한 것을 나눔: 도�
     const m = /^(도착|상차|하차|출고)(일|일시|날짜|시간|시각)?$/.exec(t), w = v.replace(/\([월화수목금토일]\)/g, ' ').replace(/(에|으로|로)?\s*(도착|상차|하차)$/, '').trim(), day = (/(?:20\d\d\s*[-./년]\s*)?\d{1,2}\s*[-./월]\s*\d{1,2}\s*일?/.exec(w) || [''])[0].trim(), tm0 = w.replace(day, '').trim();
     if (m && (day || /시|:|분/.test(w))) { const arr = m[1] !== '상차' && m[1] !== '출고'; if (day) out.push({ ...x, field: arr ? '도착일' : '상차일', value: day }); if (tm0 && arr && /\d/.test(tm0)) out.push({ ...x, field: '도착 시간', value: tm0 }); continue; }
     const j = x.g.k === 'job' && D.jobs.find(y => y.id === x.g.id), q = /^(품목|제품)(명)?$/.test(t) && j && /^(?:(.*?\S)\s*)?([\d,]+(?:\.\d+)?)\s*(톤|말|세트|포|kg)$/i.exec(v), it = q && (j.items || []).filter(y => !q[1] || [y.product, y.book_name].filter(Boolean).some(n => Helper.keyOf(n) === Helper.keyOf(q[1]))); if (q && it.length) { out.push({ ...x, field: '수량', value: q[2] + q[3], unit: q[3], product: q[1] || x.product }); continue; }
+    const P = j && /^(품목|제품)(명)?$/.test(t) && /[,·+/]/.test(v) ? v.split(/\s*[,·+/]\s*(?=\D)/).map(z => /^(.*?\S)\s*([\d,]+(?:\.\d+)?)\s*(톤|말|세트|포|kg)$/i.exec(z)) : [], I = P.length > 1 && P.every(Boolean) ? P.map(z => (j.items || []).filter(y => [y.product, y.book_name].filter(Boolean).some(n => Helper.keyOf(n) === Helper.keyOf(z[1])))) : [];
+    if (I.length && I.length === (j.items || []).length && I.every(z => z.length === 1)) { const n = P.map((z, i) => [z, I[i][0]]).filter(([z, y]) => Number(z[2].replace(/,/g, '')) !== Number(y.qty) || z[3] !== y.unit); if (n.length) { for (const [z] of n) out.push({ ...x, field: '수량', value: z[2] + z[3], unit: z[3], product: z[1] }); continue; } }
     out.push(x); } return out;
 }
 async function hpFresh(k, w) {   // 줄을 다시 읽음: 카드를 만들 때와 누를 때 모두. 목록이 새로우면 바뀐 파일만 내려받음
@@ -6983,11 +6985,16 @@ function hpJobPut(fix, j, no, note) {   // 장부에 넣기
     sig: JSON.stringify([j.version, p && p.status, rows]), send: async () => { if (rows.length) await API.putWith(j.id, no || '', note ?? null, []); else await API.putAsk(j.id, []); await loadPuts(); return { k: 'put', id: j.id }; } };
 }
 const hpFixAsk = (j, n) => ({ card: { act: '장부도 고치기', title: hpJobTitle(j), where: '이미 장부에 넣은 건', rows: fixDiff(n.old, n.new).map(([k, a, b]) => ({ n: k, was: a, now: b })), also: ['생산일보·출고내역과 그 건이 든 장부'], warn: [], btn: n.need === '빼기' ? '장부에서 빼기' : '장부에도 고치기', word: false, test: D.fix.mode === '시험' }, sig: JSON.stringify([n.old, n.new, n.need]), send: async () => { await API.fixAsk(j.id); await loadFixes(); return { k: 'fx', id: j.id }; } });
+function hpItem(it, x, f, v) {   // 건 안의 어느 품목인지. '가 몰탈'이 '가 프라이머'에도 걸리므로 꼭 같은 이름을 먼저 봄
+  if (x.at != null) return it[x.at] ? [x.at] : []; const all = it.map((y, i) => i), K = Helper.keyOf, nm = i => [it[i].product, it[i].book_name].filter(Boolean), q = String(x.product || '').replace(/\s*[\d,.]+\s*(톤|말|세트|포|kg|장)$/i, '');
+  if (q) { const a = all.filter(i => nm(i).some(n => K(n) === K(q))); return a.length ? a : all.filter(i => Helper.match(nm(i), q, hpAlias)); }
+  const u = f === 'qty' && (x.unit || (/(톤|말|세트|포|kg|장)$/i.exec(v) || [])[1]), a = u ? all.filter(i => it[i].unit === u) : []; return a.length === 1 ? a : [];
+}
 function hpJobFix(fix) {   // 출고 건의 수량·날짜·품목…: [수정] 창에 채워서 열기. 저장은 준이 누름
   const L = fix.items, j = D.jobs.find(x => x.id === L[0].g.id); if (!j) return hpNo('그 건이 목록에서 빠졌어요.'); if (L.some(x => x.g.id !== j.id)) return hpNo('건이 여러 개예요. 한 건씩 고쳐 드릴게요. 어느 것부터 할까요?'); const rows = [], set = [], warn = [];
   for (const x of L) {
     const t = hpSq(x.field), f = HPJ.find(y => y[2].test(t)), v = String(x.value).trim(); if (!f) return hpNo(`출고 건에서 '${x.field || '그 칸'}'은(는) 못 고쳐요. 수량·품목·상차일·도착일·시간·공장·현장명·하차지·인수자·참조를 고칠 수 있어요.`);
-    if (f[0] === 'qty' || f[0] === 'product') { const it = j.items || [], c = it.length === 1 ? [0] : it.map((y, i) => i).filter(i => x.product && Helper.match([it[i].product, it[i].book_name].filter(Boolean), x.product, hpAlias)); if (c.length !== 1) return hpNo(`이 건에는 품목이 ${it.length}개예요(${jobItems(j)}). 어느 품목을 고칠까요?`, { picks: it.slice(0, 4).map(y => ({ t: `${y.product} ${y.qty}${y.unit}`, fix: { ...fix, items: L.map(z => z === x ? { ...z, product: y.product } : z) } })) }); const y = it[c[0]];
+    if (f[0] === 'qty' || f[0] === 'product') { const it = j.items || [], c = it.length === 1 ? [0] : hpItem(it, x, f[0], v); if (c.length !== 1) return hpNo(`이 건에는 품목이 ${it.length}개예요(${jobItems(j)}). 어느 품목을 고칠까요?`, { picks: it.slice(0, 4).map(y => ({ t: `${y.product} ${y.qty}${y.unit}`, fix: { ...fix, items: L.map(z => z === x ? { ...z, product: y.product, at: it.indexOf(y) } : z) } })) }); const y = it[c[0]];
       if (f[0] === 'qty') { const n = hpNum(v, x.unit, y.unit); if (n == null) return hpNo(`수량을 ${y.unit} 단위 숫자로 다시 말해 주세요(지금 ${y.qty}${y.unit}).`); if (n === Number(y.qty)) continue; rows.push({ n: `${y.product} 수량`, was: `${y.qty}${y.unit}`, now: `${bxN(n)}${y.unit}` }); set.push([c[0], 'qty', String(n)]); warn.push(hpWarn(String(n) + y.unit)); }
       else { if (v === y.product) continue; const [me, pr] = splitMethod(v); rows.push({ n: '품목', was: y.product, now: v }); set.push([c[0], 'method', me], [c[0], 'product', pr]); } continue; }
     const date = /_date$/.test(f[0]), to = date ? hpDate(v) : f[0] === 'factory' ? hpFac(v) : v; if ((date || f[0] === 'factory') && !to) return hpNo(`${f[1]}을(를) 못 알아들었어요('${v}'). 다시 말해 주세요.`); if (f[0] === 'ship_type' && to && !['당착', '야상', '월도착'].includes(to)) return hpNo('종류는 당착·야상·월도착 가운데 하나예요.'); if (String(j[f[0]] || '') === to) continue; const say = z => !z ? '' : date ? Ship.md(z) : f[0] === 'factory' ? facName(z) : z;
@@ -7093,16 +7100,18 @@ async function hpAsk(text, voice) {
   text = String(text || '').trim().slice(0, 2000); if (!text || HP.busy || !hpOn()) return; HP.text = ''; const i = $('hpi'); if (i) { i.value = ''; hpGrow(i); } const live = hpLive(), seen = live.length === 1 && hpSeen(live[0]); hpSay('나', text); HP.pick = new Map(HP.pick);
   if (live.length && Helper.isStop(text)) { hpDrop('그만둠'); hpEnd(hpSay('비서', '안 고쳤어요. 장부는 그대로예요.'), voice); return; }
   if (Helper.isGo(text)) { const m = live[0]; if (live.length === 1 && seen && m.data.card.word) { if (voice) { hpCount(m); return; } await hpPress(m.id); return; } hpEnd(hpSay('비서', live.length === 1 ? '수량·금액·날짜처럼 중요한 것은 카드의 단추를 눌러야 나가요. 카드에서 확인하고 눌러 주세요.' : live.length ? '기다리는 카드가 여러 개예요. 고칠 카드의 단추를 눌러 주세요.' : '지금 기다리는 카드가 없어요. 무엇을 고칠지 말해 주세요.'), voice); return; }
+  const lp = HP.ms.at(-2), pf = lp && lp.who === '비서' && lp.data && lp.data.picks && HP.pick.get(lp.id), pi = pf ? Helper.picked(text, lp.data.picks) : -1; if (pi >= 0) { HP.pick.delete(lp.id); HP.busy = '고칠 자리를 확인하는 중'; hpDraw(true); let m = null; try { m = await hpCard(pf[pi], '이렇게 고칠까요?'); } finally { HP.busy = ''; hpDraw(true); } if (m) hpEnd(m, voice); return; }
   const run = ++HP.run; HP.busy = '생각하는 중'; HP.ref = new Map(); HP.n = 0; HP.got = []; HP.said = [text, ...HP.ms.filter(m => m.who === '나').slice(-6).map(m => m.body)].join('\n'); hpDraw(true); let m = null;
   try { const q = Helper.quick(text, kstToday(), addDay); m = q ? await hpQuick(q) : await hpThink(text, run); } catch (e) { m = hpSay('비서', '못 했어요: ' + hpErr(e)); } if (HP.run === run) { HP.busy = ''; hpDraw(true); } if (m) hpEnd(m, voice);
 }
 const hpEnd = (m, voice) => { if (HP.read) hpRead(m.body); };
 async function hpTool(c, o) {
-  const k = HP_DOING[c.name] || ''; HP.busy = k; hpDraw(); let x = await HPT[c.name](c, o); if (!x.rows.length && c.q && (c.from || c.to) && ['ships', 'makes', 'ins', 'freight'].includes(c.name)) { const y = await HPT[c.name]({ ...c, from: '', to: '' }, o); if (y.rows.length) { y.note = [`말한 날짜(${hpSpan(c.from || c.to, c.to || c.from)})에는 없어서 날짜를 넓혀 찾음`, ...(y.note || [])]; x = y; } }
+  if (c.name !== 'why' && !c.q && c.ref && !/^#/.test(c.ref)) c = { ...c, q: c.ref }; const k = HP_DOING[c.name] || ''; HP.busy = k; hpDraw(); let x = await HPT[c.name](c, o); if (!x.rows.length && c.q && (c.from || c.to) && ['ships', 'makes', 'ins', 'freight'].includes(c.name)) { const y = await HPT[c.name]({ ...c, from: '', to: '' }, o); if (y.rows.length) { y.note = [`말한 날짜(${hpSpan(c.from || c.to, c.to || c.from)})에는 없어서 날짜를 넓혀 찾음`, ...(y.note || [])]; x = y; } }
+  if (!x.rows.length && c.name === 'book_find' && c.book) { const y = await HPT.book_find({ ...c, book: '' }, o); y.note = [`'${c.book}'에는 없어서 자주 쓰는 장부에서 다시 찾음`, ...(y.note || [])]; x = y; }
   HP.got.push(x); return x; }
 async function hpQuick(q) { const say = [], tb = []; for (const c of q) { try { const x = await hpTool(c, {}); say.push(hpPlain(c.name, x, c.t)); if (x.rows.length) tb.push(hpTb(x)); } catch (e) { say.push(`${{ ships: '출고를', makes: '생산을', plan: '일정을', stock: '재고를', stuck: '안 들어간 것을' }[c.name]} 못 읽었어요: ${hpErr(e)}`); } } return hpSay('비서', say.join('\n'), tb.length ? { tb } : {}); }
 async function hpThink(text, run) {
-  if (HP.left === 0) return hpSay('비서', HP_WHY.한도); const t0 = Date.now(), steps = [], talk = hpTalk(), money = Helper.money(text), body = () => ({ now: hpNow(), info: hpInfo(), talk, ask: Helper.mask(text), steps, note }); let note = '', again = 0, reread = 0, waited = false, r = null; if (NM.st !== 'ok') try { await loadNames(); } catch (e) { /* 별칭 없이 */ }
+  if (HP.left === 0) return hpSay('비서', HP_WHY.한도); const t0 = Date.now(), steps = [], talk = hpTalk(), money = Helper.money(text), body = () => ({ now: hpNow(), info: hpInfo(), talk, ask: Helper.mask(text), steps, note }); let note = '', again = 0, reread = 0, fr = 0, more = 0, waited = false, r = null; if (NM.st !== 'ok') try { await loadNames(); } catch (e) { /* 별칭 없이 */ }
   const cut = () => { const tb = HP.got.filter(x => x.rows.length).slice(-3).map(hpTb); return tb.length ? { tb } : {}; };
   for (;;) {
     if (HP.run !== run) return null; HP.busy = steps.length ? '답을 쓰는 중' : '생각하는 중'; hpDraw(); r = await API.hpAsk(body()); if (HP.run !== run) return null; if (r.left != null) HP.left = r.left;
@@ -7112,6 +7121,9 @@ async function hpThink(text, run) {
       const out = []; for (const c of r.calls) { const k = 'r' + (HP.got.length + 1); try { const x = await hpTool(c, { money }), y = { ...x, sum: x.sumSay || x.sum }; out.push(Helper.pack(k, y)); } catch (e) { out.push(`[못 읽음] ${c.name}: ${Helper.mask(hpErr(e))}`); } if (HP.run !== run) return null; } steps.push({ calls: r.calls, out: out.join('\n\n') }); note = ''; continue;
     }
     if (r.fix && !['생산 적기', '입고 적기', '되돌리기'].includes(r.fix.act) && r.fix.items.some(x => !HP.ref.get(x.ref)) && steps.length < HP_STEP && !reread++) { note = '고칠 줄의 표식이 이번 자료에 없다. 앞 대화에 나온 건이라도 읽기 도구로 그 줄을 다시 찾아 표식을 얻은 뒤 fix 를 내라.'; continue; }
+    const won = /운반비|운임|공급가/, used = steps.flatMap(z => z.calls.map(c => c.name)), two = r.fix && r.fix.items.some(x => won.test(x.field || '') && ['job', 'out'].includes((HP.ref.get(x.ref) || {}).k));
+    if (steps.length < HP_STEP && !fr && (two || !r.fix && won.test(text) && Helper.askFix(text) && !used.includes('freight'))) { fr++; note = '운반비 금액은 출고 건이 아니라 운반비 장부에 있다. freight 도구로 그 줄을 날짜 없이 q 만으로 찾아 표식을 얻고 답하라.'; continue; }
+    if (!r.fix && !steps.length && !more && talk.length > 1 && Helper.askFix(text)) { more++; note = '앞 대화에서 이야기하던 건을 고쳐 달라는 말일 수 있다. 앞 대화의 업체·현장·번호·날짜로 읽기 도구를 불러 그 줄을 찾고, 하나로 정해지면 fix 를 내라. 앞 대화로도 정해지지 않을 때만 다시 물어라.'; continue; }
     const say = hpClean(r.text), src = [body().info, body().now, text, HP.said, ...talk.map(x => x.t), ...steps.map(s => s.out)], bad = Helper.strange(say, src); if (bad.length && !again++) { note = `앞의 답에 자료에 없는 숫자(${bad.join(', ')})가 있었다. 자료에 적힌 숫자만 써서 다시 답하라.`; continue; }
     const pick = (r.show || []).map(k => HP.got[+k.slice(1) - 1]).filter((x, i, l) => x && x.rows.length && l.indexOf(x) === i), tb = (pick.length ? pick : !r.fix && HP.got.length === 1 && HP.got[0].rows.length ? [HP.got[0]] : bad.length ? HP.got.filter(x => x.rows.length).slice(-3) : []).map(hpTb), d = tb.length ? { tb } : {};
     if (r.fix) { const fix = { act: r.fix.act, why: hpCut(r.fix.why, 160), items: r.fix.items.map(x => ({ ...x, g: x.ref ? HP.ref.get(x.ref) : undefined })) }; HP.busy = '고칠 자리를 확인하는 중'; hpDraw(); return hpCard(fix, bad.length || Helper.did(say) ? '이렇게 고칠까요? 카드에서 확인해 주세요.' : say, pick.length ? d : {}); }
