@@ -345,6 +345,18 @@ body:not(.pc) .ceh h2{font-size:16px}body:not(.pc) .cem>select{flex:1 1 150px;mi
 /* 장부 알림(설계 135) */
 .al.hot{border:2px solid #EF4444}.al.hot>.top b{color:#FCA5A5}.alr{border-top:1px solid var(--line);padding-top:10px;display:flex;flex-direction:column;gap:4px;font-size:15px;overflow-wrap:anywhere}.al>.alr:first-child{border-top:0;padding-top:0}.alr .chip{white-space:normal}.ald{color:#FDE68A}.alb{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:4px}.alb .bt{width:auto}
 .almt{min-height:44px;text-align:left;background:none;border:0;border-top:1px solid var(--line);color:var(--t2);font-size:14px;padding:8px 2px;cursor:pointer}.al>.almt:first-child{border-top:0}.aldv{display:flex;align-items:center;gap:10px;border-top:1px solid var(--line);padding-top:8px;font-size:15px}.aldv>span{flex:1}.aldv .bt{width:auto}#alsay:empty{display:none}
+/* 비서(설계 136) */
+#hpv{display:flex;flex-direction:column;gap:12px;width:100%;max-width:1040px;margin:0 auto;min-height:calc(100vh - 110px);min-height:calc(100dvh - 110px)}body.pc #app>#hpv{grid-column:1/-1}#hptop:empty{display:none}#hptop{display:flex;flex-direction:column;gap:12px}#hpms{flex:1;display:flex;flex-direction:column;gap:14px;min-width:0;font-size:16px;line-height:1.55}
+.hpm{align-self:flex-end;background:#2563EB;color:#fff;border-radius:18px 18px 4px 18px;padding:9px 15px;max-width:82%;white-space:pre-wrap;overflow-wrap:anywhere}.hpa{align-self:flex-start;background:var(--card);border:1px solid var(--line);border-radius:18px 18px 18px 4px;padding:12px 15px;max-width:96%;min-width:0;display:flex;flex-direction:column;gap:10px;overflow-wrap:anywhere}.hpa p{margin:0}.hpa:has(.hpt,.hpc){width:100%;max-width:100%}
+.hpt{display:flex;flex-direction:column;gap:6px;min-width:0}.hpt .tbl td{white-space:normal;padding:8px 10px;vertical-align:top;word-break:keep-all;overflow-wrap:anywhere}.hpt .tbl th{padding:6px 10px}.hpt .bt{width:auto;align-self:flex-start}.hps{font-weight:600}.hpl{white-space:nowrap;background:none;border:0;color:#93C5FD;font:inherit;text-align:left;padding:4px 0;min-height:32px;cursor:pointer;text-decoration:underline;text-underline-offset:3px}.hpb{margin-top:3px;font-size:14px}
+.hpc{border:2px solid #52525B;border-radius:14px;padding:12px 14px;background:#101014;display:flex;flex-direction:column;gap:9px;min-width:0}.hpc.s1{border-color:#60A5FA;background:#0C1322}.hpc.s2{border-color:#3B82F6}.hpc.s3{border-color:#10B981;background:#0B1F18}.hpc.s4{border-color:#F59E0B}.hpc .top{align-items:flex-start;flex-wrap:nowrap}.hpc .top b{min-width:0}.hpc .chip{flex:none}.hpc .btns .bt{min-height:48px}.hpc .chips .bt{width:auto}.hok{color:#6EE7B7;font-weight:600}
+.hdf{display:grid;grid-template-columns:minmax(80px,auto) minmax(0,1fr);gap:6px 14px}.hdf>span:nth-child(odd){color:var(--t2)}.hdf s{color:#A1A1AA}.hdf .nw{background:#66FFCC;color:#042F24;border-radius:5px;padding:1px 8px;box-decoration-break:clone;-webkit-box-decoration-break:clone}.hdf .nw .memo,.pc .hdf .nw .memo{color:#9F1239!important}.hpx{display:flex;flex-direction:column;gap:6px;min-width:0}.hpx [data-pv]{min-width:0}
+.hpf{position:sticky;bottom:0;background:var(--bg);padding:8px 0 max(10px,env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:8px;z-index:3}#hpq{align-items:center;gap:6px 8px}.hpk{display:flex;gap:8px;max-width:100%;overflow-x:auto;scrollbar-width:none}.hpk .fc{flex:none}.hpk::-webkit-scrollbar{display:none}.hpo{display:flex;flex-wrap:wrap;gap:0 14px;margin-left:auto;font-size:14px}.hpi{display:flex;gap:8px;align-items:flex-end;border:1px solid #52525B;border-radius:26px;background:var(--card);padding:6px 7px 6px 16px}.hpi:focus-within{border-color:#60A5FA}
+.hpi textarea{flex:1;min-width:0;background:none;border:0;outline:0;color:var(--t);font:inherit;font-size:16px;line-height:1.5;resize:none;padding:9px 0;min-height:0;max-height:150px}#hptools{display:flex;gap:6px}.hmic,.hsnd{width:44px;height:44px;flex:none;border:0;border-radius:50%;display:grid;place-items:center;background:#27272A;color:#fff;cursor:pointer}.hsnd{background:#2563EB}.hsnd.st{background:#3F3F46}.hmic.on{background:#DC2626}.hmic svg,.hsnd svg,#hpfab svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.hpb2{flex-direction:row;align-items:center;color:var(--t2)}.dots{width:10px;height:10px;border-radius:50%;background:#60A5FA;animation:hpd 1s infinite alternate}@keyframes hpd{to{opacity:.25}}@media(prefers-reduced-motion:reduce){.dots{animation:none}}
+#hpfab{position:fixed;right:14px;bottom:82px;width:58px;height:58px;border-radius:50%;background:#2563EB;border:2px solid #93C5FD;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:12px;font-weight:700;z-index:5;box-shadow:0 6px 20px rgba(0,0,0,.6);cursor:pointer;gap:0;line-height:1.2}#hpfab[hidden]{display:none}body.jb #hpfab{bottom:96px}body.emb #hpfab{display:none}
+body:not(.pc)[data-tab=helper]{padding-bottom:0}body:not(.pc)[data-tab=helper] nav{display:none}body:not(.pc)[data-tab=helper] main{padding:10px 12px 0}body:not(.pc) #hpv{min-height:calc(100vh - 76px);min-height:calc(100dvh - 76px)}body:not(.pc) .hpa{padding:11px 12px}body:not(.pc) .hpt .tbl td,body:not(.pc) .hpt .tbl th{padding:7px 5px;font-size:14px}body:not(.pc) .hpl{min-height:40px}body:not(.pc) .hpo{margin-left:0;flex:1 0 100%}body:not(.pc) #hpq{gap:4px 6px}body:not(.pc) .hdf{grid-template-columns:minmax(64px,auto) minmax(0,1fr);gap:6px 10px}body:not(.pc) #hpq .fc{padding:0 10px}
+body:not(.pc)[data-tab=helper] #toast{bottom:150px}
 </style>
 </head>
 <body>
@@ -357,6 +369,7 @@ body:not(.pc) .ceh h2{font-size:16px}body:not(.pc) .cem>select{flex:1 1 150px;mi
 <input type="file" id="rpFile" aria-label="월말 원자재 PDF" accept=".pdf,application/pdf" multiple tabindex="-1" hidden>
 <input type="file" id="fmFile" aria-label="출고증 양식 파일" tabindex="-1" hidden>
 <div id="jobbar" hidden></div>
+<button id="hpfab" data-a="hpopen" aria-label="비서 열기" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4zM8.5 10.5h.01M12 10.5h.01M15.5 10.5h.01"/></svg>비서</button>
 <nav id="tabs" aria-label="메뉴"></nav>
 <script src="config.js"></script>
 <script src="supabase.js"></script>
@@ -370,6 +383,7 @@ body:not(.pc) .ceh h2{font-size:16px}body:not(.pc) .cem>select{flex:1 1 150px;mi
 <script src="stockbook.js"></script>
 <script src="xlsread.js"></script>
 <script src="makercmp.js"></script><script src="rawpdf.js"></script><script src="makerpdf.js"></script>
+<script src="helper.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
