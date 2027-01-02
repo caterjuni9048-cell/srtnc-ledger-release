@@ -77,7 +77,7 @@ function freshUndo() { const u = FRK.undo; FRK.undo = null; hideToast(); if (!u)
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.86.0';
+const APP_VERSION = '0.88.0';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION) { if (v !== NEWVER) { NEWVER = v; render(); } if (!BOARD && !EMB && !upOf(v)) await upLoad(); } } catch (e) {}
@@ -254,6 +254,9 @@ const DemoAPI = {
   async makerFiles() { if (window.__demoVcFail) throw window.__demoVcFail; return (window.__demoVc || []).filter(x => !x.hid).map(({ data, ...x }) => x).sort((a, b) => a.at < b.at ? 1 : -1); },   // 거래처 명세(설계 95). 시험용 손잡이: window.__demoVc
   async makerGet(id) { const x = (window.__demoVc || []).find(y => y.id === id); return x ? { name: x.name, sha: x.sha, data: x.data } : null; }, async makerHide(id) { (window.__demoVc || []).find(y => y.id === id).hid = true; return true; },
   async makerPut(x) { const l = window.__demoVc = window.__demoVc || [], o = l.find(y => y.sha === x.sha), at = new Date(Date.now() + l.length).toISOString(); if (o) { const had = !o.hid; Object.assign(o, { at, hid: false, name: x.name }); return { id: o.id, had }; } l.push({ ...x, id: 'v' + (l.length + 1), size: atob(x.data).length, at }); return { id: l.at(-1).id, had: false }; },
+  async mpList() { if (window.__demoMpFail) throw window.__demoMpFail; return (window.__demoMp || []).filter(x => !x.hid).map(({ data, ...x }) => JSON.parse(JSON.stringify(x))).sort((a, b) => a.at < b.at ? 1 : -1); },   // 거래명세서 PDF(설계 127). 시험용 손잡이: window.__demoMp
+  async mpGet(id) { const x = (window.__demoMp || []).find(y => y.id === id); return x ? { name: x.name, sha: x.sha, data: x.data } : null; }, async mpHide(id) { (window.__demoMp || []).find(y => y.id === id).hid = true; return true; },
+  async mpPut(x) { const l = window.__demoMp = window.__demoMp || [], o = l.find(y => y.sha === x.sha && y.maker === x.maker), at = new Date(Date.now() + l.length).toISOString(), v = { name: x.name, month: x.month.slice(0, 7), parsed: x.parsed, at, hid: false }; if (o) { const had = !o.hid; Object.assign(o, v); return { id: o.id, had }; } l.push({ maker: x.maker, sha: x.sha, data: x.data, size: atob(x.data).length, id: 'mp' + (l.length + 1), ...v }); return { id: l.at(-1).id, had: false }; },
   async rawList() { const o = window.__demoRp; if (!o) return { mode: '끔', rows: [] }; if (o.fail) throw o.fail; return JSON.parse(JSON.stringify({ mode: o.mode, rows: o.rows.map(({ data, ...x }) => x).sort((a, b) => a.month < b.month ? 1 : -1) })); },   // 공장 월말 PDF(설계 97). 시험용 손잡이: window.__demoRp = {mode, rows}
   async rawGet(id) { const x = window.__demoRp.rows.find(y => y.id === id); return x ? { name: x.name, sha: x.sha, data: x.data } : null; },
   async rawPut(x) { const o = window.__demoRp, at = new Date().toISOString(), y = o.rows.find(z => z.month === x.month); if (y && ['들어감', '교체중'].includes(y.status)) throw new Error(y.status === '들어감' ? '이미 장부에 적은 달이에요' : '지금 장부에 적는 중이에요'); const row = { id: y ? y.id : 'rp' + x.month, name: x.name, sha: x.sha, data: x.data, size: x.data.length * .75, month: x.month, parsed: x.parsed, want: null, status: '대기', rev: y ? y.rev + 1 : 1, reasons: [], result: null, at, updated_at: at }; if (y) Object.assign(y, row); else o.rows.push(row); return { id: row.id, rev: row.rev, status: row.status }; },
@@ -559,6 +562,8 @@ const CloudAPI = {
   async matchSet(key, rel, was, seen) { return await CloudAPI.rpc('ledger_match_set', { p_key: key, p_rel: rel, p_was: was || null, p_seen: seen || null }); },
   async makerFiles() { return CloudAPI.rpc('ledger_maker_file_list', {}); }, async makerGet(id) { return CloudAPI.rpc('ledger_maker_file_get', { p_id: id }); }, async makerHide(id) { return CloudAPI.rpc('ledger_maker_file_hide', { p_id: id }); },   // 거래처 명세(설계 95). 서버 051
   async makerPut(x) { return CloudAPI.rpc('ledger_maker_file_put', { p_name: x.name, p_sha: x.sha, p_data: x.data, p_months: x.months }); },
+  async mpList() { return CloudAPI.rpc('ledger_maker_pdf_list', {}); }, async mpGet(id) { return CloudAPI.rpc('ledger_maker_pdf_get', { p_id: id }); }, async mpHide(id) { return CloudAPI.rpc('ledger_maker_pdf_hide', { p_id: id }); },   // 거래명세서 PDF(설계 127). 서버 067
+  async mpPut(x) { return CloudAPI.rpc('ledger_maker_pdf_put', { p_maker: x.maker, p_name: x.name, p_sha: x.sha, p_data: x.data, p_month: x.month, p_parsed: x.parsed }); },
   async rawList() { return CloudAPI.rpc('ledger_raw_list', {}); }, async rawGet(id) { return CloudAPI.rpc('ledger_raw_get', { p_id: id }); }, async rawPick(id, rev, p) { return CloudAPI.rpc('ledger_raw_pick', { p_id: id, p_rev: rev, p }); },   // 공장 월말 PDF(설계 97). 서버 052
   async rawPut(x) { return CloudAPI.rpc('ledger_raw_put', { p_name: x.name, p_sha: x.sha, p_data: x.data, p_month: x.month, p_parsed: x.parsed }); },
   async shotGet(rel, key) { return CloudAPI.rpc('ledger_shot_get', { p_rel: rel, p_key: key || null }); },
@@ -3019,11 +3024,12 @@ function jnList() {
   return `${JN().mode === '시험' ? '<div class="lb">시험 모드: 사본에만 적고 원본 일지는 그대로 둬요.</div>' : ''}${live.concat(show).map(jnRow).join('') || '<div class="lb">아직 자동으로 적은 일지가 없어요. 그날 저녁 7시가 지나면 적어요.</div>'}${done.length > 2 ? `<button class="bt sm" data-a="jnmore" aria-expanded="${GI.all}">${GI.all ? '접기' : `끝난 것 ${done.length}개 모두 보기`}</button>` : ''}`;
 }
 function inCard() {
+  if (mpView()) { setTimeout(() => { mpDraw(); mpLoad(); }, 0); return mpBox(); }
   if (D.jnBad && vcView()) { setTimeout(() => vcLoad(), 0); return vcBox(); }
   if (D.jnBad) return '<div class="cd" id="incard"><b>오늘 입고</b><div class="lb">입고 적은 것을 못 읽었어요. 잠시 뒤 다시 열어 주세요.</div></div>';
   const t = GI.id ? '입고 고치기' : GI.ask ? '업무비서 입고 적기' : '입고 적기';
   if (vcView()) { setTimeout(() => vcLoad(), 0); return vcBox(); }
-  return !jnOn() ? '' : `<div class="in0">${vcOn() ? vcCard() : ''}<div id="inbox">${inAsks()}</div>${LAY ? `<div class="in2" id="incard"><div class="cd ${GI.id || GI.ask ? 'edt' : ''}"><b>${t}</b>${inForm()}</div><div class="cd" id="inlist">${inList()}</div></div>` : `<div class="cd ${GI.id || GI.ask ? 'edt' : ''}" id="incard"><b>${t}</b>${inForm()}<div id="inlist">${inList()}</div></div>`}</div>`;
+  return !jnOn() ? '' : `<div class="in0">${cmpCard()}<div id="inbox">${inAsks()}</div>${LAY ? `<div class="in2" id="incard"><div class="cd ${GI.id || GI.ask ? 'edt' : ''}"><b>${t}</b>${inForm()}</div><div class="cd" id="inlist">${inList()}</div></div>` : `<div class="cd ${GI.id || GI.ask ? 'edt' : ''}" id="incard"><b>${t}</b>${inForm()}<div id="inlist">${inList()}</div></div>`}</div>`;
 }
 function jnCard() {
   if (D.jnBad) return '<div class="cd" id="jncard"><b>일일생산일지 · 일일업무일지</b><div class="lb">일지 상태를 못 읽었어요. 잠시 뒤 다시 열어 주세요.</div></div>';
@@ -3322,7 +3328,7 @@ async function bookGet(btn, b, say) {
 const VC_MAX = 5242880, VC_SRC = { d0: '일지', d1: '업무일지', i0: '입고대장', i1: '원료총괄표', app: '앱 입고' };
 const VC = { open: false, list: null, at: 0, err: '', no: false, ym: '', file: '', drop: false, over: false, up: '', say: [], note: '', busy: false, key: '', bad: '', res: null, miss: [], last: '', got: new Map(), rows: new Map(), refs: [], hide: '', n: 0 };
 const vcCfg = () => { const c = putCfg().maker_cmp, t = c ? JSON.stringify(c) : ''; if (VC.raw !== t) { VC.raw = t; VC.cfg = window.MakerCmp && window.XlsRead ? MakerCmp.setup(c) : null; VC.res = null; VC.key = ''; } return VC.cfg; };
-const vcOn = () => (DEMO || !!uid) && !VC.no && !!vcCfg(), vcView = () => TAB === 'book' && BX.tab === 'in' && VC.open && vcOn(), vcSrc = t => VC_SRC[t] || `${bookShort((t[0] === 'b' ? (book2() || {}).name : (putCfg().companies || [])[0]) || '')} 생산일보`.trim();
+const vcOn = () => (DEMO || !!uid) && !VC.no && !!vcCfg(), vcView = () => TAB === 'book' && BX.tab === 'in' && VC.open && !(MP.on && mpOn()) && vcOn(), vcSrc = t => VC_SRC[t] || `${bookShort((t[0] === 'b' ? (book2() || {}).name : (putCfg().companies || [])[0]) || '')} 생산일보`.trim();
 const vcName = f => f.name.replace(/\.xlsx?$/i, ''), vcYm = m => `${m.slice(0, 4)}년 ${+m.slice(5)}월`, vcMd = d => `${+d.slice(5, 7)}/${+d.slice(8)}`, vcErr = e => (e && e.message) || String(e);
 const vcUse = () => { const m = new Map(); for (const f of VC.list || []) for (const y of f.months) if (!m.has(y)) m.set(y, f); return m; };   // 달 → 그 달이 든 가장 나중에 올린 파일
 async function vcList() {
@@ -3409,7 +3415,7 @@ function vcHtml() {
     : `${vcMonths()}<div class="vck">${box('g', '맞음', n(['맞음']) + '품목')}${box('a', '수량 다름', n(['수량 다름']) + '품목')}${box('r', '한쪽에만 있음', n(['우리 기록 없음', '거래처에 없음']) + '품목')}${box('b', '일지 확인', n(['일지 확인', '날짜 확인']) + '품목')}${box('', `${+VC.ym.slice(5)}월 ${me} 청구(부가세 별도)`, bxN(Math.round(r.amt)) + '원')}</div>
     ${VC.miss.length ? `<div class="warn">못 본 장부가 있어요. 그 장부에만 있는 입고는 '우리 기록 없음'으로 나올 수 있어요: ${VC.miss.map(([t, w]) => esc(`${vcSrc(t)}(${w})`)).join(', ')}</div>` : ''}${r.odd.length ? `<div class="warn">${me} 파일에서 봐 주세요: ${r.odd.map(esc).join(' / ')}</div>` : ''}${r.plain.length ? `<div class="warn">짝을 모르는 품목이라 못 견줬어요: ${r.plain.map(x => esc(`${x.name} ${x.kg == null ? '' : bxN(x.kg) + (x.ours ? '' : 'kg')}${x.ours ? '(우리 일지)' : ''}`)).join(', ')}</div>` : ''}
     ${vcTable(r)}${r.skipped.length ? `<div class="lb">견주지 않은 줄: ${r.skipped.map(x => esc(`${vcMd(x.day)} ${x.name}`)).join(', ')}</div>` : ''}<div class="lb">${esc(vcName(vcUse().get(VC.ym) || { name: '' }))} 파일과 ${vcMd(VC.last)}까지 적힌 일일생산일지를 견줬어요. 일지가 다르거나 없으면 생산일보·업무일지·입고대장·원료총괄표에서 찾은 것을 함께 보여 줘요. 보기만 하고 장부는 안 고쳐요.</div>`;
-  return `<div class="inh"><b>${me} 월별 비교</b><span class="chips"><button class="bt sm" data-a="vcback">입고 적기로</button><button class="bt sm bp" data-a="vcup" aria-expanded="${VC.drop}">${me} 엑셀 올리기</button></span></div>${vcDrop()}${body}`;
+  return `<div class="inh">${cmpHead(`${me} 월별 비교`)}<span class="chips"><button class="bt sm" data-a="vcback">입고 적기로</button><button class="bt sm bp" data-a="vcup" aria-expanded="${VC.drop}">${me} 엑셀 올리기</button></span></div>${vcDrop()}${body}`;
 }
 const vcBox = () => `<section class="cd in0" id="vcv" aria-label="월별 비교">${vcHtml()}</section>`;
 function vcBar() { return `<section class="cd xf2" id="vcx" aria-label="거래처 엑셀">${vcBarHtml()}</section>`; }
@@ -3422,7 +3428,7 @@ function vcDraw() {   // 바뀐 데만. 누르던 자리는 그대로
   const put = (id, h) => { const e = $(id); if (!e || e._h === h) return; const a = document.activeElement, f = e.contains(a) ? { ...a.dataset, id: a.id } : null; e._h = h; e.innerHTML = h; if (f) { const x = f.id ? $(f.id) : f.a && [...e.querySelectorAll(`[data-a="${f.a}"]`)].find(y => y.dataset.v === f.v && y.dataset.i === f.i); if (x) x.focus({ preventScroll: true }); } };
   if (!vcOn()) { if ($('vcv') || $('vce')) render(); return; } if ($('vcv')) { put('vcv', vcHtml()); put('vcx', vcBarHtml()); } else if ($('vce') && VC.list) { const f = VC.list[0], e = $('vce').querySelector('.lb'); if (e && f) e.textContent = `${vcCfg().short}에서 보낸 월별 엑셀과 우리 입고를 견줘요 · 마지막 파일 ${vcName(f)}`; }
 }
-const vcNote = t => { VC.note = t; vcDraw(); }, vcShut = () => { VC.open = false; VC.drop = false; VC.say = []; VC.hide = ''; VC.note = ''; render(); const e = document.querySelector('[data-a=vcopen]'); if (e) e.focus({ preventScroll: true }); };
+const vcNote = t => { VC.note = t; vcDraw(); }, vcShut = () => { const m = MP.on; VC.open = MP.on = false; VC.drop = MP.drop = false; VC.say = []; MP.say = []; VC.hide = MP.hide = ''; VC.note = MP.note = ''; render(); const e = document.querySelector(m ? '[data-a=mpopen]' : '[data-a=vcopen]'); if (e) e.focus({ preventScroll: true }); };
 const vcFile = (f, o) => new File([o.raw], f.name, { type: /x$/i.test(f.name) ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : 'application/vnd.ms-excel' });
 let VP = null;   // 거래처 엑셀 미리보기 창
 function vcShow() {
@@ -3431,7 +3437,7 @@ function vcShow() {
 }
 async function vcClick(a, b) {
   const f = (VC.list || []).find(x => x.id === VC.file) || (VC.list || [])[0], v = b.dataset.v; if (a !== 'vchide' && VC.hide) { VC.hide = ''; vcDraw(); }
-  if (a === 'vcopen') { VC.open = true; VC.drop = !!VC.list && !VC.list.length; render(); try { window.scrollTo(0, 0); } catch (e) {} const e = document.querySelector('[data-a=vcback]'); if (e) e.focus({ preventScroll: true }); await vcLoad(); if (VC.list && !VC.list.length && !VC.drop) { VC.drop = true; vcDraw(); } return; }
+  if (a === 'vcopen') { VC.open = true; MP.on = false; VC.drop = !!VC.list && !VC.list.length; render(); try { window.scrollTo(0, 0); } catch (e) {} const e = document.querySelector('[data-a=vcback]'); if (e) e.focus({ preventScroll: true }); await vcLoad(); if (VC.list && !VC.list.length && !VC.drop) { VC.drop = true; vcDraw(); } return; }
   if (a === 'vcback') { vcShut(); return; } if (a === 'vcup') { VC.drop = !VC.drop; VC.say = []; vcDraw(); const e = document.querySelector('.vcp'); if (e) e.focus({ preventScroll: true }); return; }
   if (a === 'vcpick') { if (!VC.up) $('vcFile').click(); return; } if (a === 'vcre') { VC.err = VC.bad = ''; SK.at = 0; await vcLoad(true); return; }
   if (a === 'vcmon') { VC.ym = v; const u = vcUse().get(v); if (u) VC.file = u.id; vcDraw(); return; } if (a === 'vcyr') { const l = [...vcUse().keys()].filter(y => y.startsWith(v)).sort(); VC.ym = l.at(-1); const u = vcUse().get(VC.ym); if (u) VC.file = u.id; vcDraw(); return; }
@@ -3459,9 +3465,10 @@ function rpList() {
   return RP.p = (async () => { try { const r = await API.rawList() || {}; RP.mode = r.mode || '끔'; RP.list = r.rows || []; RP.err = ''; } catch (e) { if (/PGRST202|could not find|does not exist/i.test(`${e && e.code} ${vcErr(e)}`)) RP.no = true; else RP.err = vcErr(e); } RP.p = null; if (RP.list && !RP.list.some(x => rpYm(x.month) === RP.ym)) RP.ym = RP.list[0] ? rpYm(RP.list[0].month) : ''; rpDraw(); })();
 }
 const rpStale = () => !RP.no && Date.now() - RP.at > ((RP.list || []).some(x => ['대기', '교체중'].includes(x.status)) ? 25e3 : 120e3);
-async function rpRead(raw) {   // 글자와 자리를 뽑아 RawPdf 로. 읽은 값은 줄·세로 합계가 맞을 때만 나옴
+const rpRead = async raw => RawPdf.read(await pdfText(raw));   // 읽은 값은 줄·세로 합계가 맞을 때만 나옴
+async function pdfText(raw) {   // PDF의 글자와 자리
   if (String.fromCharCode(...raw.slice(0, 5)) !== '%PDF-') throw new Error('PDF 파일이 아니에요'); const lib = await pdfjs(); let doc; try { doc = await lib.getDocument({ data: raw.slice(), isEvalSupported: false }).promise; } catch (e) { throw new Error(/password/i.test(vcErr(e)) ? '암호가 걸린 PDF예요' : 'PDF를 열지 못했어요'); }
-  try { const out = []; for (let p = 1; p <= Math.min(doc.numPages, 10); p++) { const t = await (await doc.getPage(p)).getTextContent(); for (const i of t.items) if (i.str && i.str.trim()) out.push({ p, x: i.transform[4], y: i.transform[5], w: i.width, s: i.str }); } return RawPdf.read(out); } finally { doc.destroy(); }
+  try { const out = []; for (let p = 1; p <= Math.min(doc.numPages, 10); p++) { const t = await (await doc.getPage(p)).getTextContent(); for (const i of t.items) if (i.str && i.str.trim()) out.push({ p, x: i.transform[4], y: i.transform[5], w: i.width, s: i.str }); } return out; } finally { doc.destroy(); }
 }
 async function rpPut(files) {
   const l = [...files].slice(0, 12); if (!l.length || RP.up) return; RP.say = []; RP.over = false; let ok = '';
@@ -3522,6 +3529,109 @@ for (const ev of ['dragenter', 'dragover']) window.addEventListener(ev, e => { i
 window.addEventListener('dragleave', e => { if (RP.over && !e.relatedTarget) { RP.over = false; rpDraw(); } });
 window.addEventListener('drop', e => { if (!vcHas(e) || !rpView()) return; e.preventDefault(); if (sheetOpen()) return; RP.over = false; RP.drop = true; const l = [...e.dataTransfer.files]; if (l.length) rpPut(l); else { RP.say = [['am', '파일을 못 받았어요. ＋를 눌러 골라 주세요.']]; rpDraw(); } });
 setInterval(() => { if (!BOARD && !sheetOpen() && document.visibilityState !== 'hidden' && rpView() && rpStale()) rpList(); }, 30e3);
+// ---- 원료 업체 거래명세서 PDF ↔ 공장 월말 자재 PDF(설계 127): 한 원료의 날짜별 입고를 견줌. 보기만 함. 업체 이름은 서버 설정 ledger.maker_pdf 에만. 서버 067·설정이 없으면 안 보임. 공장 쪽은 [원료총괄표]에서 올린 PDF(RP)를 그대로 씀 ----
+const MP = { on: false, list: null, at: 0, err: '', no: false, ym: '', drop: false, over: false, up: '', say: [], note: '', busy: false, hide: '', pic: '', pics: new Map(), pn: 0, file: '' };
+const mpCfg = () => { const c = putCfg().maker_pdf, t = c ? JSON.stringify(c) : ''; if (MP.raw !== t) { MP.raw = t; MP.cfg = window.MakerPdf ? MakerPdf.setup(c) : null; } return MP.cfg; };
+const mpOn = () => (DEMO || !!uid) && !MP.no && !!mpCfg(), mpView = () => TAB === 'book' && BX.tab === 'in' && VC.open && MP.on && mpOn(), mpAll = () => (MP.list || []).filter(f => f.maker === mpCfg().key), mpUse = () => { const m = new Map(); for (const f of mpAll()) if (!m.has(f.month)) m.set(f.month, f); return m; };   // 달 → 그 달 것 가운데 가장 나중에 올린 명세서
+const mpRaws = () => new Map((RP.list || []).map(x => [rpYm(x.month), x])), mpPlant = x => { const p = x && x.parsed, t = p && p.mats && p.mats[mpCfg().mat]; return t ? { sand: mpCfg().mat === '6호사' && Array.isArray(p.sand) ? p.sand : [], total: Number(t.in) || 0 } : null; };
+const mpYms = () => [...new Set([...mpUse().keys(), ...[...mpRaws()].filter(([, x]) => mpPlant(x)).map(([y]) => y)])].sort(), mpAt = ym => { const f = mpUse().get(ym), b = mpPlant(mpRaws().get(ym)); return f || b ? MakerPdf.compare(f ? f.parsed.lines : null, b, ym) : null; };
+const josa = (w, a, b) => { const c = String(w).slice(-1).charCodeAt(0) - 0xAC00; return w + (c >= 0 && c < 11172 && c % 28 ? a : b); };   // 은/는 이/가
+const mpTitle = () => `${mpCfg().short}(${mpCfg().label})`, mpName = f => f.name.replace(/\.pdf$/i, ''), mpKg = v => v == null ? '-' : bxN(Math.round(v * 10) / 10), mpSign = v => v == null ? '-' : Math.abs(v) <= .5 ? '0' : (v > 0 ? '+' : '−') + mpKg(Math.abs(v));
+const cmpHead = t => !(mpOn() && vcOn()) ? `<b>${t}</b>` : `<b>입고 월별 비교</b><span class="chips" role="group" aria-label="업체 고르기">${[['vcopen', esc(vcCfg().short), !MP.on], ['mpopen', esc(mpTitle()), MP.on]].map(([a, n, on]) => `<button class="fc ${on ? 'on' : ''}" data-a="${a}" aria-pressed="${on}">${n}</button>`).join('')}</span>`;
+function cmpCard() {   // 입고 맨 위의 들어가는 칸
+  if (!mpOn()) return vcOn() ? vcCard() : ''; if (!MP.at) setTimeout(() => mpList(), 0); if (vcOn() && !VC.list && !VC.at) setTimeout(() => vcList(), 0);
+  return `<div class="cd vce" id="mpe"><div><b>입고 월별 비교</b><div class="lb">업체가 보낸 월별 명세서를 견줘요</div></div><span class="chips">${vcOn() ? `<button class="bt" data-a="vcopen">${esc(vcCfg().short)} 비교</button>` : ''}<button class="bt bp" data-a="mpopen">${esc(mpCfg().label)} 비교</button></span></div>`;
+}
+async function mpList() {
+  MP.at = Date.now(); try { MP.list = await API.mpList() || []; MP.err = ''; } catch (e) { if (/PGRST202|could not find|does not exist/i.test(`${e && e.code} ${vcErr(e)}`)) { MP.no = true; if ($('mpe') || $('mpv')) render(); return; } MP.err = vcErr(e); }
+  mpDraw();
+}
+async function mpLoad(force) {   // 비교 화면을 열 때와 1분마다. 공장 쪽 PDF 목록도 함께
+  if (!mpView() || MP.busy || !force && MP.list && Date.now() - MP.at < 55e3) return; MP.busy = true; mpDraw(); try { await Promise.all([mpList(), rpList()]); } finally { MP.busy = false; } const l = mpYms(), u = [...mpUse().keys()].sort(); if (!l.includes(MP.ym)) MP.ym = u.at(-1) || l.at(-1) || ''; mpDraw();
+}
+async function mpPut(files) {   // 하나씩 읽어 셈이 맞을 때만 올림
+  const cfg = mpCfg(), l = [...files].slice(0, 12); if (!cfg || !l.length || MP.up) return; MP.say = []; MP.over = false; let ok = '';
+  for (const f of l) {
+    MP.up = f.name; mpDraw(); const bad = t => MP.say.push(['am', `${f.name}: ${t}`]);
+    try {
+      if (!/\.pdf$/i.test(f.name)) { bad('PDF 파일이 아니에요'); continue; } if (f.size > VC_MAX) { bad('파일이 너무 커요(5MB까지)'); continue; }
+      const raw = new Uint8Array(await f.arrayBuffer()), { month, ...parsed } = MakerPdf.read(await pdfText(raw), cfg), r = await API.mpPut({ maker: cfg.key, name: f.name.normalize('NFC').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(-200), sha: await sha256(raw), data: b64(raw), month: month + '-01', parsed });
+      ok = month; MP.say.push(['ok', `${f.name}: ${r.had ? '이미 올린 파일이라 그대로 써요' : '올렸어요'} · ${vcYm(month)} ${parsed.lines.length}번 ${mpKg(parsed.total.kg)}kg`]);
+    } catch (e) { bad(vcErr(e)); }
+  }
+  MP.up = ''; if (ok) { MP.ym = ok; MP.file = ''; MP.pic = ''; MP.drop = MP.say.some(x => x[0] === 'am'); while (MP.busy) await new Promise(r => setTimeout(r, 50)); await mpLoad(true); } else mpDraw();
+}
+// 화면
+const MP_TONE = { 맞음: 'g', '날짜 확인': 'b', '수량 다름': 'a', '공장에 없음': 'r', '명세서에 없음': 'r', '반품·정정': 'b' }, mpTag = s => `<span class="vct ${MP_TONE[s] || 'n'}">${esc(s === '공장에 없음' ? rpWho() + '에 없음' : s === '명세서에 없음' ? mpCfg().short + '에 없음' : s === '공장 자료 대기' ? rpWho() + ' 자료 대기' : s)}</span>`;
+const mpTone = r => !r ? ['없음', 'n'] : r.wait === '명세서' ? ['명세서 없음', 'n'] : r.wait ? [r.odd ? `확인 ${r.odd}` : '대기', r.odd ? 'a' : 'n'] : r.bad ? [`${r.bad}건`, 'a'] : !r.byDay ? Math.abs(r.diff) <= .5 ? ['합계 맞음', 'g'] : ['합계 다름', 'a'] : r.look || r.odd ? [`확인 ${r.look + r.odd}`, 'b'] : ['맞음', 'g'];
+function mpWhy(x, r) {   // 줄마다 볼 것
+  const me = mpCfg().short, who = rpWho(), t = [], md = l => l.map(y => `${+MP.ym.slice(5)}/${y.day}`).join('·'), won = r.price && x.diff ? `(약 ${bxN(Math.round(Math.abs(x.diff) * r.price))}원, 부가세 별도)` : '';
+  if (x.st === '날짜 확인') t.push(`수량은 같은데 날짜가 ${x.far}일 달라요. ${me} ${md(x.a)}, ${who} ${md(x.b)}`); if (x.st === '수량 다름') t.push(`${josa(me, '이', '가')} ${mpKg(Math.abs(x.diff))}kg ${x.diff > 0 ? '많아요' : '적어요'} ${won}`); if (x.edge) t.push('달이 바뀌는 날이라 앞뒤 달 자료에 있을 수 있어요');
+  if (x.a.length > 1 || x.b.length > 1) { const l = x.a.length > 1 ? x.a : x.b; t.push(`${josa(x.a.length > 1 ? me : who, '은', '는')} ${l.map(y => mpKg(y.kg)).join(' + ')}으로 나눠 적음`); } if (x.odd) t.push(`이 달 다른 차는 보통 ${mpKg(r.mid)}kg이에요`); return esc(t.join('. ').trim());
+}
+function mpTable(r) {
+  const me = esc(mpCfg().short), who = esc(rpWho()), m = +MP.ym.slice(5), wait = `<span class="lb">${m}월 자료 대기</span>`, a = x => x.qa == null ? r.wait === '명세서' ? wait : '없음' : mpKg(x.qa), b = x => x.qb == null ? r.wait === '공장' ? wait : x.st === '날짜 없음' ? '<span class="lb">날짜 없음</span>' : x.st === '반품·정정' ? '-' : '없음' : mpKg(x.qb), tags = x => mpTag(x.st) + (x.odd ? ' <span class="vct a">수량 확인</span>' : ''), dc = x => x.diff && Math.abs(x.diff) > .5 ? 'vcd' : '', hot = x => MakerPdf.isBad(x.st) || x.odd;
+  if (LAY) return `<div class="tblw"><table class="intb vcb mpt"><thead><tr><th>날짜</th><th class="n">${me} 명세서(kg)</th><th class="n">${who} 월별자재(kg)</th><th class="n">차이</th><th>결과</th><th>확인할 것</th></tr></thead><tbody>${r.rows.map(x => `<tr class="${hot(x) ? 'hot' : ''}" data-mp="${x.day}"><td><b>${m}/${x.day}</b></td><td class="n ${x.odd ? 'vcd' : ''}">${a(x)}</td><td class="n">${b(x)}</td><td class="n ${dc(x)}">${mpSign(x.diff)}</td><td>${tags(x)}</td><td class="vcw">${mpWhy(x, r)}</td></tr>`).join('')}<tr class="sum"><td><b>합계</b></td><td class="n">${mpKg(r.ka)}<small>${r.na ? r.na + '번' : ''}</small></td><td class="n">${mpKg(r.kb)}<small>${r.nb ? r.nb + '번' : ''}</small></td><td class="n ${r.diff && Math.abs(r.diff) > .5 ? 'vcd' : ''}">${mpSign(r.diff)}</td><td></td><td></td></tr></tbody></table></div>`;
+  const ok = x => !x.odd && (x.st === '맞음' || !!r.wait && x.st !== '반품·정정'), good = r.rows.filter(ok); return r.rows.filter(x => !ok(x)).map(x => `<div class="vcc" data-mp="${x.day}"><div class="vch"><b>${m}/${x.day}</b><span>${tags(x)}</span></div><div class="vcv"><span><small>${me}</small>${a(x)}</span><span><small>${who}</small>${b(x)}</span><span><small>차이</small><span class="${dc(x)}">${mpSign(x.diff)}</span></span></div>${mpWhy(x, r) ? `<div class="vcw">${mpWhy(x, r)}</div>` : ''}</div>`).join('') + (good.length ? `<div class="vcc"><div>${mpTag(good[0].st)}</div>${good.map(x => `<div class="vcg" data-mp="${x.day}"><span>${m}/${x.day}</span><b>${mpKg(x.qa ?? x.qb)}kg</b></div>`).join('')}</div>` : '') + `<div class="vcc"><div class="vch"><b>합계</b></div><div class="vcv"><span><small>${me}</small>${mpKg(r.ka)}</span><span><small>${who}</small>${mpKg(r.kb)}</span><span><small>차이</small>${mpSign(r.diff)}</span></div></div>`;
+}
+function mpMonths() {
+  const l = mpYms(), yr = MP.ym.slice(0, 4), yrs = [...new Set(l.map(y => y.slice(0, 4)))]; if (!yr) return '';
+  return `${yrs.length > 1 ? `<div class="chips" role="group" aria-label="해 고르기">${yrs.map(y => `<button class="fc ${y === yr ? 'on' : ''}" data-a="mpyr" data-v="${y}" aria-pressed="${y === yr}">${y}년</button>`).join('')}</div>` : ''}<div class="vcm" role="group" aria-label="${yr}년 달 고르기">${[...Array(12)].map((_, i) => { const y = `${yr}-${String(i + 1).padStart(2, '0')}`, t = mpTone(mpAt(y)); return `<button data-a="mpmon" data-v="${y}" class="${y === MP.ym ? 'on' : ''}" aria-pressed="${y === MP.ym}" ${l.includes(y) ? '' : 'disabled'}>${i + 1}월<small class="${t[1]}">${t[0]}</small></button>`; }).join('')}</div>`;
+}
+function mpDropBox() {
+  if (!MP.drop) return ''; const say = MP.say.map(([c, t]) => `<div class="${c === 'ok' ? 'good' : 'warn'}">${esc(t)}</div>`).join('');
+  return `<div class="vcz ${MP.over ? 'ov' : ''}" id="mpz">${MP.up ? `<b>${esc(MP.up)}</b><div class="lb" role="status">읽고 올리는 중…</div>` : `<button class="vcp" data-a="mppick" aria-label="명세서 PDF 고르기">＋</button><b>${isPhone() ? '＋를 눌러 PDF를 고르세요' : '＋를 눌러 고르거나, PDF를 여기로 끌어다 놓으세요'}</b><div class="lb">${esc(mpCfg().short)}에서 온 월별 거래명세서 PDF. 여러 개도 돼요.</div>`}</div>${say ? `<div role="status" class="vcs">${say}</div>` : ''}`;
+}
+function mpHtml() {
+  const me = esc(mpCfg().short), who = esc(rpWho()), r = MP.ym && mpAt(MP.ym), f = mpUse().get(MP.ym), many = mpAll().filter(x => x.month === MP.ym).length > 1, m = +MP.ym.slice(5), box = (c, t, v) => `<div class="${c}"><small>${t}</small><b>${v}</b></div>`, T = f && f.parsed.total, re = '<button class="bt sm" data-a="mpre">다시</button>';
+  const body = MP.err ? `<div class="warn">올린 명세서 목록을 못 불러왔어요 · ${esc(MP.err)} ${re}</div>` : !MP.list ? '<div class="lb" role="status">불러오는 중…</div>' : `${RP.err ? `<div class="warn">${who} PDF 목록을 못 불러와서 아직 못 견줬어요 · ${esc(RP.err)} ${re}</div>` : ''}${!r ? `<div class="lb">아직 올린 명세서가 없어요. [명세서 올리기]로 ${me}에서 온 월별 PDF를 올리면 ${who} 월말 PDF와 날짜별로 견줘요.</div>`
+    : `${mpMonths()}<div class="vck">${r.wait ? box('', r.wait === '공장' ? `${who} 자료 대기` : `${me} 명세서 대기`, `${r.rows.length}번`) : box('g', '맞음', r.good + '번')}${r.wait ? '' : box('a', '다르거나 한쪽에만', r.bad + '번')}${box(r.odd + r.look ? 'b' : '', r.wait ? '그중 수량 확인' : '날짜·수량 확인', r.look + r.odd + '번')}${box(r.diff && Math.abs(r.diff) > .5 ? 'a' : '', r.diff == null ? `${m}월 수량` : `${m}월 수량 차이`, (r.diff == null ? mpKg(r.ka ?? r.kb) : mpSign(r.diff)) + 'kg')}${T ? box('', `${m}월 ${me} 청구(부가세 별도)`, bxN(T.won) + '원') : ''}</div>
+    ${f && (f.parsed.say || []).length ? `<div class="warn">${me} 명세서에서 봐 주세요: ${f.parsed.say.map(esc).join(' / ')}</div>` : ''}${!r.wait && !r.byDay && r.kb > 0 ? `<div class="warn">${who} PDF에서 날짜별 입고를 못 읽어 월 합계만 견줬어요.</div>` : ''}${mpTable(r)}
+    <div class="lb">${r.wait === '공장' ? `${who} ${m}월 PDF는 [원료총괄표]에 올려요. 올리면 여기서 저절로 견줘요.` : r.wait ? `${me} ${m}월 명세서를 올리면 견줘요.` : `${esc(mpName(f))} 파일과 ${who} ${m}월 월말 PDF의 ${esc(mpCfg().label)} 입고를 견줬어요.`}${many ? ' 같은 달 명세서가 여러 개라 가장 나중에 올린 것을 썼어요.' : ''} 보기만 하고 장부는 안 고쳐요.</div>`}`;
+  return `<div class="inh">${cmpHead(`${esc(mpTitle())} 월별 비교`)}<span class="chips"><button class="bt sm" data-a="vcback">입고 적기로</button><button class="bt sm bp" data-a="mpup" aria-expanded="${MP.drop}">명세서 올리기</button></span></div>${mpDropBox()}${body}`;
+}
+const mpCur = () => mpAll().find(x => x.id === MP.file) || mpUse().get(MP.ym) || null;
+function mpBarHtml() {
+  const l = mpAll(), f = mpCur(), me = esc(mpCfg().short); if (!f) return `<div class="xfr"><b>${me} 명세서</b><span class="lb">${!MP.list ? '불러오는 중…' : l.length ? `${+MP.ym.slice(5)}월 명세서는 아직 없어요` : '올린 파일이 없어요'}</span></div><div class="lb" role="status" ${MP.note ? '' : 'hidden'}>${esc(MP.note)}</div>`;
+  return `<div class="xfr"><b>${me} 명세서</b>${l.length > 1 ? `<select class="xfs" id="mpsel" aria-label="명세서 고르기">${l.map(x => `<option value="${esc(x.id)}" ${x === f ? 'selected' : ''}>${esc(mpName(x))} (${tm(x.at)})</option>`).join('')}</select>` : `<span class="xfn">${esc(mpName(f))}</span>`}<span class="lb">${tm(f.at)} 올림 · ${xfSize(f.size)}</span><div class="xfb"><button class="bt" data-a="mpprev" data-v="inv">미리보기</button><button class="bt" data-a="mpget" data-v="inv">다운로드</button><button class="bt" data-a="mpsend" data-v="inv">카톡 보내기</button><button class="bt ${MP.hide === f.id ? 'br' : ''}" data-a="mphide">${MP.hide === f.id ? '정말 빼기' : '이 파일 빼기'}</button></div></div><div class="lb" role="status" ${MP.note ? '' : 'hidden'}>${esc(MP.note)}</div>`;
+}
+const mpDoc = k => { const x = k === 'raw' ? mpRaws().get(MP.ym) : mpCur(); return x ? { k, x, id: k + x.id + x.sha } : null; };   // 지금 볼 PDF: inv 명세서, raw 공장
+function mpPicHtml() {   // 맨 아래: 자료 모습 그대로
+  const a = mpDoc('inv'), b = mpDoc('raw'), now = (MP.pic === 'raw' ? b || a : a || b); if (!now) return '';
+  return `<div class="inh"><b>자료 모습</b><span class="chips" role="group" aria-label="자료 고르기">${[[a, 'inv', `${mpCfg().short} 명세서`], [b, 'raw', `${rpWho()} 월말 PDF`]].map(([d, k, n]) => `<button class="fc ${d && d === now ? 'on' : ''}" data-a="mppic" data-v="${k}" aria-pressed="${!!d && d === now}" ${d ? '' : 'disabled'}>${esc(n)}${d ? '' : ' 대기'}</button>`).join('')}</span><span class="chips"><button class="bt sm" data-a="mpprev" data-v="${now.k}">크게 보기</button></span></div><div class="rpp" id="mppp" data-id="${esc(now.id)}" role="group" aria-label="PDF 그림"><div style="padding:14px;color:#333">PDF를 불러오는 중…</div></div>`;
+}
+async function mpPic() {   // 그림은 한 번만 그려 두고, 화면이 다시 그려지면 붙이기만
+  const e = $('mppp'); if (!e || e.dataset.on) return; const d = mpDoc(e.dataset.id.slice(0, 3)); if (!d || d.id !== e.dataset.id) return; e.dataset.on = '1'; const n = ++MP.pn;
+  try { if (!MP.pics.has(d.id)) { const c = await mpShot(await mpRaw(d)); MP.pics.set(d.id, c); while (MP.pics.size > 4) MP.pics.delete(MP.pics.keys().next().value); } const x = $('mppp'); if (x && x.dataset.id === d.id) { x.textContent = ''; x.append(MP.pics.get(d.id)); } } catch (er) { const x = $('mppp'); if (x && x.dataset.id === d.id && n === MP.pn) x.innerHTML = `<div style="padding:14px;color:#333">그림을 못 불러왔어요 · ${esc(vcErr(er))}</div>`; }
+}
+async function mpRaw({ k, x }) { const g = await (k === 'raw' ? API.rawGet(x.id) : API.mpGet(x.id)); if (!g || !g.data) throw new Error('올린 PDF를 못 찾았어요'); const raw = unb64(g.data); if (window.crypto && crypto.subtle && await sha256(raw) !== x.sha) throw new Error('받는 중에 깨졌어요. 다시 눌러 주세요'); return raw; }
+async function mpShot(raw) { const doc = await (await pdfjs()).getDocument({ data: raw.slice(), isEvalSupported: false }).promise; try { return await pdfShot(doc, 1600, 8e6); } finally { doc.destroy(); } }
+const mpBox = () => `<section class="cd in0" id="mpv" aria-label="월별 비교">${mpHtml()}</section><section class="cd in0" id="mpp" aria-label="자료 모습">${mpPicHtml()}</section>`, mpBar = () => `<section class="cd xf2" id="mpx" aria-label="거래명세서">${mpBarHtml()}</section>`;
+function mpDraw() {   // 바뀐 데만. 누르던 자리는 그대로
+  if (!$('mpv')) return; if (!mpOn()) { render(); return; }
+  const put = (id, h) => { const e = $(id); if (!e || e._h === h) return; const a = document.activeElement, f = e.contains(a) ? { ...a.dataset, id: a.id } : null; e._h = h; e.innerHTML = h; if (f) { const x = f.id ? $(f.id) : f.a && [...e.querySelectorAll(`[data-a="${f.a}"]`)].find(y => y.dataset.v === f.v); if (x) x.focus({ preventScroll: true }); } };
+  put('mpv', mpHtml()); put('mpx', mpBarHtml()); put('mpp', mpPicHtml()); $('mpp').hidden = !$('mppp'); mpPic();
+}
+const mpNote = t => { MP.note = t; mpDraw(); };
+async function mpClick(a, b) {
+  const v = b.dataset.v, f = mpCur(); if (a !== 'mphide' && MP.hide) { MP.hide = ''; mpDraw(); }
+  if (a === 'mpopen') { VC.open = true; MP.on = true; MP.drop = !!MP.list && !mpAll().length; render(); try { window.scrollTo(0, 0); } catch (e) {} const e = document.querySelector('[data-a=vcback]'); if (e) e.focus({ preventScroll: true }); await mpLoad(true); if (MP.list && !mpAll().length && !MP.drop) { MP.drop = true; mpDraw(); } return; }
+  if (a === 'mpup') { MP.drop = !MP.drop; MP.say = []; mpDraw(); const e = document.querySelector('#mpz .vcp'); if (e) e.focus({ preventScroll: true }); return; } if (a === 'mppick') { if (!MP.up) $('mpFile').click(); return; } if (a === 'mpre') { MP.err = RP.err = ''; await mpLoad(true); return; }
+  if (a === 'mpmon' || a === 'mpyr') { MP.ym = a === 'mpmon' ? v : mpYms().filter(y => y.startsWith(v)).at(-1) || MP.ym; MP.file = ''; MP.pic = ''; MP.note = ''; mpDraw(); return; } if (a === 'mppic') { MP.pic = v; mpDraw(); return; }
+  if (a === 'mphide') { if (!f) return; if (MP.hide !== f.id) { MP.hide = f.id; mpDraw(); return; } MP.hide = ''; try { await API.mpHide(f.id); MP.file = ''; MP.note = `'${mpName(f)}'을 뺐어요. 같은 파일을 다시 올리면 되살아나요.`; } catch (e) { MP.note = '못 뺐어요: ' + vcErr(e); } await mpLoad(true); return; }
+  const d = mpDoc(v); if (!d) return; const say = sheetOpen() ? shSay : mpNote; b.disabled = true;
+  try {
+    say('PDF를 받는 중…'); const raw = await mpRaw(d), file = new File([raw], d.x.name, { type: 'application/pdf' });
+    if (a === 'mpget') { saveFile(file); say(`받았어요: ${file.name}`); }
+    else if (a === 'mpsend') { if (isPhone() && canSend(file)) { say(''); try { await navigator.share({ files: [file] }); } catch (e) { if (e && e.name !== 'AbortError') say('보내기 창을 못 열었어요. [다운로드]로 받아 카톡에서 보내 주세요.'); } } else say(isPhone() ? '[다운로드]한 뒤 폰의 파일 앱에서 이 파일을 카톡으로 공유하세요.' : '[다운로드]로 받은 파일을 카톡 대화창에 끌어다 놓으세요.'); }
+    else if (a === 'mpprev') { const c = await mpShot(raw); mpNote(''); xlDrop(); svDrop(); LV = null; cur = { mp: true }; $('sh').innerHTML = `${fsHead(esc(d.x.name.replace(/\.pdf$/i, '')), 18)}<div class="btns"><button class="bt bp" data-a="mpget" data-v="${d.k}">다운로드</button><button class="bt" data-a="close">닫기</button></div><div class="lb" id="shMsg" role="status"></div><div class="rpp" tabindex="0" role="group" aria-label="PDF 그림"></div>`; $('sh').querySelector('.rpp').append(c); $('sh').scrollTop = 0; $('sheet').classList.add('on'); }
+  } catch (e) { say('못 했어요: ' + vcErr(e)); } finally { b.disabled = false; }
+}
+document.addEventListener('change', e => { const t = e.target; if (!t) return; if (t.id === 'mpFile') { const l = [...t.files]; t.value = ''; if (l.length) mpPut(l); } else if (t.id === 'mpsel') { const f = mpAll().find(x => x.id === t.value); if (f) { MP.file = f.id; MP.ym = f.month; } MP.hide = MP.note = MP.pic = ''; mpDraw(); } });
+for (const ev of ['dragenter', 'dragover']) window.addEventListener(ev, e => { if (!mpView() || sheetOpen() || !vcHas(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = MP.up ? 'none' : 'copy'; if (!MP.over && !MP.up) { MP.over = true; MP.drop = true; mpDraw(); } });
+window.addEventListener('dragleave', e => { if (MP.over && !e.relatedTarget) { MP.over = false; mpDraw(); } });
+window.addEventListener('drop', e => { if (!vcHas(e) || !mpView()) return; e.preventDefault(); if (sheetOpen()) return; MP.over = false; MP.drop = true; const l = [...e.dataTransfer.files]; if (l.length) mpPut(l); else { MP.say = [['am', '파일을 못 받았어요. ＋를 눌러 골라 주세요.']]; mpDraw(); } });
+setInterval(() => { if (!BOARD && !sheetOpen() && !MP.up && document.visibilityState !== 'hidden' && mpView()) mpLoad(); }, 60e3);
 // ---- 원본 엑셀 묶음(설계 91): 장부가 있는 화면마다 같은 한 줄. 미리보기·열기·다운로드·카톡 보내기. 새 장부 화면도 xfBar 만 붙임 ----
 // [기타]만 모든 엑셀을 고르고(full), 다른 단추는 그 단추의 엑셀만 한 줄로(설계 114)
 // xfBar(자리, [{tag, sheet, name}] 또는 그것을 주는 함수, 처음 골라질 tag). sheet = 미리보기에서 처음 보일 시트, name = 아직 안 올라왔을 때 보일 이름
@@ -5016,7 +5126,7 @@ const bxFiles = k => () => {   // 단추마다 붙일 원본 엑셀(설계 91). 
 function renderBook() {
   if (bookView()) return '<div id="bkb"></div>'; const k = BX.tab, box = '<div id="bkb"></div>';
   const how = `<div class="dys bxk" role="group" aria-label="생산 보는 법">${[['date', '날짜별'], ['item', '제품별']].map(([v, n]) => `<button data-a="bxmk" data-v="${v}" class="${v === BX.mk ? 'on' : ''}" aria-pressed="${v === BX.mk}">${n}</button>`).join('')}</div>`;
-  return `${mkBox()}<div class="chips intabs" id="intabs" role="group" aria-label="장부 고르기">${bxBar()}</div>${k === 'raw' ? '<section class="cd in0" id="rpv" aria-label="월말 PDF 비교" hidden></section>' : ''}${k === 'in' && vcView() ? vcBar() : xfBar(k, bxFiles(k))}${['make', 'sum'].includes(k) ? `<div id="npedits">${npEdits()}</div>` : ''}${k === 'make' ? how + (BX.mk === 'item' ? box : dayCard()) : k === 'in' ? inCard() : ['sum', 'raw', 'real', 'etc'].includes(k) ? box : (k === 'out' ? plCard() : k === 'fr' ? frCard() : jnCard()) + box}`;
+  return `${mkBox()}<div class="chips intabs" id="intabs" role="group" aria-label="장부 고르기">${bxBar()}</div>${k === 'raw' ? '<section class="cd in0" id="rpv" aria-label="월말 PDF 비교" hidden></section>' : ''}${k === 'in' && mpView() ? mpBar() : k === 'in' && vcView() ? vcBar() : xfBar(k, bxFiles(k))}${['make', 'sum'].includes(k) ? `<div id="npedits">${npEdits()}</div>` : ''}${k === 'make' ? how + (BX.mk === 'item' ? box : dayCard()) : k === 'in' ? inCard() : ['sum', 'raw', 'real', 'etc'].includes(k) ? box : (k === 'out' ? plCard() : k === 'fr' ? frCard() : jnCard()) + box}`;
 }
 const bxSeg = () => bxCos().length < 2 ? '' : `<div class="dys" role="group" aria-label="회사">${bxCos().map(([k, n]) => `<button data-a="bxco" data-v="${k}" class="${k === BX.co ? 'on' : ''}" aria-pressed="${k === BX.co}">${esc(n)}</button>`).join('')}</div>`;
 const bxRe = '<button class="bt sm" data-a="bxre">다시</button>';
@@ -6038,7 +6148,7 @@ const askOff = () => { const e = $('shask'); if (e) e.remove(); };
 let HW = 0, HT = false, HN = 0;   // HW 칸을 빼는 중 · HT 뒤로 가기를 받은 뒤 아직 안 누름(이때 넣은 칸은 크롬이 건너뛰어서 누를 때까지 기다림) · HN 빼기 되풀이 수
 const histNow = () => { const x = history.state; return (x && x.sheet) || 0; };
 const innerView = () => FS === 'direct' ? '' : SV && SV.from === 'slips' ? 'slips' : cur && cur.link && LK && LK.pick ? 'link' : cur && cur.books && BK.open ? 'books' : cur && cur.xl && XV && (XV.book || XV.map) ? 'xl' : cur && cur.xm ? 'xm' : '';
-const sheetDepth = () => (jobView() || bookView() || vcView() ? 1 : 0) + (!sheetOpen() ? 0 : (writing() ? 3 : innerView() ? 2 : 1) + (FS === 'up' ? 1 : 0));   // 전체 보기로 키운 것도 한 칸(설계 119). 모바일에서 건 하나를 보는 화면도 한 칸.   // 적는 창은 연달아 눌러도 묻기에 머물게 셋
+const sheetDepth = () => (jobView() || bookView() || vcView() || mpView() ? 1 : 0) + (!sheetOpen() ? 0 : (writing() ? 3 : innerView() ? 2 : 1) + (FS === 'up' ? 1 : 0));   // 전체 보기로 키운 것도 한 칸(설계 119). 모바일에서 건 하나를 보는 화면도 한 칸.   // 적는 창은 연달아 눌러도 묻기에 머물게 셋
 function histSync() {
   if (HW || EMB) return;   // 업무비서 창 안에서는 뒤로 가기를 업무비서가 받음
   const want = sheetDepth(), n = histNow(); if (!want) HT = false; if (n === want) { HN = 0; return; }
@@ -6048,7 +6158,7 @@ function histSync() {
   } catch (e) {}
 }
 function stepBack() {   // 화면의 [뒤로]·[취소]·[← 목록]·[닫기]와 같은 동작
-  if (!sheetOpen()) { if (jobView()) { PV.open = null; render(); } else if (bookView()) bxShut(); else if (vcView()) vcShut(); return; }
+  if (!sheetOpen()) { if (jobView()) { PV.open = null; render(); } else if (bookView()) bxShut(); else if (vcView() || mpView()) vcShut(); return; }
   if (FS === 'up') { fsSet(''); return; }
   const v = innerView();
   if (v === 'slips') { const j = D.jobs.find(x => String(x.id) === String(SV.j.id)); svDrop(); if (j) openSlips(j); else closeSheet(); }
@@ -6136,7 +6246,7 @@ document.addEventListener('click', async e => {
   if (a === 'ingo') { bookGo(b.dataset.v); spSee(document.querySelector({ fr: '#frlist .dyi.bad', pl: '#pllist .dyi.bad', jn: '#jnlist .dyi.bad', make: '#npneed>*,#dyneed>*' }[b.dataset.v] || '#none')); return; }
   if (/^(hd|mc)/.test(a)) { dashClick(a, b); return; }
   if (/^hs/.test(a)) { hsClick(a, b); return; }
-  if (/^vc/.test(a)) { await vcClick(a, b); return; }
+  if (/^vc/.test(a)) { await vcClick(a, b); return; } if (/^mp/.test(a)) { await mpClick(a, b); return; }
   if (/^rp/.test(a)) { await rpClick(a, b); return; }
   if (a === 'chkgo') { FILTER = '전체'; go('pending', () => { if (PV_CHK[b.dataset.v]) PV.chk = b.dataset.v; }); return; }
   if (/^tw/.test(a)) { await twClick(a, b); return; }
