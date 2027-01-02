@@ -77,7 +77,7 @@ function freshUndo() { const u = FRK.undo; FRK.undo = null; hideToast(); if (!u)
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.92.0';
+const APP_VERSION = '0.93.0';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION) { if (v !== NEWVER) { NEWVER = v; render(); } if (!BOARD && !EMB && !upOf(v)) await upLoad(); } } catch (e) {}
@@ -237,6 +237,10 @@ const DemoAPI = {
   },
   async autoList() { if (window.__demoAutoFail) throw new Error('시험: 못 읽음'); return JSON.parse(JSON.stringify({ since: '2026-12-31', rows: [], ...(window.__demoAuto || {}), on: !!S.autoOn })); },   // 시험용 손잡이: window.__demoAuto = {since, rows}
   async autoSwitch(on) { S.autoOn = on; demoSave(); return on; },
+  async alertList() { if (!window.__demoAlert) throw new Error('시험: 068 없음'); return JSON.parse(JSON.stringify({ at: new Date().toISOString(), key: null, devices: [], rows: [], ...window.__demoAlert })); },   // 시험용 손잡이: window.__demoAlert = {at, key, devices, rows}, window.__demoPush = 서비스워커 흉내
+  async alertMute(id, on) { const x = window.__demoAlert.rows.find(y => y.id === id); x.mute = on; return true; },
+  async pushOn(e, k, a, name) { const l = window.__demoAlert.devices = window.__demoAlert.devices || [], o = l.find(x => x.end === e.slice(-24)); if (o) Object.assign(o, { off: false, err: null }); else l.push({ id: 'd' + (l.length + 1), name, end: e.slice(-24), ok_at: null, err: null, off: false }); return 'd'; },
+  async pushOff(id) { Object.assign(window.__demoAlert.devices.find(x => x.id === id), { off: true, err: null }); return true; }, async pushTest(id) { (window.__demoTests = window.__demoTests || []).push(id); return true; },
   async putPick(id, ask, v) { const x = (S.puts || []).find(y => y.job_id === id); demoPick(x, ask, v); demoSave(); return '대기'; },   // 서버 ledger_put_pick 과 같은 규칙
   async dayPick(id, ask, v) { demoPick((S.days || []).find(y => y.id === id), ask, v); demoSave(); return '대기'; },
   async putCancel(id) { const x = (S.puts || []).find(y => y.job_id === id); if (x && x.status === '처리중') x.cancel_requested = true; else if (x && ['대기', '확인 필요', '실패'].includes(x.status)) x.status = '취소'; demoSave(); return x && x.status; },
@@ -553,6 +557,8 @@ const CloudAPI = {
   async putPick(id, ask, v) { return CloudAPI.rpc('ledger_put_pick', { p_job: id, p_ask: ask, p_picks: v }); },
   async dayPick(id, ask, v) { return CloudAPI.rpc('ledger_day_pick', { p_id: id, p_ask: ask, p_picks: v }); },
   async autoList() { return CloudAPI.rpc('ledger_auto_list', {}); }, async autoSwitch(on) { return CloudAPI.rpc('ledger_auto_switch', { p_on: on }); },   // 서버 066
+  async alertList() { return CloudAPI.rpc('ledger_alert_list', {}); }, async alertMute(id, on) { return CloudAPI.rpc('ledger_alert_mute', { p_id: id, p_on: on }); },   // 장부 알림(SQL 068)
+  async pushOn(e, k, a, name) { return CloudAPI.rpc('ledger_push_on', { p_endpoint: e, p_p256dh: k, p_auth: a, p_name: name }); }, async pushOff(id) { return CloudAPI.rpc('ledger_push_off', { p_id: id }); }, async pushTest(id) { return CloudAPI.rpc('ledger_push_test', { p_id: id }); },
   async putCancel(id) { return CloudAPI.rpc('ledger_put_cancel', { p_job: id }); },
   async putView(id) { return CloudAPI.rpc('ledger_put_view', { p_job: id }); },
   async putFile(id, i) { return CloudAPI.rpc('ledger_put_file', { p_job: id, p_i: i }); },
@@ -1432,9 +1438,9 @@ function renderHome() {
   <div class="cd"><span class="lb">${DEMO ? '구조 경고' : '장부에 넣음'}</span>${DEMO ? `<b class="mono" style="color:${DEMO_SCHEMA ? 'var(--rd)' : 'inherit'}">${DEMO_SCHEMA ? 1 : 0}건</b>` : D.putsBad ? '<b style="font-size:16px">확인 불가</b>' : `<b class="mono" id="kpiput">${D.puts.filter(x => x.status === '들어감').length}건</b>`}</div></div>`;
   const next = today.length ? today : first ? P.filter(j => at(j) === at(first)).sort((a, b) => (b === first) - (a === first)) : [], [fc, ft] = DEMO && DEMO_SCHEMA ? ['rd', '멈춤'] : SERVER === 'err' ? ['rd', '서버 끊김'] : stop ? ['rd', `${stop}건 멈춤`] : lp === 'off' ? ['am', '노트북 꺼짐'] : lp === 'unknown' ? ['', '확인 불가'] : ['ok', '멈춘 것 없음'];
   const bookBox = `<details class="cd" id="flowbox" ${(FLOWO ?? fc === 'rd') ? 'open' : ''}><summary><b>${LAY ? '엑셀 장부' : '장부 반영'}</b><span class="chip ${fc}">${ft}</span></summary>${LAY ? bookLine() : ''}<div class="top">${badge}</div>${flow}${LAY ? '' : kpis}${treeCard()}</details>`;
-  if (LAY) return `${demoBar()}${inst}${firstLine()}${mkHome()}${dashKpi(P, today, here, nTodo)}<div class="hd">${weekBoard()}<div class="col">${homeTable(hdName(hdDay()), hdDay(), hdOn(hdDay()))}${late ? `<div class="lb" id="homePast">도착이 지난 건 ${late}건은 진행 업무에 그대로 있어요.</div>` : ''}${homeStock()}${importLine()}</div>
+  if (LAY) return `${demoBar()}${inst}${alHome()}${firstLine()}${mkHome()}${dashKpi(P, today, here, nTodo)}<div class="hd">${weekBoard()}<div class="col">${homeTable(hdName(hdDay()), hdDay(), hdOn(hdDay()))}${late ? `<div class="lb" id="homePast">도착이 지난 건 ${late}건은 진행 업무에 그대로 있어요.</div>` : ''}${homeStock()}${importLine()}</div>
     <div class="col hds"><div id="bzhome">${bzHome()}</div>${todo || '<div class="cd"><b>확인할 것</b><div class="lb">지금은 없어요.</div></div>'}${weekTons()}${bookBox}</div></div>`;
-  return `${demoBar()}${inst}
+  return `${demoBar()}${inst}${alHome()}
   <div class="cd"><div class="top"><span class="lb">${d.getMonth() + 1}/${d.getDate()}(${wd})</span>${SERVER === 'err' ? '<span class="chip rd">서버 확인 필요</span>' : ''}</div>
   <div class="big" id="homeDay">오늘 상차 <span class="mono">${today.length}</span>건 · 도착 <span class="mono">${here.length}</span>건</div>${sum}
   <div class="btns">${importBtn('bp')}${biseoLink()}</div>${importLine()}</div>
@@ -1743,6 +1749,7 @@ function renderSettingsTab() {
   <div class="row"><span>새 건 자동 알림</span><span id="rtstate">${DEMO ? '시험 (가짜 신호)' : RT === 'on' ? '실시간 연결됨' : RT === 'wait' ? '연결 중' : '실시간 끊김 · 2분마다 확인'}</span></div>
   <button class="bt bp" data-a="settings">설정 고치기</button></div>
   ${autoCard()}
+  ${alSet()}
   ${autoSet()}
   ${bzSet()}
   ${installCard()}
@@ -2337,8 +2344,68 @@ function learnCard() {
   ${on.map(row).join('') || '<div class="lb">아직 기억한 것이 없어요.</div>'}
   ${off.length ? `<button class="bt sm" data-a="lnmore" aria-expanded="${LN_OFF}">꺼진 것 ${off.length}개 ${LN_OFF ? '접기' : '보기'}</button>${LN_OFF ? off.map(row).join('') : ''}` : ''}</div>`;
 }
+// ---- 장부에 안 들어가면 휴대폰 알림(설계 135). 찾고 보내는 일은 서버(068)가 함. 앱은 켜고 끄기와 목록만 ----
+const AL = { ok: false, sub: null, perm: '', busy: '', say: '', all: false, mute: false, no: 'ledger_push_no', on: 'ledger_push_on', late: 20 * 60e3 };   // sub 이 기기의 알림 주소
+async function loadAlerts() { if (BOARD || EMB) return; try { D.al = await API.alertList(); } catch (e) { D.al = null; } await alMine(); }   // 068 없음·못 읽음: 전과 같은 화면
+const alReg = async () => window.__demoPush || ('serviceWorker' in navigator ? navigator.serviceWorker.getRegistration() : null);
+const alKeep = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); if (v) localStorage.setItem(k, v); else localStorage.removeItem(k); } catch (e) {} return null; };
+const alDev = () => AL.sub && D.al ? (D.al.devices || []).find(d => d.end === AL.sub.endpoint.slice(-24)) : null, alOn = () => { const d = alDev(); return !!(d && !d.off && AL.perm === 'granted'); };
+const alOld = () => { const k = AL.sub && AL.sub.options && AL.sub.options.applicationServerKey; return !!k && alB64(k) !== D.al.key; };   // 서버 열쇠를 바꿨을 때
+async function alMine() {
+  try {
+    const r = await alReg(); AL.ok = !!(r && r.pushManager && window.Notification); AL.perm = window.Notification ? Notification.permission : ''; AL.sub = AL.ok ? await r.pushManager.getSubscription() : null;
+    // 켜 둔 기기인데 주소가 바뀌었거나 끊겼으면 조용히 다시 이음. 준이 끈 것(err 없음)은 그대로
+    const d = alDev(); if (AL.ok && D.al && D.al.key && AL.perm === 'granted' && alKeep(AL.on) && (!d || d.off && d.err || !d.off && alOld()) && !AL.busy) { AL.busy = '잇는 중'; try { await alSub(r, !!(d && d.off)); } finally { AL.busy = ''; } }
+  } catch (e) {}
+}
+const alKey = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)), alB64 = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const alName = () => { const u = navigator.userAgent || ''; return /iPhone|iPad/.test(u) ? '아이폰' : /Android/.test(u) ? '휴대폰' : /Windows/.test(u) ? '컴퓨터(윈도우)' : /Mac/.test(u) ? '컴퓨터(맥)' : '이 기기'; };
+async function alSub(r, fresh) {
+  let s = AL.sub = await r.pushManager.getSubscription();
+  if (s && (fresh || alOld())) { await s.unsubscribe(); s = null; }
+  s = s || await r.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: alKey(D.al.key) }); const j = s.toJSON();
+  await API.pushOn(s.endpoint, j.keys.p256dh, j.keys.auth, alName()); AL.sub = s; alKeep(AL.on, '1'); alKeep(AL.no, ''); D.al = await API.alertList();
+}
+const alRows = m => ((D.al && D.al.rows) || []).filter(x => !!x.mute === m);
+function alRow(x) {
+  const j = x.job_id && D.jobs.find(y => y.id === x.job_id);
+  return `<div class="alr"><div><span class="chip ${x.mute ? '' : 'rd'}">${esc(x.place)}</span> <b>${esc(x.title)}</b></div><div>까닭: ${esc(x.why)}</div><div class="ald">할 일: ${esc(x.act)}</div><div class="alb">${j ? `<button class="bt sm bp" data-a="gojob" data-j="${esc(j.id)}">그 건 보기</button>` : ''}<button class="bt sm" data-a="almute" data-v="${esc(x.id)}" data-on="${x.mute ? '' : '1'}" ${AL.busy ? 'disabled' : ''}>${x.mute ? '다시 알리기' : '알고 있어요'}</button><span class="lb">${tm(x.at)}부터</span></div></div>`;
+}
+function alHome() {   // 홈 맨 위. 없으면 아무것도 안 보임
+  const a = D.al; if (!a) return ''; const l = alRows(false), m = alRows(true), dead = a.at && Date.now() - Date.parse(a.at) > AL.late, cut = AL.all ? l : l.slice(0, 3);
+  const c = l.length || m.length || dead ? `<div class="cd al ${l.length || dead ? 'hot' : ''}" id="alcard">${l.length || dead ? `<div class="top"><b>장부에서 확인할 것 <span class="mono">${l.length}</span>건</b></div>` : ''}${dead ? `<div class="stop" role="status">장부 점검이 ${tm(a.at)}부터 멈춰 있어요. 그 뒤의 것은 알림이 안 와요. Claude에게 알려 주세요.</div>` : ''}${cut.map(alRow).join('')}${l.length > cut.length ? `<button class="bt sm" data-a="alall">${l.length - cut.length}건 더 보기</button>` : ''}
+    ${m.length ? `<button class="almt" data-a="alold" aria-expanded="${AL.mute}">알고 있다고 하신 것 ${m.length}건 ${AL.mute ? '접기 ▴' : '보기 ▾'}</button>${AL.mute ? m.map(alRow).join('') : ''}` : ''}</div>` : '';
+  const ask = !LAY && AL.ok && a.key && AL.perm !== 'denied' && !alOn() && !alKeep(AL.no) ? `<div class="good newbar" id="alask"><span style="flex:1 0 100%">장부에 안 들어간 것이 있으면 이 휴대폰으로 알려 드릴까요?</span><button class="bt bp sm" data-a="alon" ${AL.busy ? 'disabled' : ''}>알림 켜기</button><button class="bt sm" data-a="alno">나중에</button></div>` : '';
+  return ask + c;
+}
+function alSet() {   // 설정: 이 기기에서 켜기·끄기·시험, 켠 기기 목록
+  const a = D.al; if (!a) return ''; const on = alOn(), me = alDev(), L = (a.devices || []).filter(d => !d.off || d.err), dis = AL.busy ? 'disabled' : '';
+  const no = !AL.ok ? '이 화면에서는 알림을 켤 수 없어요. 휴대폰에서 장부앱을 열어 켜 주세요.' : AL.perm === 'denied' ? '이 기기에서 장부앱 알림이 막혀 있어요. 휴대폰은 앱 아이콘을 길게 눌러 [앱 정보] > [알림]을 켜고, 컴퓨터는 주소창 왼쪽 단추에서 알림을 허용한 뒤 다시 열어 주세요.' : !a.key ? '서버가 준비하는 중이에요. 5분쯤 뒤에 다시 열어 주세요.' : '';
+  return `<div class="cd" id="alset"><div class="top"><b>장부에 안 들어가면 알림</b><span class="chip ${on ? 'ok' : ''}" style="margin-left:auto">${on ? '이 기기 켜짐' : '이 기기 꺼짐'}</span></div><div class="lb">완료된 출고가 장부에 안 들어갔거나, 확인이 필요해 멈췄거나, 노트북이 꺼져 늦어지면 알려 드려요. 잘 들어간 것은 안 알려요. 밤 10시부터 아침 6시까지는 모았다가 6시에 보내요.</div>
+  ${no ? `<div class="warn">${no}</div>` : `<div class="btns">${on ? `<button class="bt bp" data-a="altest" data-v="${esc(me.id)}" ${dis}>시험 알림 보내기</button><button class="bt" data-a="aloff" data-v="${esc(me.id)}" ${dis}>이 기기 끄기</button>` : `<button class="bt bp" style="grid-column:1/-1" data-a="alon" ${dis}>이 기기에서 알림 켜기</button>`}</div>`}<div class="lb" id="alsay" role="status">${esc(AL.say)}</div>
+  ${L.map(d => `<div class="aldv"><span><b>${esc(d.name || '기기')}</b>${me && d.id === me.id ? ' (이 기기)' : ''}<br><span class="lb">${d.err ? `<span class="da">${d.off ? '끊겼어요. 그 기기에서 다시 켜 주세요' : '마지막 알림을 못 보냈어요. 다시 보내는 중이에요'}</span>` : d.ok_at ? '마지막으로 보낸 때 ' + tm(d.ok_at) : '아직 보낸 것이 없어요'}</span></span>${d.off || me && d.id === me.id ? '' : `<button class="bt sm" data-a="aloff" data-v="${esc(d.id)}" ${dis}>끄기</button>`}</div>`).join('')}</div>`;
+}
+async function alClick(a, b) {
+  const v = b.dataset.v, draw = t => { AL.say = t; AL.busy = ''; render(); };
+  if (a === 'alall') { AL.all = true; render(); return; }
+  if (a === 'alold') { AL.mute = !AL.mute; render(); return; }
+  if (a === 'alno') { alKeep(AL.no, '1'); render(); toast('알겠어요. [설정]에서 언제든 켤 수 있어요.'); return; }
+  if (AL.busy) return; AL.busy = a;
+  if (a === 'almute') { try { await API.alertMute(v, !!b.dataset.on); D.al = await API.alertList(); toast(b.dataset.on ? '알겠어요. 이 건은 다시 안 알려 드려요.' : '다시 알려 드릴게요.'); } catch (e) { toast('못 바꿨어요: ' + (e.message || e)); } draw(''); return; }
+  if (a === 'alon') {
+    try {
+      const p = await Notification.requestPermission(); AL.perm = p; if (p !== 'granted') { alKeep(AL.no, p === 'denied' ? '1' : ''); draw(p === 'denied' ? '' : '알림을 허용해야 켤 수 있어요.'); if (p !== 'denied') toast('알림을 허용해야 켤 수 있어요.'); else if (TAB !== 'settings') toast('알림이 막혀 있어요. [설정]에서 푸는 방법을 볼 수 있어요.'); return; }
+      const r = await alReg(); if (!r) throw new Error('앱을 완전히 닫았다가 다시 열어 주세요'); await alSub(r, !!(alDev() && alDev().off && alDev().err)); draw('켰어요. [시험 알림 보내기]로 확인해 보세요.'); toast('켰어요. 장부에 안 들어간 것이 있으면 알려 드려요.');
+    } catch (e) { const t = '못 켰어요: ' + (e.message || e); draw(t); toast(t); } return;
+  }
+  if (a === 'aloff') { const mine = AL.sub && alDev() && alDev().id === v; try { await API.pushOff(v); if (mine) { alKeep(AL.on, ''); alKeep(AL.no, '1'); try { await AL.sub.unsubscribe(); } catch (e) {} AL.sub = null; } D.al = await API.alertList(); draw('껐어요.'); } catch (e) { draw('못 껐어요: ' + (e.message || e)); } return; }
+  if (a === 'altest') {
+    try { const ok = await API.pushTest(v); draw(ok ? '보냈어요. 1분 안에 이 기기에 알림이 떠요.' : '이 기기가 꺼져 있어요. 다시 켜 주세요.'); setTimeout(async () => { await loadAlerts(); if (TAB === 'settings' && !sheetOpen() && !picking()) render(); }, 8000); } catch (e) { draw('못 보냈어요: ' + (e.message || e)); } return;
+  }
+  AL.busy = '';
+}
 // ---- 장부에 넣기(설계 29): 노트북이 엑셀 장부 두 곳(월별·총 출고내역)에 적음 ----
-async function loadPuts() { await Promise.all([(async () => { try { D.puts = await API.puts(); D.putsBad = false; } catch (e) { D.putsBad = true; } })(), loadAuto()]); }   // 못 읽어도(SQL 018 없음 포함) 나머지 화면은 그대로
+async function loadPuts() { await Promise.all([(async () => { try { D.puts = await API.puts(); D.putsBad = false; } catch (e) { D.putsBad = true; } })(), loadAuto(), loadAlerts()]); }   // 못 읽어도(SQL 018 없음 포함) 나머지 화면은 그대로
 // ---- 출고 6단계가 모두 끝난 건은 저절로 장부에(설계 128). 거는 일과 판단은 서버(066)가, 앱은 보이기만 ----
 async function loadAuto() { if (BOARD) return; try { D.auto = await API.autoList(); } catch (e) { D.auto = null; } }   // 066 없음·못 읽음: 전처럼 손으로 넣는 화면
 const autoRow = j => D.auto && D.auto.on ? (D.auto.rows || []).find(x => x.job_id === j.id) : null;
@@ -3040,7 +3107,7 @@ function jnRow(x) {
 }
 function jnList() {
   const xs = JN().rows, live = xs.filter(x => ['확인 필요', '실패', '교체중', '대기'].includes(x.status)), done = xs.filter(x => !live.includes(x)), show = GI.all ? done : done.slice(0, 2);
-  return `${JN().mode === '시험' ? '<div class="lb">시험 모드: 사본에만 적고 원본 일지는 그대로 둬요.</div>' : ''}${live.concat(show).map(jnRow).join('') || '<div class="lb">아직 자동으로 적은 일지가 없어요. 그날 저녁 7시가 지나면 적어요.</div>'}${done.length > 2 ? `<button class="bt sm" data-a="jnmore" aria-expanded="${GI.all}">${GI.all ? '접기' : `끝난 것 ${done.length}개 모두 보기`}</button>` : ''}`;
+  return `${JN().mode === '시험' ? '<div class="lb">시험 모드: 사본에만 적고 원본 일지는 그대로 둬요.</div>' : ''}${live.concat(show).map(jnRow).join('') || '<div class="lb">아직 자동으로 적은 일지가 없어요. 업무비서에서 출고가 모두 완료되면 바로, 나머지는 오후 5시에 적어요.</div>'}${done.length > 2 ? `<button class="bt sm" data-a="jnmore" aria-expanded="${GI.all}">${GI.all ? '접기' : `끝난 것 ${done.length}개 모두 보기`}</button>` : ''}`;
 }
 function inCard() {
   if (mpView()) { setTimeout(() => { mpDraw(); mpLoad(); }, 0); return mpBox(); }
@@ -3109,7 +3176,7 @@ function setFreight(e) { const t = e.target, k = t && t.dataset && t.dataset.fr;
 function frRow(x) {
   const s = frSt(x), bad = FR_BAD.includes(s), wait = s === '배차 기다림', cars = frCar(x), out = (x.cars || {}).out || [], pick = bad && cars.length > 1, mine = !!(x.car && x.car.no), why = (x.reasons || []).map(t => `<div>${esc(t)}</div>`).join('');
   const t = wait ? !x.cars ? '업무비서에 없는 건이라 차량을 적어 주셔야 운반비에 적어요' : frPast(x) ? '상차일이 지났는데 업무비서에 차량이 없어요. 업무비서에 넣으면 저절로 적어요' : `${x.cars.asked ? '업무비서에서 배차를 요청했어요. ' : ''}업무비서에 차량이 정해지면 저절로 적어요. 여기서 적을 것은 없어요`
-    : s === '출고증 기다림' ? '업무비서에서 출고증을 보내면 저절로 적어요' : s === '적을 차례' ? '노트북이 5분마다 확인해서 적어요. 송장번호가 아직 없으면 상차일 저녁 7시까지 기다려요' : s === '교체중' ? '노트북이 적는 중' : s === '이미 있음' ? '이미 적혀 있어서 그대로 뒀어요' : s === '사본만' ? '시험: 사본에만 적었어요' : s === '들어감' ? `운반비 장부에 적었어요 · ${tm(x.updated_at)}` : '';
+    : s === '출고증 기다림' ? '업무비서에서 출고증을 보내면 저절로 적어요' : s === '적을 차례' ? '노트북이 5분마다 확인해서 적어요. 송장번호가 아직 없으면 상차일 오후 5시까지 기다려요' : s === '교체중' ? '노트북이 적는 중' : s === '이미 있음' ? '이미 적혀 있어서 그대로 뒀어요' : s === '사본만' ? '시험: 사본에만 적었어요' : s === '들어감' ? `운반비 장부에 적었어요 · ${tm(x.updated_at)}` : '';
   const big = bad || wait && (!x.cars || frPast(x)), form = GF.id === x.id;   // 차량 칸은 꼭 필요한 건에만 단추로
   const b = (x.view && ['들어감', '사본만'].includes(s) ? dayBtn(x, 'frview', '미리보기 · 엑셀') : '') + (pick ? cars.map(c => `<button class="bt sm bp" data-a="frpick" data-d="${esc(x.id)}" data-n="${esc(c.no)}">${esc(c.no)}</button>`).join('') : '')
     + (big && !form ? dayBtn(x, 'frcar', cars.length ? pick ? '다른 차' : '차량 고치기' : '차량 적기') : '') + (['확인 필요', '실패', '사본만', '이미 있음'].includes(s) ? dayBtn(x, 'frr', '다시 해 보기') : '') + (!big && !form && s !== '출고증 기다림' && !(wait && x.cars) ? dayBtn(x, 'frcar', '차량이 달라요', 'sm frq') : '');
@@ -6383,6 +6450,7 @@ document.addEventListener('click', async e => {
   if (a === 'plt') { const j = job(b.dataset.j); if (j) openPlt(j, b.dataset.i); else await lost(); return; }
   if (a === 'pltsave') { await pltSave(b); return; }
   if (a === 'autoon') { const on = !!b.dataset.v; b.disabled = true; await act(() => API.autoSwitch(on)); if (!msg) toast(on ? '켰어요. 출고가 완료된 건은 저절로 장부에 들어가요.' : '껐어요. 이제 [장부에 넣기]를 눌러야 들어가요.'); return; }
+  if (/^al/.test(a)) { await alClick(a, b); return; }
   if (/^bz/.test(a)) { await bzClick(a, b); return; }
   if (a === 'dong') { const j = job(b.dataset.j); if (j) await openDong(j); else await lost(); return; }
   if (a === 'filter') { FILTER = b.dataset.v; PV.open = null; render(); return; }
@@ -6656,6 +6724,7 @@ async function boardStart() {
 (async () => {
   if (!BOARD) window.addEventListener('storage', e => { if (e.key === SEEN_KEY || e.key === FRESH_KEY) render(); });
   try { if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {}); } catch (e) {}
+  try { if ('serviceWorker' in navigator && !BOARD && !EMB) navigator.serviceWorker.addEventListener('message', async e => { const k = e.data && e.data.al; if (!k || !DEMO && !uid) return; await loadAlerts(); if (k === 'open' && !sheetOpen()) go('home'); else if (!sheetOpen() && !picking()) render(); }); } catch (e) {}
   if (!DEMO || /[?&]demo\b/.test(location.search)) { setTimeout(checkVersion, 3000); if (!BOARD && !EMB) upLoad(); setInterval(checkVersion, 10 * 60e3); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkVersion(); }); }
   if (!BOARD && !getSeen()) setSeen(new Date().toISOString());
   if (DEMO) { try { S = JSON.parse(localStorage.getItem(KEY)) || SEED(); } catch (e) { S = SEED(); } await (BOARD ? boardStart() : refresh()); return; }
