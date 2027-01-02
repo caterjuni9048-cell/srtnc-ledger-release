@@ -64,6 +64,11 @@
     const c = /(?:^|[^A-Za-z])([A-Za-z]{1,2})열/.exec(t); if (c) return one(x => new RegExp('(^|[^A-Z])' + c[1].toUpperCase() + '열').test(x));
     const n = /(첫|두|세|네|[1-4])번째|^([1-4])번(?:이요|으로|에|요)?$/.exec(t); if (!n) return -1; const i = n[2] ? +n[2] - 1 : { 첫: 0, 두: 1, 세: 2, 네: 3 }[n[1]] ?? +n[1] - 1; return i < l.length ? i : -1;
   }
-  const api = { picked, mask, strange, isGo, isStop, money, askFix, did, quick, match, pack, total, keyOf };
+  /** AI가 날짜 옆에 적은 요일을 달력대로 바로잡음. 해는 오늘과 가장 가까운 것 */
+  function week(t, today) {
+    const Y = +today.slice(0, 4), T = Date.parse(today), of = (m, d) => { const l = [Y - 1, Y, Y + 1].map(y => new Date(Date.UTC(y, m - 1, d))).filter(x => x.getUTCMonth() === m - 1).sort((a, b) => Math.abs(a - T) - Math.abs(b - T)); return l.length ? '일월화수목금토'[l[0].getUTCDay()] : ''; };
+    return t.replace(/(?<![\d년/.-]\s?)(\d{1,2})(\/|월\s?)(\d{1,2})(일?\s?\(|일?\s)([월화수목금토일])(?=요일|\))/g, (x, m, a, d, b, w) => (of(+m, +d) ? m + a + d + b + of(+m, +d) : x)).replace(/([월화수목금토일])(요일\s?\()(\d{1,2})(\/|월\s?)(\d{1,2})(?=일?\))/g, (x, w, a, m, b, d) => (of(+m, +d) ? of(+m, +d) + a + m + b + d : x));
+  }
+  const api = { week, picked, mask, strange, isGo, isStop, money, askFix, did, quick, match, pack, total, keyOf };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.Helper = api;
 })(typeof window !== 'undefined' ? window : globalThis);
