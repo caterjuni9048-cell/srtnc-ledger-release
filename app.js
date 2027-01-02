@@ -77,7 +77,7 @@ function freshUndo() { const u = FRK.undo; FRK.undo = null; hideToast(); if (!u)
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.88.0';
+const APP_VERSION = '0.90.0';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION) { if (v !== NEWVER) { NEWVER = v; render(); } if (!BOARD && !EMB && !upOf(v)) await upLoad(); } } catch (e) {}
@@ -4435,6 +4435,18 @@ function clAsk(a, rows) {
   return `<div class="ask"><div><b>${esc(it)}</b><div class="lb">${esc([(a.days || []).join('·'), a.addr].filter(Boolean).join(' · '))}<br>어느 줄에 적을까요? 지금은 ${esc(a.guess)} 줄에 있어요.</div></div><div class="btns">${(a.opts.length ? a.opts : [a.guess]).map(o => `<button class="bt sm" data-a="clpick" data-k="${k}" data-v="${esc(o)}">${esc(o)}</button>`).join('')}${more.length ? `<button class="bt sm" data-a="clmore" data-k="${k}" aria-expanded="${open}">다른 줄</button>` : ''}</div>
   ${open ? `<div class="clo"><select id="in_clrow" aria-label="적을 줄">${more.map(r => `<option>${esc(r)}</option>`).join('')}</select><button class="bt sm bp" data-a="clpick" data-k="${k}">이 줄로</button></div>` : ''}</div>`;
 }
+// 업체가 안 적혀 프로그램이 찾았거나 준이 고른 것(설계 129): 언제든 다른 줄로
+const clKey = f => 'f:' + f.key, clBy = f => f.by === '준' ? '준이 고름' : f.by === '지난 달들처럼' || f.by === '같은 곳으로 간 제품' ? f.by + ' 넣음' : `${f.by}에서 찾음`;
+function clFound(m, rows, picks) {
+  const l = (m.counts || {}).found || []; if (!l.length) return ''; const by = new Map(); for (const f of l) { if (!by.has(f.key)) by.set(f.key, []); by.get(f.key).push(f); }
+  const one = ([key, g]) => { const f = g[0], k = esc(key), p = picks.find(x => x.key === key), open = CL.other === clKey(f), tos = [...new Set(g.map(x => x.to))], same = p && tos.length === 1 && clSame(p.to, f.to), wait = p ? !same : f.by === '준';
+    const say = wait ? p ? `곧 <b>${esc(p.to)}</b> 줄로 옮겨요` : '곧 장부에서 다시 찾아요' : `<b>${tos.map(esc).join(', ')}</b> 줄 · ${esc([...new Set(g.map(clBy))].join(', '))}`;
+    return `<div class="ask"><div><b>${esc(g.flatMap(x => x.items).map(([n, u, q]) => `${n} ${clN(q)}${u}`).join(', '))}</b><div class="lb">${esc([[...new Set(g.flatMap(x => x.days))].join('·'), f.addr].filter(Boolean).join(' · '))}</div><div class="clto">${say}</div></div><div class="btns"><button class="bt sm" data-a="clmore" data-k="${esc(clKey(f))}" aria-expanded="${open}">다른 줄로</button>${p ? `<button class="bt sm" data-a="clforget" data-k="${k}">저절로 찾기</button>` : ''}</div>
+  ${open ? `<div class="clo"><select id="in_clrow" aria-label="옮길 줄">${rows.filter(r => !tos.includes(r) || tos.length > 1).map(r => `<option>${esc(r)}</option>`).join('')}<option value="">표에 없는 이름 직접 적기</option></select><input id="in_clnew" maxlength="40" placeholder="결산표에 쓸 이름" aria-label="결산표에 쓸 이름" hidden><button class="bt sm bp" data-a="clpick" data-k="${k}">이 줄로</button></div>` : ''}</div>`; };
+  return `<details class="cd fold" id="clfound"><summary><b>업체를 찾아 넣은 것 ${by.size}</b> <span class="lb">다르면 바꿀 수 있어요</span></summary><div class="lb">월별 출고내역에 업체가 안 적힌 것이에요. 한 번 바꾸면 기억해서 같은 곳으로 간 같은 제품은 다음에도 그 줄에 적어요.</div>${[...by].map(one).join('')}</details>`;
+}
+const clSame = (a, b) => String(a || '').replace(/\s/g, '').toUpperCase() === String(b || '').replace(/\s/g, '').toUpperCase();
+document.addEventListener('change', e => { if (e.target.id === 'in_clrow' && $('in_clnew')) { $('in_clnew').hidden = !!e.target.value; if (!e.target.value) $('in_clnew').focus(); } });
 // 월말 경계(설계 122): 달이 겹치는 생산을 어디까지 그 달로 셀지 제품마다. 줄 = [날짜, 그날 몇째, kg, 비고]
 function clEdges() {
   const d = CL.d || {}, month = CL.mon + '-01', next = clStep(CL.mon, 1) + '-01', own = !!clOne('months')[0], mine = l => (d[l] || []).filter(x => x.month === month);
@@ -4466,9 +4478,10 @@ function clTop() {
     const names = (clOne('books', b => b.book === '종합')[0] || {}).result, rows = (names && names.names) || [...new Set(m.asks.flatMap(a => a.opts).concat('기타'))], picks = d.picks || [];
     const asks = m.asks.filter(a => !picks.some(p => p.key === a.key));   // 고른 것은 노트북이 다시 세기 전에도 안 물음
     if (CL.bk === '종합' && asks.length) out.push(`<div class="cd" id="clasks"><div class="top"><b>확인할 것 ${asks.length}</b><span class="lb">한 번 고르면 기억해서 다음 달부터 안 물어요</span></div>${asks.map(a => clAsk(a, rows)).join('')}</div>`);
+    if (CL.bk === '종합') out.push(clFound(m, rows, picks));
     if (x && (x.reasons || []).length) out.push(`<div class="warn">${x.reasons.map(esc).join('<br>')}</div>`);
     const kept = r.kept || [], wait = new Set(x ? x.force || [] : []);
-    if (kept.length) out.push(`<div class="cd" id="clkept"><div class="top"><b>손으로 고친 칸 ${kept.length}</b><span class="lb">프로그램이 안 건드리고 그대로 뒀어요</span></div>${kept.map(k => { const f = v => typeof v === 'number' ? clN(v) : String(v); return `<div class="ask"><div><b>${esc(k.cell)}</b> ${esc(clCell(k.key))}<div class="lb">엑셀 ${esc(f(k.book))} · 장부에서 세면 ${esc(f(k.count))}</div></div><div class="btns">${wait.has(k.key) ? '<span class="lb">곧 바꿔요</span>' : `<button class="bt sm" data-a="clforce" data-k="${esc(k.key)}">장부 값으로</button>`}</div></div>`; }).join('')}</div>`);
+    if (kept.length) out.push(`<div class="cd" id="clkept"><div class="top"><b>손으로 고친 칸 ${kept.length}</b><span class="lb">준이 고친 대로 두고, 프로그램이 다시 안 바꿔요</span></div>${kept.map(k => { const f = v => typeof v === 'number' ? clN(v) : String(v); return `<div class="ask"><div><b>${esc(k.cell)}</b> ${esc(clCell(k.key))}<div class="lb">엑셀 ${esc(f(k.book))} · 장부에서 세면 ${esc(f(k.count))}</div></div><div class="btns">${wait.has(k.key) ? '<span class="lb">곧 바꿔요</span>' : `<button class="bt sm" data-a="clforce" data-k="${esc(k.key)}">장부 값으로</button>`}</div></div>`; }).join('')}</div>`);
     const marks = r.marks || [], more = [...m.notes.map(t => esc(t)), ...(r.added || []).map(t => `새 줄: ${esc(t)}`), ...marks.map(k => `고친 칸 ${esc(k.sheet)} ${esc(k.cell)}: ${esc(k.why)}`)];
     if (more.length) out.push(`<details class="cd fold" id="clnote"><summary><b>셀 때 알아 둘 것 ${more.length}</b></summary>${more.map(t => `<div class="clt">${t}</div>`).join('')}</details>`);
     if (CL.bk === '종합' && picks.length) out.push(`<details class="cd fold" id="clmem"><summary><b>기억한 답 ${picks.length}</b></summary>${picks.map(p => `<div class="ask"><div><b>${esc(p.to)}</b><div class="lb">${esc(p.name || p.key.replace('|', ' · '))}</div></div><div class="btns"><button class="bt sm" data-a="clforget" data-k="${esc(p.key)}">잊기</button></div></div>`).join('')}</details>`);
@@ -4477,7 +4490,7 @@ function clTop() {
 }
 function clPut(e, h) {   // 바뀐 때만. 펼친 것과 초점은 그대로
   if (!e || e._h === h) return; const a = document.activeElement, f = e.contains(a) ? { ...a.dataset, id: a.id, val: a.value } : null, open = [...e.querySelectorAll('details[open]')].map(x => x.id); e._h = h; e.innerHTML = h; open.forEach(i => { if ($(i)) $(i).open = true; });
-  if (f) { const x = f.id ? $(f.id) : [...e.querySelectorAll(`[data-a="${f.a}"]`)].find(y => y.dataset.k === f.k && y.dataset.v === f.v); if (x) { if (f.id && f.val) x.value = f.val; x.focus({ preventScroll: true }); } }
+  if (f) { const x = f.id ? $(f.id) : [...e.querySelectorAll(`[data-a="${f.a}"]`)].find(y => y.dataset.k === f.k && y.dataset.v === f.v); if (x) { if (f.id && f.val) x.value = f.val; if (f.id === 'in_clnew') { x.hidden = false; $('in_clrow').value = ''; } x.focus({ preventScroll: true }); } }
 }
 function clDraw() {
   if (TAB !== 'close' || !$('cltop')) return; const l = clMonths(), i = l.indexOf(CL.mon), step = n => l[i < 0 ? -1 : i + n] || (n < 0 ? [...l].reverse().find(m => m < CL.mon) : l.find(m => m > CL.mon)), x = clOne('books', b => b.book === CL.bk)[0];
@@ -4500,12 +4513,12 @@ async function clClick(a, b) {
   const say = t => { CL.say = t; clDraw(); }; if (a === 'clcut' || a === 'clall') { await clCut(a === 'clall' ? clEdges().filter(x => x.ask && !x.lost).map(x => [x.t, null]) : [[k, v === '' ? null : (clEdges().find(x => x.t === k) || { l: [] }).l[+v] || null]]); return; }
   b.disabled = true;
   try {
-    if (a === 'clpick') { const q = clOne('months')[0].asks.find(x => x.key === k), to = v || $('in_clrow').value; CL.d = await API.closePick(k, to, q ? `${q.items.map(x => x[0]).join(', ')} · ${q.addr}` : null); CL.other = ''; say(`'${to}' 줄로 기억했어요. 노트북이 몇 분 안에 엑셀에 옮겨 적어요.`); }
-    else if (a === 'clforget') { CL.d = await API.closePick(k, null, null); say('잊었어요. 다음에 셀 때 다시 물어요.'); }
+    if (a === 'clpick') { const mm = clOne('months')[0], q = mm.asks.find(x => x.key === k) || ((mm.counts || {}).found || []).find(x => x.key === k), to = (v || $('in_clrow').value || ($('in_clnew') || {}).value || '').trim(); if (!to) { b.disabled = false; say('결산표에 쓸 이름을 적어 주세요.'); if ($('in_clnew')) $('in_clnew').focus(); return; } CL.d = await API.closePick(k, to, q ? `${q.items.map(x => x[0]).join(', ')} · ${q.addr}` : null); CL.other = ''; say(`'${to}' 줄로 기억했어요. 노트북이 몇 분 안에 엑셀에 옮겨 적어요.`); }
+    else if (a === 'clforget') { CL.d = await API.closePick(k, null, null); say('잊었어요. 노트북이 장부에서 다시 찾고, 없을 때만 물어요.'); }
     else if (a === 'clforce') { const x = clOne('books', y => y.book === CL.bk)[0]; CL.d = await API.closeForce(x.month, CL.bk, x.rev, [k]); say('노트북이 몇 분 안에 장부에서 센 값으로 바꿔요.'); }
   } catch (e) { b.disabled = false; say('못 했어요: ' + ((e && e.message) || e)); if (a === 'clforce') clLoad(); }
 }
-setInterval(() => { if (!BOARD && TAB === 'close' && !sheetOpen() && !(document.activeElement && document.activeElement.id === 'in_clrow')) clDraw(); }, 30e3);
+setInterval(() => { if (!BOARD && TAB === 'close' && !sheetOpen() && !(document.activeElement && ['in_clrow', 'in_clnew'].includes(document.activeElement.id))) clDraw(); }, 30e3);
 // ---- [장부] 줄 고치기(설계 90): 출고내역·운반비 줄을 누르면 그 아래에서 글을 고쳐 실제 엑셀에 넣음. 실제 엑셀 줄의 미리보기를 늘 보임 ----
 const RX = { id: '', v: {}, f: '', more: false, busy: false, say: '', book: null, pj: '', pv: {}, late: false };
 const ED0 = () => ({ mode: '끔', rows: [] }), edOn = () => ['시험', '실제'].includes((D.ed || ED0()).mode);
