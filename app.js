@@ -77,7 +77,7 @@ function freshUndo() { const u = FRK.undo; FRK.undo = null; hideToast(); if (!u)
 function markSeen() { const nj = newJobs(); if (nj.length) addFresh(nj); const l = latestCreated(), s = getSeen(); if (l && (!s || Date.parse(l) > Date.parse(s))) setSeen(l); }
 // ---- v0.5.4 휴대폰 설치 ----
 let INSTALL_EVT = null, INSTALL_MSG = '', NEWVER = null;
-const APP_VERSION = '0.90.0';
+const APP_VERSION = '0.91.0';
 async function checkVersion() {
   try { const r = await fetch('version.json', { cache: 'no-store' }); if (!r.ok) return; const v = (await r.json()).version;
     if (v && v !== APP_VERSION) { if (v !== NEWVER) { NEWVER = v; render(); } if (!BOARD && !EMB && !upOf(v)) await upLoad(); } } catch (e) {}
@@ -235,6 +235,8 @@ const DemoAPI = {
     if (x && ['대기', '처리중', '교체중', '들어감'].includes(x.status)) return x.status;
     S.puts = S.puts.filter(y => y !== x).concat({ job_id: id, status: '대기', reasons: [], look: [], same_ok: (same || []).filter(t => x && x.look.includes(t)), result: null, mode: null, changed: false, cancel_requested: false, requested_at: at, updated_at: at }); demoSave(); return '대기';
   },
+  async autoList() { if (window.__demoAutoFail) throw new Error('시험: 못 읽음'); return JSON.parse(JSON.stringify({ since: '2026-12-31', rows: [], ...(window.__demoAuto || {}), on: !!S.autoOn })); },   // 시험용 손잡이: window.__demoAuto = {since, rows}
+  async autoSwitch(on) { S.autoOn = on; demoSave(); return on; },
   async putPick(id, ask, v) { const x = (S.puts || []).find(y => y.job_id === id); demoPick(x, ask, v); demoSave(); return '대기'; },   // 서버 ledger_put_pick 과 같은 규칙
   async dayPick(id, ask, v) { demoPick((S.days || []).find(y => y.id === id), ask, v); demoSave(); return '대기'; },
   async putCancel(id) { const x = (S.puts || []).find(y => y.job_id === id); if (x && x.status === '처리중') x.cancel_requested = true; else if (x && ['대기', '확인 필요', '실패'].includes(x.status)) x.status = '취소'; demoSave(); return x && x.status; },
@@ -550,6 +552,7 @@ const CloudAPI = {
   async putAsk(id, same) { return CloudAPI.rpc('ledger_put_request', { p_job: id, p_same_ok: same || [] }); },
   async putPick(id, ask, v) { return CloudAPI.rpc('ledger_put_pick', { p_job: id, p_ask: ask, p_picks: v }); },
   async dayPick(id, ask, v) { return CloudAPI.rpc('ledger_day_pick', { p_id: id, p_ask: ask, p_picks: v }); },
+  async autoList() { return CloudAPI.rpc('ledger_auto_list', {}); }, async autoSwitch(on) { return CloudAPI.rpc('ledger_auto_switch', { p_on: on }); },   // 서버 066
   async putCancel(id) { return CloudAPI.rpc('ledger_put_cancel', { p_job: id }); },
   async putView(id) { return CloudAPI.rpc('ledger_put_view', { p_job: id }); },
   async putFile(id, i) { return CloudAPI.rpc('ledger_put_file', { p_job: id, p_i: i }); },
@@ -772,9 +775,9 @@ function slipChip(j) {   // 접은 줄의 출고증 한마디. 자세한 상태�
   return ['', '출고증 아직 안 만듦'];
 }
 function putChip(j) {
-  const x = putOf(j), s = x && x.status; if (!s || s === '취소') return null;
+  const x = putOf(j), s = x && x.status; if (!s) { const a = autoRow(j); return !a ? null : a.st === '넣기' ? ['', '장부 곧 들어감'] : ['am', '장부 확인 필요']; } if (s === '취소') return null;
   if (s === '들어감') return x.changed ? ['am', '장부 넣은 뒤 바뀜'] : ['ok', '장부 들어감'];
-  return { '이미 있음': ['ok', '장부에 있음'], 사본만: ['', '장부 시험만'], 대기: ['', '장부 기다림'], 처리중: ['', '장부 넣는 중'], 교체중: ['', '장부 넣는 중'] }[s] || ['am', '장부 확인 필요'];
+  return { '이미 있음': ['ok', '장부에 있음'], 사본만: ['', '장부 사본만'], 대기: ['', '장부 기다림'], 처리중: ['', '장부 넣는 중'], 교체중: ['', '장부 넣는 중'] }[s] || ['am', '장부 확인 필요'];
 }
 // 완료(설계 76) = 지금 내용의 출고증을 보냈고 장부에도 들어간 건. 손볼 것(바뀜·빈 칸·저장 안 한 수정)이 있으면 아님
 const jobDone = j => slipChip(j)[1] === '출고증 보냄' && ['보냄', '전부터'].includes(slipSt(j)) && (putChip(j) || [])[0] === 'ok' && !chgOf(j) && !aiOf(j) && !pvMiss(j) && !draftOf(j.id);
@@ -1740,6 +1743,7 @@ function renderSettingsTab() {
   <div class="row"><span>새 건 자동 알림</span><span id="rtstate">${DEMO ? '시험 (가짜 신호)' : RT === 'on' ? '실시간 연결됨' : RT === 'wait' ? '연결 중' : '실시간 끊김 · 2분마다 확인'}</span></div>
   <button class="bt bp" data-a="settings">설정 고치기</button></div>
   ${autoCard()}
+  ${autoSet()}
   ${bzSet()}
   ${installCard()}
   ${upCard()}
@@ -2334,11 +2338,24 @@ function learnCard() {
   ${off.length ? `<button class="bt sm" data-a="lnmore" aria-expanded="${LN_OFF}">꺼진 것 ${off.length}개 ${LN_OFF ? '접기' : '보기'}</button>${LN_OFF ? off.map(row).join('') : ''}` : ''}</div>`;
 }
 // ---- 장부에 넣기(설계 29): 노트북이 엑셀 장부 두 곳(월별·총 출고내역)에 적음 ----
-async function loadPuts() { try { D.puts = await API.puts(); D.putsBad = false; } catch (e) { D.putsBad = true; } }   // 못 읽어도(SQL 018 없음 포함) 나머지 화면은 그대로
-const putBusy = () => D.puts.some(x => ['대기', '처리중', '교체중', '생산 대기'].includes(x.status)) || fixBusy();
+async function loadPuts() { await Promise.all([(async () => { try { D.puts = await API.puts(); D.putsBad = false; } catch (e) { D.putsBad = true; } })(), loadAuto()]); }   // 못 읽어도(SQL 018 없음 포함) 나머지 화면은 그대로
+// ---- 출고 6단계가 모두 끝난 건은 저절로 장부에(설계 128). 거는 일과 판단은 서버(066)가, 앱은 보이기만 ----
+async function loadAuto() { if (BOARD) return; try { D.auto = await API.autoList(); } catch (e) { D.auto = null; } }   // 066 없음·못 읽음: 전처럼 손으로 넣는 화면
+const autoRow = j => D.auto && D.auto.on ? (D.auto.rows || []).find(x => x.job_id === j.id) : null;
+function autoLine(j) {
+  const a = D.auto, x = autoRow(j); if (!a || !a.on || !a.since || !j.load_date || j.load_date < a.since) return '';
+  if (!x) return stepsOf(j) ? '<div class="lb">출고 6단계가 모두 끝나면 저절로 넣어요.</div>' : '';
+  return x.st === '넣기' ? `<div class="lb putok">출고 6단계가 모두 끝나서 저절로 장부에 넣어요</div><div class="lb">${laptop() === 'off' ? '노트북이 켜지면 넣어요' : '노트북이 5분마다 확인해서 넣어요'}</div>`
+    : `<div class="warn">출고 6단계는 끝났지만 저절로 안 넣고 기다려요.<div>${esc(x.why || '')}</div></div>`;
+}
+function autoSet() {   // 설정: 켜고 끄기
+  const a = D.auto; if (!a) return '';
+  return `<div class="cd" id="autoset"><div class="top"><b>출고가 완료되면 저절로 장부에 넣기</b><span class="chip ${a.on ? 'ok' : ''}" style="margin-left:auto">${a.on ? '켜짐' : '꺼짐'}</span></div><div class="lb">출고확인문자, 배차문자, 출고증, 공장출고문자, 배차확인, 출고완료가 모두 끝난 건을 [장부에 넣기]를 누르지 않아도 넣어요.${a.since ? ` ${Ship.md(a.since)}에 상차한 건부터예요.` : ''} 넣기를 취소한 건과 고칠 것이 남은 건은 저절로 안 넣어요.</div><button class="bt ${a.on ? '' : 'bp'}" data-a="autoon" data-v="${a.on ? '' : '1'}">${a.on ? '끄기' : '켜기'}</button></div>`;
+}
+const putBusy = () => D.puts.some(x => ['대기', '처리중', '교체중', '생산 대기'].includes(x.status)) || !!(D.auto && D.auto.on && (D.auto.rows || []).some(x => x.st === '넣기')) || fixBusy();
 async function pollPuts() {   // 기다리는 건이 있을 때만 상태만 다시 읽음. 창이 열려 있거나 다른 탭이면 안 읽음
   if (!putBusy() || TAB !== 'pending' || sheetOpen() || document.visibilityState === 'hidden') return;
-  const was = JSON.stringify([D.puts, D.fix]); await loadPuts(); await loadFixes(); if (JSON.stringify([D.puts, D.fix]) !== was && !sheetOpen() && !picking()) render();
+  const was = JSON.stringify([D.puts, D.fix, D.auto]); await loadPuts(); await loadFixes(); if (JSON.stringify([D.puts, D.fix, D.auto]) !== was && !sheetOpen() && !picking()) render();
 }
 if (!BOARD) setInterval(pollPuts, 30e3);
 // ---- 노트북 엑셀 작업의 진행과 걸리는 시간(설계 37): 노트북이 5초마다 알린 것을 읽고, 초는 앱이 셈 ----
@@ -2425,9 +2442,9 @@ async function loadWorks() {
   wkDraw();
 }
 async function wkChanged() {   // 작업이 시작되거나 끝났으면 건 상태도 새로. 창이 열려 있거나 입력 중이면 화면은 안 바꿈
-  const was = JSON.stringify([D.puts, D.files, D.fix]); await loadPuts(); await loadFixes(); await loadFiles(D.jobs.map(j => j.id));
+  const was = JSON.stringify([D.puts, D.files, D.fix, D.auto]); await loadPuts(); await loadFixes(); await loadFiles(D.jobs.map(j => j.id));
   await Promise.all([loadDays(), loadJournals(true), loadFreights(), loadPlants(), loadMarks(), loadEdits(), loadCells(), loadProducts()]); if (TAB === 'book' && !sheetOpen()) { drawDays(); drawJournals(); drawFreights(); drawPlants(); npDraw(); }
-  if (JSON.stringify([D.puts, D.files, D.fix]) !== was && !sheetOpen() && !picking() && ['home', 'pending', 'history'].includes(TAB)) render();
+  if (JSON.stringify([D.puts, D.files, D.fix, D.auto]) !== was && !sheetOpen() && !picking() && ['home', 'pending', 'history'].includes(TAB)) render();
 }
 if (!BOARD) setInterval(() => { if (document.visibilityState === 'hidden' || (!DEMO && !uid)) return; if (Date.now() >= WK.next) loadWorks(); else wkDraw(); }, 1000);
 const putOf = j => D.puts.find(x => x.job_id === j.id);
@@ -2497,20 +2514,22 @@ async function outOff(j) {   // 앱 밖에서 보낸 것도 종이마다 한 줄
   await act(async () => { for (const key of offKeys(j)) { const r = outRev(j, key, paperNow(j, key, its.map(keyIn(j)))); if (paperSent(j, key, r.rev)) continue; await API.outAdd({ job_id: j.id, item_key: key, rev: r.rev, how: OUT_OFF, file_name: '앱 밖에서 보냄', content: r.con }); } });
   OUT_ASK = ''; await loadOuts([j.id]); render(); if (!msg) toast('출고증을 발송 완료로 기록했어요.');
 }
+// 다 넣은 건은 [장부에 넣기] 단추 자리에 완료 표시(준 1/2 12:56). 누르는 것이 아니라서 두 번 안 들어감. 넣은 뒤 바뀐 건은 완료가 아님
+const putDone = (t, c = '') => `<div class="bt putdn ${c}" role="status">${t}</div>`;
 function putBox(j) {
   const x = putOf(j), s = x && x.status; if (!(j.items || []).length || (!putOn(j) && !['들어감', '이미 있음'].includes(s) && !fixBox(j.id))) return '';
   const test = putMode(j) === '시험', on = putOn(j), wrap = h => `<div class="fmv putb">${h}</div>`, why = ((x && x.reasons) || []).map(t => `<div class="warn">${esc(t)}</div>`).join('');
   const join = !D.fixBad && dyMode({ book: in2(j) ? book2().name : '' }) === putMode(j), books = `${join ? '생산일보와 ' : ''}월별·${in2(j) ? '업체별' : '총'} 출고내역`, hint = test ? '시험 모드: 사본에만 넣고 원본 장부는 그대로 둬요' : `${books}에 넣어요`;
   const gate = !['처리중', '교체중', '들어감', '이미 있음'].includes(s) && slipGate(j);
   if (gate) return wrap((fixRow(j.id) ? fixBox(j.id) : '') + gateBox(j, gate) + (['대기', '생산 대기'].includes(s) ? putBtn(j, 'lputx', '넣기 취소', 'sm br') : ''));
-  if (!x || s === '취소') return wrap((fixRow(j.id) ? fixBox(j.id) : '') + putBtn(j, 'lput', '장부에 넣기') + `<div class="bs">${hint}</div>`);
+  if (!x || s === '취소') return wrap((fixRow(j.id) ? fixBox(j.id) : '') + autoLine(j) + ((autoRow(j) || {}).st === '넣기' ? '' : putBtn(j, 'lput', '장부에 넣기')) + `<div class="bs">${hint}</div>`);
   if (s === '대기') return wrap(`<div class="lb">장부에 넣기 기다리는 중</div><div class="wk" data-wk="${esc(j.id)}">${wkCard(j.id) || `<div class="lb">${laptop() === 'off' ? '노트북이 켜지면 넣어요' : '노트북이 5분마다 확인해서 넣어요'}</div>`}</div>${(x.reasons || []).map(t => `<div class="lb">${esc(t)}</div>`).join('')}` + putBtn(j, 'lputx', '넣기 취소', 'sm br'));
   if (s === '처리중' || s === '교체중') return wrap(`<div class="lb">${x.cancel_requested ? '취소하는 중' : '노트북이 장부에 넣는 중'}</div><div class="wk" data-wk="${esc(j.id)}">${wkCard(j.id)}</div>` + (s === '처리중' && !x.cancel_requested ? putBtn(j, 'lputx', '넣기 취소', 'sm br') : ''));
   if (s === '들어감') { const r = x.result || {}, w = Object.values(r.rows || {}).map(v => `${v[0]} ${v[1]}행`).join(', ');
-    return wrap(`<div class="lb putok">장부에 넣음${r.no ? ` · ${esc(r.no)}` : ''} · ${tm(x.updated_at)}${wkTook(WK_PUT, j.id) ? ` · ${wkTook(WK_PUT, j.id)}` : ''}</div>${w ? `<div class="lb">${esc(w)}</div>` : ''}${fixOn() ? '' : x.changed ? '<div class="warn putch">장부에 넣은 뒤 이 건의 내용이 바뀌었어요. 장부는 저절로 안 바뀌니 직접 고쳐 주세요.</div>' : ''}${dayOfJob(j)}` + viewBtn(j, x) + fixBox(j.id)); }
+    return wrap(`${x.changed || (fixOn() && fixNeed(j.id)) ? '' : putDone('✓ 장부 넣기 완료')}<div class="lb putok">장부에 넣음${r.no ? ` · ${esc(r.no)}` : ''} · ${tm(x.updated_at)}${wkTook(WK_PUT, j.id) ? ` · ${wkTook(WK_PUT, j.id)}` : ''}</div>${w ? `<div class="lb">${esc(w)}</div>` : ''}${fixOn() ? '' : x.changed ? '<div class="warn putch">장부에 넣은 뒤 이 건의 내용이 바뀌었어요. 장부는 저절로 안 바뀌니 직접 고쳐 주세요.</div>' : ''}${dayOfJob(j)}` + viewBtn(j, x) + fixBox(j.id)); }
   if (s === '생산 대기') return wrap(`<div class="warn putwait">생산이 안 적혀서 기다려요. 장부에는 아직 안 넣었어요.${(x.reasons || []).map(t => `<div>${esc(t)}</div>`).join('')}<div>생산을 적으면 저절로 이어서 넣어요.</div></div><div class="btns"><button class="bt" data-a="ingo" data-v="make">오늘 생산 적기</button>${putBtn(j, 'lputa', '출고내역 먼저 넣기')}</div>` + putBtn(j, 'lputx', '넣기 취소', 'sm br'));
-  if (s === '이미 있음') return wrap('<div class="lb putok">장부에 이미 적혀 있음(준 확인)</div>' + (on ? putBtn(j, 'lput', '그래도 넣기', 'sm') : ''));
-  if (s === '사본만') return wrap(`<div class="lb putok">시험: 사본에만 넣었어요(원본 장부는 그대로)${x.result && x.result.no ? ` · ${esc(x.result.no)}` : ''}</div>` + viewBtn(j, x) + putBtn(j, 'lput', test ? '다시 시험' : '장부에 넣기', test ? 'sm' : ''));
+  if (s === '이미 있음') return wrap(putDone('✓ 장부 넣기 완료') + '<div class="lb putok">장부에 이미 적혀 있음(준 확인)</div>' + (on ? putBtn(j, 'lput', '그래도 넣기', 'sm') : ''));
+  if (s === '사본만') return wrap(`${putDone('사본에만 넣음 · 원본은 아직', 'cp')}<div class="lb putok">시험: 사본에만 넣었어요(원본 장부는 그대로)${x.result && x.result.no ? ` · ${esc(x.result.no)}` : ''}</div>` + viewBtn(j, x) + putBtn(j, 'lput', test ? '다시 시험' : '장부에 넣기', test ? 'sm' : ''));
   if (s === '확인 필요' && asks(x)) return wrap(`<div class="lb">골라 주면 이어서 넣어요 · 장부는 그대로예요</div>${why}${askHtml(j.id, x.result, `data-j="${esc(j.id)}"`)}` + putBtn(j, 'lputx', '넣기 취소', 'sm br'));
   if (s === '확인 필요' && (x.look || []).length && (x.result || {}).in === '생산일보') return wrap(`<div class="warn putlook">생산일보에 비슷한 줄이 이미 있어서 멈췄어요. 장부는 그대로예요.${x.look.map(t => `<div>· ${esc(t)}</div>`).join('')}</div><div class="btns">${putBtn(j, 'lputy', '그 줄이 맞아요, 출고내역만 넣기')}${putBtn(j, 'lputo', '다른 건이에요, 모두 넣기')}</div>` + putBtn(j, 'lputx', '넣기 취소', 'sm br'));
   if (s === '확인 필요' && (x.look || []).length) return wrap(`<div class="warn putlook">장부에 비슷한 줄이 이미 있어서 멈췄어요.${x.look.map(t => `<div>· ${esc(t)}</div>`).join('')}</div>` + `<div class="btns">${putBtn(j, 'lputm', '이미 적은 줄이에요')}${putBtn(j, 'lputo', '다른 건이에요, 넣기')}</div>`);
@@ -6267,6 +6286,7 @@ document.addEventListener('click', async e => {
   if (/^nd/.test(a)) { await needClick(a, b); return; }
   if (a === 'plt') { const j = job(b.dataset.j); if (j) openPlt(j, b.dataset.i); else await lost(); return; }
   if (a === 'pltsave') { await pltSave(b); return; }
+  if (a === 'autoon') { const on = !!b.dataset.v; b.disabled = true; await act(() => API.autoSwitch(on)); if (!msg) toast(on ? '켰어요. 출고가 완료된 건은 저절로 장부에 들어가요.' : '껐어요. 이제 [장부에 넣기]를 눌러야 들어가요.'); return; }
   if (/^bz/.test(a)) { await bzClick(a, b); return; }
   if (a === 'dong') { const j = job(b.dataset.j); if (j) await openDong(j); else await lost(); return; }
   if (a === 'filter') { FILTER = b.dataset.v; PV.open = null; render(); return; }
